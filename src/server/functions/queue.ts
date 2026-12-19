@@ -16,6 +16,7 @@ import {
   reorderBatches,
   reorderJobsInBatch,
 } from '../services/generation'
+import { refreshComfySnapshot } from '../services/comfy-snapshot'
 import { createLogger } from '../services/logger'
 import { previewResolvedPrompts } from '../services/prompt'
 import type { ResolvedPrompts } from '../services/prompt'
@@ -218,6 +219,15 @@ export const retryBatch = createServerFn({ method: 'POST' })
 
     if (failedJobs.length === 0) throw new Error('No failed jobs in batch')
 
+    // ComfyUI: use the latest saved workflows (any not ready → throws, nothing queued)
+    const refreshedParams = new Map<number, string>()
+    let refreshed = false
+    for (const job of failedJobs) {
+      const r = await refreshComfySnapshot(job.resolvedParameters)
+      refreshedParams.set(job.id, r.json)
+      if (r.changed) refreshed = true
+    }
+
     const newBatch = db
       .insert(generationBatches)
       .values({
@@ -239,7 +249,8 @@ export const retryBatch = createServerFn({ method: 'POST' })
           batchId: newBatch.id,
           queueOrder: jobOrder++,
           resolvedPrompts: job.resolvedPrompts,
-          resolvedParameters: job.resolvedParameters,
+          resolvedParameters:
+            refreshedParams.get(job.id) ?? job.resolvedParameters,
           totalCount: job.totalCount,
           completedCount: 0,
           status: 'pending',
@@ -251,9 +262,10 @@ export const retryBatch = createServerFn({ method: 'POST' })
       originalBatchId: batchId,
       newBatchId: newBatch.id,
       jobCount: failedJobs.length,
+      refreshed,
     })
     enqueueBatch(newBatch.id)
-    return newBatch
+    return { ...newBatch, refreshed }
   })
 
 /** Combined queue status + global stats */

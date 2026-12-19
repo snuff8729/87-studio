@@ -1,7 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { buildCharacterList, buildRunPrompt } from '../comfy-run'
+import {
+  buildCharacterList,
+  buildComfyImageMeta,
+  buildRunPrompt,
+  sentPromptsOf,
+} from '../comfy-run'
 import type { ComfySnapshot, Studio87Values } from '../comfy-types'
 
 const saved = JSON.parse(
@@ -184,5 +189,122 @@ describe('buildCharacterList', () => {
       { name: 'A', prompt: 'a', negative: 'na', position: { x: 0.3, y: 0.5 } },
       { name: 'B', prompt: 'b', negative: '', position: { x: 0.7, y: 0.5 } },
     ])
+  })
+})
+
+describe('sentPromptsOf', () => {
+  it('converts prompt, negative and character prompts to SD syntax', () => {
+    const sent = sentPromptsOf(values())
+    expect(sent.prompt).toBe('(red hair:1.2), hatsune miku \\(cosplay\\)')
+    expect(sent.negative).toBe('(bad:1.05)')
+    expect(sent.characters[0]).toEqual({
+      name: 'Alice',
+      prompt: '(girl:1.05)',
+      negative: '(ugly:0.952)',
+      position: { x: 0.3, y: 0.5 },
+    })
+  })
+
+  it('matches what buildRunPrompt puts into the input node', () => {
+    const v = values()
+    const { prompt } = buildRunPrompt(snap(), v, 0, () => 0.5)
+    const sent = sentPromptsOf(v)
+    expect(prompt['1'].inputs.prompt).toBe(sent.prompt)
+    expect(prompt['1'].inputs.negative).toBe(sent.negative)
+    expect(JSON.parse(prompt['1'].inputs.characters as string)).toEqual(
+      sent.characters,
+    )
+  })
+})
+
+describe('buildComfyImageMeta', () => {
+  const prompts = {
+    generalPrompt: '1.2::red hair::, hatsune miku (cosplay)',
+    negativePrompt: '{bad}',
+    characterPrompts: [
+      { characterId: 1, name: 'Alice', prompt: '{girl}', negative: '[ugly]' },
+    ],
+  }
+  const base = () => {
+    const v = values({
+      steps: 22,
+      cfg: 5,
+      cfgRescale: 0,
+      sampler: 'euler_ancestral',
+      scheduler: 'karras',
+    })
+    return {
+      snap: snap(),
+      promptId: 'p-1',
+      values: v,
+      sentPrompts: sentPromptsOf(v),
+      controlValues: { '8.seed': 42 },
+      prompts,
+    }
+  }
+
+  it('records engine, workflow, prompt id, sent prompts and control values', () => {
+    const meta = buildComfyImageMeta(base())
+    expect(meta.engine).toBe('comfyui')
+    expect(meta.comfy).toEqual({
+      workflowId: 1,
+      workflowName: 'fixture-87',
+      workflowPath: snap().path,
+      promptId: 'p-1',
+      sentPrompts: sentPromptsOf(base().values),
+      controlValues: { '8.seed': 42 },
+    })
+  })
+
+  it('keeps prompts in 87 Studio (NAI) syntax; sentPrompts are converted', () => {
+    const meta = buildComfyImageMeta(base())
+    expect(meta.prompts.generalPrompt).toBe(
+      '1.2::red hair::, hatsune miku (cosplay)',
+    )
+    expect(meta.prompts.characterPrompts[0].prompt).toBe('{girl}')
+    expect(meta.comfy.sentPrompts.prompt).toBe(
+      '(red hair:1.2), hatsune miku \\(cosplay\\)',
+    )
+  })
+
+  it('parameters = values actually sent (ComfyUI sampler names), no randomResolution', () => {
+    const meta = buildComfyImageMeta(base())
+    expect(meta.parameters).toEqual({
+      width: 1024,
+      height: 1536,
+      steps: 22,
+      scale: 5,
+      cfgRescale: 0,
+      sampler: 'euler_ancestral',
+      scheduler: 'karras',
+      seed: 1234,
+    })
+    expect('randomResolution' in meta.parameters).toBe(false)
+    expect('model' in meta.parameters).toBe(false)
+  })
+
+  it('omits unset parameters and optional sections', () => {
+    const meta = buildComfyImageMeta({ ...base(), values: values() })
+    expect(meta.parameters).toEqual({ width: 1024, height: 1536, seed: 1234 })
+    expect('characterPositions' in meta).toBe(false)
+    expect('wildcards' in meta).toBe(false)
+    expect('style' in meta).toBe(false)
+  })
+
+  it('includes positions, wildcards and style when given', () => {
+    const positions = { useCoords: true, centers: [{ x: 0.3, y: 0.5 }] }
+    const wildcards = [
+      { bundle: 'hair', mode: 'random' as const, option: 'red', index: 0 },
+    ]
+    const style = { bundle: 'Soft', applied: ['steps' as const] }
+    const meta = buildComfyImageMeta({
+      ...base(),
+      positions,
+      wildcards,
+      style,
+    })
+    expect(meta.characterPositions).toEqual(positions)
+    expect(meta.wildcards).toEqual(wildcards)
+    expect(meta.style).toEqual(style)
   })
 })

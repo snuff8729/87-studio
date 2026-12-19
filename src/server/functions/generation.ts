@@ -9,6 +9,10 @@ import {
 } from '../db/schema'
 import { previewResolvedPrompts, synthesizePrompts } from '../services/prompt'
 import {
+  attachComfySnapshot,
+  refreshComfySnapshot,
+} from '../services/comfy-snapshot'
+import {
   cancelPendingJobs,
   dismissError,
   enqueueBatch,
@@ -37,7 +41,10 @@ export const createGenerationJob = createServerFn({ method: 'POST' })
       .from(projects)
       .where(eq(projects.id, data.projectId))
       .get()
-    const parameters = JSON.parse(project?.parameters || '{}')
+    // ComfyUI: re-check the workflow and keep a copy on the job (not ready → throws)
+    const parameters = await attachComfySnapshot(
+      JSON.parse(project?.parameters || '{}'),
+    )
 
     // Build label from scene names
     const sceneNames: Array<string> = []
@@ -178,8 +185,8 @@ export const pauseGeneration = createServerFn({ method: 'POST' }).handler(
 
 export const resumeGeneration = createServerFn({ method: 'POST' }).handler(
   async () => {
-    resumeQueue()
-    return { success: true }
+    const result = await resumeQueue()
+    return { success: !result.error, ...result }
   },
 )
 
@@ -208,6 +215,10 @@ export const retryJob = createServerFn({ method: 'POST' })
       .get()
     if (!job || job.status !== 'failed')
       throw new Error('Job not found or not failed')
+
+    // ComfyUI: use the latest saved workflow (not ready → throws, nothing queued)
+    const { json: resolvedParameters, changed: refreshed } =
+      await refreshComfySnapshot(job.resolvedParameters)
 
     // Get project name for batch label
     const project = job.projectId
@@ -249,7 +260,7 @@ export const retryJob = createServerFn({ method: 'POST' })
         batchId: batch.id,
         queueOrder: 0,
         resolvedPrompts: job.resolvedPrompts,
-        resolvedParameters: job.resolvedParameters,
+        resolvedParameters,
         totalCount: job.totalCount,
         completedCount: 0,
         status: 'pending',
@@ -261,7 +272,8 @@ export const retryJob = createServerFn({ method: 'POST' })
       originalJobId: jobId,
       newJobId: newJob.id,
       batchId: batch.id,
+      refreshed,
     })
     enqueueBatch(batch.id)
-    return newJob
+    return { ...newJob, refreshed }
   })

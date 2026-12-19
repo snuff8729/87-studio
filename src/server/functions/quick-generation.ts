@@ -14,6 +14,7 @@ import {
 } from '../services/generation'
 import { createLogger } from '../services/logger'
 import { composeQuickPrompts, previewResolvedPrompts } from '../services/prompt'
+import { attachComfySnapshot } from '../services/comfy-snapshot'
 import type { QuickPromptInput } from '../services/prompt'
 
 const log = createLogger('fn.quickGeneration')
@@ -39,6 +40,8 @@ export const createQuickGenerationJob = createServerFn({ method: 'POST' })
   .handler(async ({ data }) => {
     // Compose library parts and resolve @{bundle} references server-side
     const resolvedPrompts = composeQuickPrompts(data)
+    // ComfyUI: re-check the workflow and keep a copy on the job (not ready → throws)
+    const parameters = await attachComfySnapshot(data.parameters)
 
     // Create batch (projectId = null for quick generate)
     const batch = db
@@ -61,7 +64,7 @@ export const createQuickGenerationJob = createServerFn({ method: 'POST' })
         batchId: batch.id,
         queueOrder: 0,
         resolvedPrompts: JSON.stringify(resolvedPrompts),
-        resolvedParameters: JSON.stringify(data.parameters),
+        resolvedParameters: JSON.stringify(parameters),
         totalCount: data.count,
         completedCount: 0,
         status: 'pending',

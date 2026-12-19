@@ -4,6 +4,8 @@
  */
 import { naiToSd } from './nai-to-sd'
 import type { ResolvedPositions } from './character-positions'
+import type { StyleFollowKey } from './style-bundles'
+import type { WildcardPick } from './wildcard'
 import type {
   ApiPrompt,
   CharacterEntry,
@@ -29,6 +31,25 @@ export function buildCharacterList(
   })
 }
 
+/** Prompts as sent to ComfyUI (NAI → SD syntax), recorded in image metadata. */
+export interface ComfySentPrompts {
+  prompt: string
+  negative: string
+  characters: Array<CharacterEntry>
+}
+
+export function sentPromptsOf(values: Studio87Values): ComfySentPrompts {
+  return {
+    prompt: naiToSd(values.prompt),
+    negative: naiToSd(values.negative),
+    characters: values.characters.map((c) => ({
+      ...c,
+      prompt: naiToSd(c.prompt),
+      negative: naiToSd(c.negative),
+    })),
+  }
+}
+
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v))
 }
@@ -49,16 +70,11 @@ export function buildRunPrompt(
 
   const input = prompt[snap.inputNodeId]
   if (input) {
+    const sent = sentPromptsOf(values)
     const set: Record<string, unknown> = {
-      prompt: naiToSd(values.prompt),
-      negative: naiToSd(values.negative),
-      characters: JSON.stringify(
-        values.characters.map((c) => ({
-          ...c,
-          prompt: naiToSd(c.prompt),
-          negative: naiToSd(c.negative),
-        })),
-      ),
+      prompt: sent.prompt,
+      negative: sent.negative,
+      characters: JSON.stringify(sent.characters),
       seed: values.seed,
       width: values.width,
       height: values.height,
@@ -102,4 +118,52 @@ export function buildRunPrompt(
     controlValues[`${c.nodeId}.${c.input}`] = next
   }
   return { prompt, controlValues }
+}
+
+export interface ComfyImageMetaArgs {
+  snap: Pick<ComfySnapshot, 'workflowId' | 'name' | 'path'>
+  promptId: string
+  values: Studio87Values
+  sentPrompts: ComfySentPrompts
+  controlValues: Record<string, number>
+  /** 87 Studio syntax (before conversion) */
+  prompts: ResolvedPrompts
+  positions?: ResolvedPositions
+  wildcards?: Array<WildcardPick>
+  style?: { bundle: string; applied: Array<StyleFollowKey> }
+}
+
+/**
+ * Image metadata for a ComfyUI run (spec §2.7). `parameters` holds the
+ * values actually sent (ComfyUI sampler/scheduler names); unset values
+ * (widget kept) are left out.
+ */
+export function buildComfyImageMeta(a: ComfyImageMetaArgs) {
+  const v = a.values
+  const parameters: Record<string, string | number> = {
+    width: v.width,
+    height: v.height,
+  }
+  if (v.steps !== undefined) parameters.steps = v.steps
+  if (v.cfg !== undefined) parameters.scale = v.cfg
+  if (v.cfgRescale !== undefined) parameters.cfgRescale = v.cfgRescale
+  if (v.sampler !== undefined) parameters.sampler = v.sampler
+  if (v.scheduler !== undefined) parameters.scheduler = v.scheduler
+  parameters.seed = v.seed
+  return {
+    engine: 'comfyui' as const,
+    comfy: {
+      workflowId: a.snap.workflowId,
+      workflowName: a.snap.name,
+      workflowPath: a.snap.path,
+      promptId: a.promptId,
+      sentPrompts: a.sentPrompts,
+      controlValues: a.controlValues,
+    },
+    prompts: a.prompts,
+    parameters,
+    ...(a.positions && { characterPositions: a.positions }),
+    ...(a.wildcards && a.wildcards.length > 0 && { wildcards: a.wildcards }),
+    ...(a.style && { style: a.style }),
+  }
 }
