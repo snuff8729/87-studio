@@ -5,6 +5,8 @@ import { tanstackConfig } from '@tanstack/eslint-config'
 export default [
   // ComfyUI browser extension (loaded by ComfyUI, not app code)
   { ignores: ['comfy-nodes/**/web/*.js'] },
+  // build output and the untyped config files (not in tsconfig)
+  { ignores: ['.output/**', 'eslint.config.js', 'prettier.config.js'] },
   ...tanstackConfig,
   {
     rules: {
