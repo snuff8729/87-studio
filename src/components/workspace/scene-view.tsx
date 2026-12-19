@@ -44,12 +44,14 @@ import {
   parseSceneCardSize,
   sceneBoardSizeKey,
 } from './scene-board-prefs'
+import type { LoraEntry } from '@/lib/loras'
 import type { SceneCardSize } from './scene-board-prefs'
 import type { ReactNode } from 'react'
 import type { AddSceneConfig } from './add-scene-popover'
 import type { SceneFilter, SceneFilterCounts } from './scene-filters'
 import type { RailPack } from './scene-rail'
 import type { SceneImageSortBy } from './scene-detail'
+import { SceneLorasSection } from '@/components/loras/scene-loras-section'
 import { effectivePresence } from '@/lib/scene-characters'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -110,6 +112,9 @@ export interface SceneViewScene {
   placeholders: string | null
   /** Raw JSON string from `project_scenes.axis_values`. */
   axisValues?: string | null
+  /** Raw JSON `project_scenes.loras` / `lora_off` */
+  loras?: string | null
+  loraOff?: string | null
   thumbnailImageId: number | null
   thumbnailPath: string | null
   /** `recentImageCount` (live-updated during generation). */
@@ -140,6 +145,10 @@ export interface SceneViewProps {
   onImageSortByChange?: (sort: SceneImageSortBy) => void
   /** Canvas of the position section; false hides it (V3 models) */
   positions?: { aspect: number } | false
+  /** Project LoRAs (`parameters.loras`) shown in the scene LoRA section */
+  projectLoras?: Array<LoraEntry>
+  /** Generation engine (LoRAs only apply with ComfyUI) */
+  engine?: 'nai' | 'comfyui'
 }
 
 function thumbUrl(path: string) {
@@ -218,6 +227,8 @@ export function SceneView({
   imageSortBy,
   onImageSortByChange,
   positions,
+  projectLoras = [],
+  engine = 'nai',
 }: SceneViewProps) {
   const { t } = useTranslation()
   const onboarding = useOnboardingMaybe()
@@ -578,6 +589,21 @@ export function SceneView({
           overrides={characterOverrides}
           aspect={positions.aspect}
           onChange={onPlaceholdersChange}
+        />
+      )}
+
+      {(engine === 'comfyui' ||
+        projectLoras.length > 0 ||
+        (!!scene.loras && scene.loras !== '[]')) && (
+        <SceneLorasSection
+          key={`loras-${sceneId}`}
+          projectId={projectId}
+          sceneId={sceneId}
+          projectLoras={projectLoras}
+          storedLoras={scene.loras}
+          storedOff={scene.loraOff}
+          engine={engine}
+          onSaved={onPlaceholdersChange}
         />
       )}
 

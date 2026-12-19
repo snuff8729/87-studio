@@ -41,6 +41,7 @@ async function registeredSummaries() {
       issues: c.issues,
       uncontrolledSeeds: c.uncontrolledSeeds,
       connectedPins: c.connectedPins,
+      hasLoraNode: c.hasLoraNode,
     })
   }
   return out
@@ -61,7 +62,9 @@ export const getComfyStatus = createServerFn({ method: 'GET' }).handler(
       connected: !!stats,
       version: stats?.version ?? null,
       nodes,
-      workflows: workflows.map(({ connectedPins: _pins, ...w }) => w),
+      workflows: workflows.map(
+        ({ connectedPins: _pins, hasLoraNode: _lora, ...w }) => w,
+      ),
     }
   },
 )

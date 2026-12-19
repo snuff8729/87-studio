@@ -356,6 +356,7 @@ export async function getLoraDetail(name: string) {
     }),
     ...(sizeBytes !== undefined && { sizeBytes }),
     ...(baseModel && { baseModel }),
+    thumbnailImageId: row?.thumbnailImageId ?? null,
     recentImages,
   }
 }

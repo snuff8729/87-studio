@@ -16,6 +16,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { BundleKind, WildcardMode } from '@/lib/wildcard'
 import type { StyleParams } from '@/lib/style-bundles'
 import type { EditorBundle } from '@/components/prompt-editor/bundle-completion'
+import type { LoraEntry } from '@/lib/loras'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -46,6 +47,7 @@ import {
   usePageHeader,
 } from '@/components/layout/breadcrumb-context'
 import { StyleSettingsForm } from '@/components/bundles/style-settings-form'
+import { LoraListEditor } from '@/components/loras/lora-list-editor'
 import { cn } from '@/lib/utils'
 import {
   normalizeKind,
@@ -173,6 +175,7 @@ function BundlesPage() {
     wildcardMode: string
     negative: string
     styleParams: StyleParams
+    loras: Array<LoraEntry>
     thumbnailImageId: number | null
     imageCount: number
   } | null>(null)
@@ -184,6 +187,8 @@ function BundlesPage() {
   const [editMode, setEditMode] = useState<WildcardMode>('random')
   const [editNegative, setEditNegative] = useState('')
   const [editStyle, setEditStyle] = useState<StyleParams>({})
+  const [editLoras, setEditLoras] = useState<Array<LoraEntry>>([])
+  const [lorasOpen, setLorasOpen] = useState(false)
   const [negativeOpen, setNegativeOpen] = useState(false)
   const [tagTarget, setTagTarget] = useState<'content' | 'negative' | null>(
     null,
@@ -233,6 +238,8 @@ function BundlesPage() {
     setEditMode(normalizeMode(d.wildcardMode))
     setEditNegative(d.negative)
     setEditStyle(d.styleParams)
+    setEditLoras(d.loras)
+    setLorasOpen(d.loras.length > 0)
     setNegativeOpen(!!d.negative)
     draftRef.current = {
       name: d.name,
@@ -242,6 +249,7 @@ function BundlesPage() {
       wildcardMode: normalizeMode(d.wildcardMode),
       negative: d.negative,
       styleParams: d.styleParams,
+      loras: d.loras,
     }
     const bundleInList = tagSource.find((b) => b.id === d.id)
     setEditTags(bundleInList?.tags?.map((t: { name: string }) => t.name) ?? [])
@@ -410,6 +418,11 @@ function BundlesPage() {
   function handleStyleChange(styleParams: StyleParams) {
     setEditStyle(styleParams)
     scheduleSave({ styleParams })
+  }
+
+  function handleLorasChange(loras: Array<LoraEntry>) {
+    setEditLoras(loras)
+    scheduleSave({ loras })
   }
 
   // Switching the type keeps negative / settings (hidden outside Style)
@@ -1023,6 +1036,22 @@ function BundlesPage() {
                   onChange={handleStyleChange}
                 />
               </div>
+
+              {/* LoRAs (ComfyUI) */}
+              <LoraListEditor
+                value={editLoras}
+                onChange={handleLorasChange}
+                section="style"
+                collapsible={{
+                  open: lorasOpen,
+                  onToggle: () => setLorasOpen((o) => !o),
+                }}
+                hint={
+                  <p className="text-xs text-muted-foreground">
+                    {t('loras.styleHint')}
+                  </p>
+                }
+              />
             </>
           )}
 
@@ -1219,6 +1248,7 @@ interface BundleDraft {
   wildcardMode: WildcardMode
   negative: string
   styleParams: StyleParams
+  loras: Array<LoraEntry>
 }
 
 /** Append an existing text / style bundle as a new option line (`@{bundle:name}`) */

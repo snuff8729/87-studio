@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { usePendingSave } from './pending-saves'
 import {
@@ -13,6 +14,9 @@ import type { Appearance } from '@/lib/scene-characters'
 import { CharactersEditor } from '@/components/characters/characters-editor'
 import { Segmented } from '@/components/common/segmented'
 import { Label } from '@/components/ui/label'
+import { WorkspaceCharacterLoras } from '@/components/loras/character-loras-field'
+import { parseLoras } from '@/lib/loras'
+import { getLibrary } from '@/server/functions/library'
 import { parseAppearance } from '@/lib/scene-characters'
 import { duplicateName, nextCharacterName } from '@/lib/characters'
 import { useTranslation } from '@/lib/i18n'
@@ -39,6 +43,8 @@ interface ProjectCharacter {
   position: string | null
   /** 'all' | 'selected' */
   appearance?: string | null
+  /** Stored JSON LoraEntry[] (used while not linked to a library character) */
+  loras?: string | null
 }
 
 interface Draft {
@@ -71,6 +77,11 @@ export function CharactersPanel({
 }) {
   const router = useRouter()
   const { t } = useTranslation()
+  // Same query as the parts panel (library character LoRAs for linked slots)
+  const { data: library } = useQuery({
+    queryKey: ['library', projectId],
+    queryFn: () => getLibrary({ data: { projectId } }),
+  })
   const [drafts, setDrafts] = useState<Record<number, Draft | undefined>>({})
   const draftsRef = useRef(drafts)
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -337,6 +348,34 @@ export function CharactersPanel({
               )}
             </div>
           </div>
+        )
+      }}
+      renderLoras={(c) => {
+        const slot = characters.find((x) => x.id === c.id)
+        if (!slot) return null
+        const libChar =
+          slot.libraryCharacterId != null
+            ? library?.characters.find((x) => x.id === slot.libraryCharacterId)
+            : undefined
+        const linked =
+          slot.libraryCharacterId != null && (!library || libChar)
+            ? {
+                id: slot.libraryCharacterId,
+                loras: libChar?.loras ?? [],
+                projectId: libChar?.projectId ?? null,
+              }
+            : undefined
+        return (
+          <WorkspaceCharacterLoras
+            key={slot.id}
+            stored={parseLoras(slot.loras)}
+            linked={linked}
+            engine={engine}
+            save={async (loras) => {
+              await updateCharacter({ data: { id: slot.id, loras } })
+              await router.invalidate()
+            }}
+          />
         )
       }}
       renderPromptHint={(c) => {

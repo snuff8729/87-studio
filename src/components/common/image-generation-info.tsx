@@ -8,6 +8,10 @@ import { CharacterPositionsMeta } from '@/components/common/character-positions-
 import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
 import { getImageLibraryInfo } from '@/server/functions/library'
+import {
+  AppliedLorasList,
+  parseAppliedLoras,
+} from '@/components/loras/applied-loras-list'
 import { useTranslation } from '@/lib/i18n'
 
 /** Linked library parts (character / outfit / coordination / axis values). Renders nothing when empty. */
@@ -260,6 +264,7 @@ function ComfyEngineInfo({ meta }: { meta: any }) {
   const controls = Object.entries(
     (meta?.comfy?.controlValues ?? {}) as Record<string, unknown>,
   ).filter(([, v]) => typeof v === 'number' || typeof v === 'string')
+  const loras = parseAppliedLoras(meta?.loras)
   return (
     <div className="mb-3 space-y-1.5">
       <div
@@ -290,6 +295,31 @@ function ComfyEngineInfo({ meta }: { meta: any }) {
           </div>
         </div>
       )}
+      <AppliedLorasList loras={loras} />
+    </div>
+  )
+}
+
+/** Prompt block of the stored ComfyUI info */
+function PromptBlock({
+  label,
+  text,
+  maxH = 'max-h-28',
+}: {
+  label: string
+  text: string
+  maxH?: string
+}) {
+  return (
+    <div>
+      <label className="text-xs text-muted-foreground block mb-0.5">
+        {label}
+      </label>
+      <p
+        className={`text-xs font-mono text-foreground/80 whitespace-pre-wrap bg-secondary/50 p-1.5 rounded-md overflow-y-auto ${maxH}`}
+      >
+        {text}
+      </p>
     </div>
   )
 }
@@ -307,6 +337,17 @@ function ComfyStoredInfo({ meta }: { meta: any }) {
   if (p.seed != null) rows.push([t('imageDetail.seed'), p.seed])
   if (p.sampler) rows.push([t('imageDetail.sampler'), p.sampler])
   if (p.scheduler) rows.push(['Scheduler', p.scheduler])
+  const [sentOpen, setSentOpen] = useState(false)
+  const characters = promptCharacters(meta?.prompts?.characterPrompts)
+  const rawSent = meta?.comfy?.sentPrompts
+  const sent =
+    rawSent && typeof rawSent === 'object'
+      ? {
+          prompt: typeof rawSent.prompt === 'string' ? rawSent.prompt : '',
+          negative: typeof rawSent.negative === 'string' ? rawSent.negative : '',
+          characters: promptCharacters(rawSent.characters),
+        }
+      : null
   return (
     <div className="space-y-3" data-comfy-stored-info>
       {rows.length > 0 && (
@@ -334,6 +375,53 @@ function ComfyStoredInfo({ meta }: { meta: any }) {
           <p className="text-xs font-mono text-foreground/80 whitespace-pre-wrap bg-secondary/50 p-1.5 rounded-md max-h-20 overflow-y-auto">
             {meta.prompts.negativePrompt}
           </p>
+        </div>
+      )}
+      {characters.map((c, i) => (
+        <PromptBlock
+          key={i}
+          label={`${t('loras.info.characterPrompts')} · ${c.name || i + 1}`}
+          text={[c.prompt, c.negative && `UC: ${c.negative}`]
+            .filter(Boolean)
+            .join('\n')}
+          maxH="max-h-24"
+        />
+      ))}
+      {sent && (
+        <div data-comfy-sent-prompts>
+          <button
+            type="button"
+            onClick={() => setSentOpen((o) => !o)}
+            aria-expanded={sentOpen}
+            className="flex w-full items-center justify-between text-xs text-muted-foreground hover:text-foreground"
+          >
+            <span>{t('loras.info.sentPrompts')}</span>
+            <span>{sentOpen ? '▲' : '▼'}</span>
+          </button>
+          {sentOpen && (
+            <div className="mt-1.5 space-y-2">
+              {sent.prompt && (
+                <PromptBlock label={t('imageDetail.generalPrompt')} text={sent.prompt} />
+              )}
+              {sent.negative && (
+                <PromptBlock
+                  label={t('imageDetail.negativePrompt')}
+                  text={sent.negative}
+                  maxH="max-h-20"
+                />
+              )}
+              {sent.characters.map((c, i) => (
+                <PromptBlock
+                  key={i}
+                  label={`${t('loras.info.characterPrompts')} · ${c.name || i + 1}`}
+                  text={[c.prompt, c.negative && `UC: ${c.negative}`]
+                    .filter(Boolean)
+                    .join('\n')}
+                  maxH="max-h-24"
+                />
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -618,5 +706,22 @@ function NaiRow({ label, value }: { label: string; value: string | number }) {
       <span className="text-muted-foreground">{label}</span>
       <span className="text-foreground/80 font-mono">{value}</span>
     </>
+  )
+}
+
+function promptCharacters(
+  v: unknown,
+): Array<{ name: string; prompt: string; negative: string }> {
+  if (!Array.isArray(v)) return []
+  return v.flatMap((c) =>
+    c && typeof c === 'object'
+      ? [
+          {
+            name: typeof c.name === 'string' ? c.name : '',
+            prompt: typeof c.prompt === 'string' ? c.prompt : '',
+            negative: typeof c.negative === 'string' ? c.negative : '',
+          },
+        ]
+      : [],
   )
 }

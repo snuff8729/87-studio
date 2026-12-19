@@ -1,5 +1,7 @@
 import type { AxisValues, OutfitEntry } from '@/lib/character-parts'
 import type { PositionSpec } from '@/lib/character-positions'
+import type { LoraEntry } from '@/lib/loras'
+import { sanitizeLoras } from '@/lib/loras'
 
 /** Quick Generate character fields that carry library parts. */
 export interface QuickPartsFields {
@@ -9,6 +11,8 @@ export interface QuickPartsFields {
   outfit?: Array<OutfitEntry>
   /** Local (character/item) axis values, keyed by axis id */
   axisValues?: AxisValues
+  /** Character LoRAs (used while not linked to a library character) */
+  loras?: Array<LoraEntry>
 }
 
 interface QuickCharacterLike extends QuickPartsFields {
@@ -32,7 +36,10 @@ export function buildQuickPromptInput(state: {
   negativePrompt: string
   characters: Array<QuickCharacterLike>
   globalAxisValues?: AxisValues
+  /** Quick Params (`loras` = Quick Generate LoRAs) */
+  parameters?: Record<string, unknown>
 }) {
+  const quickLoras = sanitizeLoras(state.parameters?.loras)
   const anyParts = state.characters.some(quickCharHasParts)
   return {
     generalPrompt: state.generalPrompt,
@@ -47,7 +54,11 @@ export function buildQuickPromptInput(state: {
         outfit: c.outfit ?? [],
         axisValues: c.axisValues ?? {},
       }),
+      // Linked characters use the library character's LoRAs (server side)
+      ...((c.libraryCharacterId ?? null) === null &&
+        (c.loras ?? []).length > 0 && { loras: c.loras }),
     })),
+    ...(quickLoras.length > 0 && { loras: quickLoras }),
     // Global axes only matter when a character uses parts
     ...(anyParts && { globalAxisValues: state.globalAxisValues ?? {} }),
   }

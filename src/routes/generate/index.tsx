@@ -136,6 +136,10 @@ function QuickGeneratePage() {
   // ── State ──
   const [state, setState] = useState<QuickGenerateState>(loadState)
   const promptStyle = usePromptStyle(state.generalPrompt)
+  // Character LoRAs (no-87-LoRA-node warning in Params)
+  const quickHasOtherLoras = state.characters.some(
+    (c) => (c.libraryCharacterId ?? null) === null && (c.loras ?? []).length > 0,
+  )
   const [generating, setGenerating] = useState(false)
   const [mobilePane, setMobilePane] = useState<MobilePane>('edit')
 
@@ -639,6 +643,8 @@ function QuickGeneratePage() {
                 localParams={state.parameters}
                 set={setParam}
                 style={promptStyle}
+                loraScope="quick"
+                hasOtherLoras={quickHasOtherLoras}
               />
             ),
           },

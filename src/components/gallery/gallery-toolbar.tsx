@@ -25,6 +25,7 @@ import { Slider } from '@/components/ui/slider'
 import { PromptTagDialog } from '@/components/gallery/prompt-tag-dialog'
 import { WIN_RATE_PRESETS } from '@/lib/win-rate'
 import { useTranslation } from '@/lib/i18n'
+import { loraDisplayName } from '@/lib/loras'
 
 export type { GalleryFilters, GallerySort }
 
@@ -62,6 +63,7 @@ export function activeFilterCount(f: GalleryFilters) {
     f.libraryCharacter,
     f.outfitItem,
     f.outfitPreset,
+    f.lora,
   ].filter(Boolean).length
 }
 
@@ -212,6 +214,13 @@ export function GalleryToolbar({
           kind="bundle"
           label={bundleName ?? String(filters.bundle)}
           onRemove={() => onChange({ bundle: undefined })}
+        />
+      )}
+      {filters.lora && (
+        <Chip
+          kind="lora"
+          label={t('loras.galleryChip', { name: loraDisplayName(filters.lora) })}
+          onRemove={() => onChange({ lora: undefined })}
         />
       )}
       {filters.promptTag && (

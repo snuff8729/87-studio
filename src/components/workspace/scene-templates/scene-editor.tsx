@@ -12,6 +12,7 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import type { SceneItem } from './scenes-pane'
 import type { AxisValues } from '@/lib/character-parts'
+import type { LoraEntry } from '@/lib/loras'
 import { AxisSegmented } from '@/components/parts/axis-segmented'
 import { parseAxisValues } from '@/lib/character-parts'
 import { getLibrary } from '@/server/functions/library'
@@ -41,6 +42,8 @@ import { ExpandedEditorDialog } from '@/components/prompt-editor/expanded-editor
 import { PromptEditorHeader } from '@/components/prompt-editor/prompt-editor-header'
 import { TagGalleryDialog } from '@/components/tag-gallery/tag-gallery-dialog'
 import { updateScene } from '@/server/functions/scenes'
+import { LoraListEditor } from '@/components/loras/lora-list-editor'
+import { parseLoras } from '@/lib/loras'
 
 const PromptEditor = lazy(() =>
   import('@/components/prompt-editor/prompt-editor').then((m) => ({
@@ -195,6 +198,7 @@ export function SceneEditor({
   onRename,
   onValuesChange,
   onAxisValuesChange,
+  onLorasChange,
   onDuplicate,
   onDelete,
   flushRef: externalFlushRef,
@@ -210,6 +214,8 @@ export function SceneEditor({
   onValuesChange: (sceneId: number, json: string) => void
   /** Optimistic parent update with the latest axisValues JSON */
   onAxisValuesChange: (sceneId: number, json: string) => void
+  /** Optimistic parent update with the latest LoRAs JSON */
+  onLorasChange?: (sceneId: number, json: string) => void
   onDuplicate: (scene: SceneItem) => void
   onDelete: (scene: SceneItem) => void
   /** Lets the dialog flush this editor's pending save (before Apply) */
@@ -227,6 +233,11 @@ export function SceneEditor({
     parseAxisValues(scene.axisValues),
   )
   const axisValuesRef = useRef(axisValues)
+  const [loras, setLoras] = useState<Array<LoraEntry>>(() =>
+    parseLoras(scene.loras),
+  )
+  const lorasRef = useRef(loras)
+  const [lorasOpen, setLorasOpen] = useState(() => loras.length > 0)
   const libraryQuery = useQuery({
     queryKey: ['library', null],
     queryFn: () => getLibrary({ data: {} }),
@@ -268,6 +279,20 @@ export function SceneEditor({
   onValuesChangeRef.current = onValuesChange
   const onAxisValuesChangeRef = useRef(onAxisValuesChange)
   onAxisValuesChangeRef.current = onAxisValuesChange
+  const onLorasChangeRef = useRef(onLorasChange)
+  onLorasChangeRef.current = onLorasChange
+
+  function changeLoras(next: Array<LoraEntry>) {
+    lorasRef.current = next
+    dirtyRef.current = true
+    setLoras(next)
+    onLorasChangeRef.current?.(sceneId, JSON.stringify(next))
+    clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(
+      () => void flushRef.current(),
+      SAVE_DEBOUNCE_MS,
+    )
+  }
 
   function flush(): Promise<void> {
     clearTimeout(timerRef.current)
@@ -275,11 +300,17 @@ export function SceneEditor({
     dirtyRef.current = false
     const json = JSON.stringify(valuesRef.current)
     const axes = axisValuesRef.current
+    const sceneLoras = lorasRef.current
     if (mountedRef.current) setStatus('saving')
     chainRef.current = chainRef.current
       .then(() =>
         updateScene({
-          data: { id: sceneId, placeholders: json, axisValues: axes },
+          data: {
+            id: sceneId,
+            placeholders: json,
+            axisValues: axes,
+            loras: sceneLoras,
+          },
         }),
       )
       .then(() => {
@@ -552,6 +583,23 @@ export function SceneEditor({
           existing={keys}
           onAdd={addKey}
         />
+        <div className="rounded-md border border-border/60 bg-secondary/20 p-3">
+          <LoraListEditor
+            value={loras}
+            onChange={changeLoras}
+            section="template"
+            label={t('loras.sceneTitle')}
+            collapsible={{
+              open: lorasOpen,
+              onToggle: () => setLorasOpen((o) => !o),
+            }}
+            hint={
+              <p className="text-xs text-muted-foreground">
+                {t('loras.templateHint')}
+              </p>
+            }
+          />
+        </div>
       </div>
 
       <ExpandedEditorDialog

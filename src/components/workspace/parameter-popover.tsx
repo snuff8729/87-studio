@@ -45,6 +45,8 @@ import {
   WorkflowStatusBadge,
 } from '@/components/comfy/workflow-status-badge'
 import { useSelectedWorkflow } from '@/components/comfy/comfy-generate'
+import { LoraListEditor } from '@/components/loras/lora-list-editor'
+import { sanitizeLoras } from '@/lib/loras'
 
 // --- Resolution presets ---
 export const RESOLUTION_PRESETS = [
@@ -206,9 +208,19 @@ export interface ParameterFormProps {
   set: (key: string, value: unknown) => void
   /** Style bundle the general prompt brings (null / absent = none) */
   style?: PromptStyleInfo | null
+  /** LoRA section title: project LoRAs (workspace) or Quick Generate LoRAs */
+  loraScope?: 'project' | 'quick'
+  /** Characters / scenes / style bundles carry LoRAs (no-87-LoRA-node warning) */
+  hasOtherLoras?: boolean
 }
 
-export function ParameterForm({ localParams, set, style }: ParameterFormProps) {
+export function ParameterForm({
+  localParams,
+  set,
+  style,
+  loraScope = 'project',
+  hasOtherLoras = false,
+}: ParameterFormProps) {
   const { t } = useTranslation()
   const w = Number(localParams.width ?? 832)
   const h = Number(localParams.height ?? 1216)
@@ -335,6 +347,43 @@ export function ParameterForm({ localParams, set, style }: ParameterFormProps) {
     return items
   }
 
+  const loras = sanitizeLoras(localParams.loras)
+  const noLoraNode =
+    comfy &&
+    !!sel.workflow &&
+    !sel.workflow.hasLoraNode &&
+    (loras.length > 0 || hasOtherLoras)
+  // NovelAI: the section only shows when LoRAs are already set (kept, unused)
+  const loraSection = (comfy || loras.length > 0) && (
+    <section className="space-y-1.5">
+      <LoraListEditor
+        value={loras}
+        onChange={(next) => set('loras', next.length > 0 ? next : undefined)}
+        section="project"
+        engine={comfy ? 'comfyui' : 'nai'}
+        label={
+          loraScope === 'project' ? t('loras.projectTitle') : t('loras.title')
+        }
+        hint={
+          <p className="text-xs text-muted-foreground">
+            {loraScope === 'project'
+              ? t('loras.projectHint')
+              : t('loras.quickHint')}
+          </p>
+        }
+      />
+      {noLoraNode && (
+        <p
+          className="flex items-start gap-1.5 text-xs text-amber-400"
+          data-comfy-no-lora-node
+        >
+          <HugeiconsIcon icon={Alert02Icon} className="mt-0.5 size-3.5 shrink-0" />
+          {t('loras.noLoraNode')}
+        </p>
+      )}
+    </section>
+  )
+
   return (
     <div className="space-y-4">
       {/* Engine */}
@@ -458,6 +507,8 @@ export function ParameterForm({ localParams, set, style }: ParameterFormProps) {
           </Select>
         </section>
       )}
+
+      {loraSection}
 
       <hr className="border-border" />
 

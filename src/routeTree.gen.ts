@@ -15,6 +15,7 @@ import { Route as TagsIndexRouteImport } from './routes/tags/index'
 import { Route as SettingsIndexRouteImport } from './routes/settings/index'
 import { Route as QueueIndexRouteImport } from './routes/queue/index'
 import { Route as MetadataIndexRouteImport } from './routes/metadata/index'
+import { Route as LorasIndexRouteImport } from './routes/loras/index'
 import { Route as GenerateIndexRouteImport } from './routes/generate/index'
 import { Route as GalleryIndexRouteImport } from './routes/gallery/index'
 import { Route as CharactersIndexRouteImport } from './routes/characters/index'
@@ -52,6 +53,11 @@ const QueueIndexRoute = QueueIndexRouteImport.update({
 const MetadataIndexRoute = MetadataIndexRouteImport.update({
   id: '/metadata/',
   path: '/metadata/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LorasIndexRoute = LorasIndexRouteImport.update({
+  id: '/loras/',
+  path: '/loras/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GenerateIndexRoute = GenerateIndexRouteImport.update({
@@ -105,6 +111,7 @@ export interface FileRoutesByFullPath {
   '/characters/': typeof CharactersIndexRoute
   '/gallery/': typeof GalleryIndexRoute
   '/generate/': typeof GenerateIndexRoute
+  '/loras/': typeof LorasIndexRoute
   '/metadata/': typeof MetadataIndexRoute
   '/queue/': typeof QueueIndexRoute
   '/settings/': typeof SettingsIndexRoute
@@ -119,6 +126,7 @@ export interface FileRoutesByTo {
   '/characters': typeof CharactersIndexRoute
   '/gallery': typeof GalleryIndexRoute
   '/generate': typeof GenerateIndexRoute
+  '/loras': typeof LorasIndexRoute
   '/metadata': typeof MetadataIndexRoute
   '/queue': typeof QueueIndexRoute
   '/settings': typeof SettingsIndexRoute
@@ -136,6 +144,7 @@ export interface FileRoutesById {
   '/characters/': typeof CharactersIndexRoute
   '/gallery/': typeof GalleryIndexRoute
   '/generate/': typeof GenerateIndexRoute
+  '/loras/': typeof LorasIndexRoute
   '/metadata/': typeof MetadataIndexRoute
   '/queue/': typeof QueueIndexRoute
   '/settings/': typeof SettingsIndexRoute
@@ -154,6 +163,7 @@ export interface FileRouteTypes {
     | '/characters/'
     | '/gallery/'
     | '/generate/'
+    | '/loras/'
     | '/metadata/'
     | '/queue/'
     | '/settings/'
@@ -168,6 +178,7 @@ export interface FileRouteTypes {
     | '/characters'
     | '/gallery'
     | '/generate'
+    | '/loras'
     | '/metadata'
     | '/queue'
     | '/settings'
@@ -184,6 +195,7 @@ export interface FileRouteTypes {
     | '/characters/'
     | '/gallery/'
     | '/generate/'
+    | '/loras/'
     | '/metadata/'
     | '/queue/'
     | '/settings/'
@@ -199,6 +211,7 @@ export interface RootRouteChildren {
   BundlesIndexRoute: typeof BundlesIndexRoute
   CharactersIndexRoute: typeof CharactersIndexRoute
   GenerateIndexRoute: typeof GenerateIndexRoute
+  LorasIndexRoute: typeof LorasIndexRoute
   MetadataIndexRoute: typeof MetadataIndexRoute
   QueueIndexRoute: typeof QueueIndexRoute
   SettingsIndexRoute: typeof SettingsIndexRoute
@@ -247,6 +260,13 @@ declare module '@tanstack/react-router' {
       path: '/metadata'
       fullPath: '/metadata/'
       preLoaderRoute: typeof MetadataIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/loras/': {
+      id: '/loras/'
+      path: '/loras'
+      fullPath: '/loras/'
+      preLoaderRoute: typeof LorasIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/generate/': {
@@ -345,6 +365,7 @@ const rootRouteChildren: RootRouteChildren = {
   BundlesIndexRoute: BundlesIndexRoute,
   CharactersIndexRoute: CharactersIndexRoute,
   GenerateIndexRoute: GenerateIndexRoute,
+  LorasIndexRoute: LorasIndexRoute,
   MetadataIndexRoute: MetadataIndexRoute,
   QueueIndexRoute: QueueIndexRoute,
   SettingsIndexRoute: SettingsIndexRoute,

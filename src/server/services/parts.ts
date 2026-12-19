@@ -22,6 +22,7 @@ import type {
   OutfitEntry,
   PartsAxis,
 } from '@/lib/character-parts'
+import type { LoraEntry } from '@/lib/loras'
 import {
   cleanCoverRuleConditions,
   outfitEntriesMatch,
@@ -32,6 +33,7 @@ import {
   parseVariables,
   renameVarInText,
 } from '@/lib/character-parts'
+import { parseLoras } from '@/lib/loras'
 
 export type Tx = Pick<typeof db, 'select' | 'insert' | 'update' | 'delete'>
 
@@ -64,6 +66,8 @@ export interface LibraryCharacterRow {
   thumbnailImageId: number | null
   sortOrder: number
   fragments: Array<LibraryFragment>
+  /** Character LoRAs (follow every linked slot / Quick character) */
+  loras?: Array<LoraEntry>
 }
 
 export interface LibraryItemRow extends LibraryCharacterRow {
@@ -271,6 +275,7 @@ export function loadLibraryData(
       imageCount: linkCounts.get(`character:${c.id}`) ?? 0,
       thumbnailPath: thumbOf('character', c.id, c.thumbnailImageId),
       fragments: fragsByChar.get(c.id) ?? [],
+      loras: parseLoras(c.loras),
     })),
     items: itemRows.map((i) => ({
       id: i.id,

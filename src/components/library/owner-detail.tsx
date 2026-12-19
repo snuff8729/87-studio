@@ -18,6 +18,7 @@ import type {
   ItemVariable,
   PartsAxis,
 } from '@/lib/character-parts'
+import type { LoraEntry } from '@/lib/loras'
 import { useSortableOrder } from '@/components/common/sortable-list/use-sortable-order'
 import { SortableList } from '@/components/common/sortable-list/sortable-list'
 import { AddRowButton } from '@/components/common/sortable-list/add-row'
@@ -40,6 +41,8 @@ import {
   updateOutfitItem,
 } from '@/server/functions/library'
 import { useBundleNames } from '@/lib/use-bundles'
+import { LoraListEditor } from '@/components/loras/lora-list-editor'
+import { useDraftSave } from '@/components/loras/use-lora-draft'
 import { useTranslation } from '@/lib/i18n'
 
 export interface OwnerRow {
@@ -53,6 +56,8 @@ export interface OwnerRow {
   variables?: Array<ItemVariable>
   imageCount: number
   thumbnailImageId: number | null
+  /** Library character LoRAs */
+  loras?: Array<LoraEntry>
   fragments: Array<{
     id: number
     text: string
@@ -357,6 +362,10 @@ export function OwnerDetail({
         />
       </section>
 
+      {kind === 'character' && (
+        <LibraryCharacterLoras id={row.id} stored={row.loras ?? []} />
+      )}
+
       {gridAxes.length > 0 && (
         <CombinationGrid
           axes={gridAxes}
@@ -419,5 +428,33 @@ export function OwnerDetail({
         thumbnailImageId={row.thumbnailImageId}
       />
     </div>
+  )
+}
+
+/** Library character "LoRAs": followed by every linked slot / Quick character. */
+function LibraryCharacterLoras({
+  id,
+  stored,
+}: {
+  id: number
+  stored: Array<LoraEntry>
+}) {
+  const { t } = useTranslation()
+  const qc = useQueryClient()
+  const [value, setValue] = useDraftSave(stored, async (loras) => {
+    try {
+      await updateLibraryCharacter({ data: { id, loras } })
+      await qc.invalidateQueries({ queryKey: ['library'] })
+    } catch {
+      toast.error(t('loras.saveFailed'))
+    }
+  })
+  return (
+    <LoraListEditor
+      value={value}
+      onChange={setValue}
+      section="character"
+      label={t('loras.characterTitle')}
+    />
   )
 }

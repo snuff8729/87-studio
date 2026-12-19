@@ -42,6 +42,8 @@ interface DownloadDialogProps {
   libraryCharacterId?: number
   outfitItemId?: number
   outfitPresetId?: number
+  /** Gallery LoRA filter (`?lora=`), applied to filter-based exports */
+  loraName?: string
 }
 
 export function DownloadDialog({
@@ -56,6 +58,7 @@ export function DownloadDialog({
   libraryCharacterId,
   outfitItemId,
   outfitPresetId,
+  loraName,
 }: DownloadDialogProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -151,6 +154,7 @@ export function DownloadDialog({
                   libraryCharacterId,
                   outfitItemId,
                   outfitPresetId,
+                  loraName,
                 }
               : {
                   projectId,
@@ -164,6 +168,7 @@ export function DownloadDialog({
                   libraryCharacterId,
                   outfitItemId,
                   outfitPresetId,
+                  loraName,
                 }),
           filenameTemplate: template || undefined,
         },
