@@ -18,6 +18,9 @@ NovelAI(NAI) V4 ~ V5를 활용하여 캐릭터 이미지 세트를 효율적으�
 - **캐릭터 위치** — 캐릭터별 AI / 랜덤 / 고정 위치, 씬별 오버라이드
 - **참조 이미지** — Vibe Transfer, Precise Reference
 - **NAI V5 지원** — V5 Curated/Full 포함 전체 모델, SMEA/DYN·VAR+·DECRISP·랜덤 해상도 옵션, 사이드바/설정에 Anlas·사용량 표시
+- **ComfyUI 엔진** — 내 ComfyUI 워크플로로도 생성 (설정 › ComfyUI에서 폴더 지정·87 노드 설치·워크플로 등록, Params에서 엔진 선택)
+  - 워크플로에 `87 Studio Input`/`87 Studio Output` 노드를 연결해 저장하면, ComfyUI에서 고쳐 저장한 내용이 다음 생성부터 자동 반영
+  - 프롬프트·캐릭터 목록(위치 포함)·크기·Steps·CFG·시드 등을 87 Studio에서 넣고, 결과는 같은 갤러리에 저장
 - **빠른 생성** — 프로젝트 없이 바로 생성 (캐릭터 파츠·위치·참조 이미지 포함)
 - **생성 큐** — 진행 카드, 일시정지, 드래그 재정렬, 실패 재시도, 서버 재시작 시 자동 복구
 
