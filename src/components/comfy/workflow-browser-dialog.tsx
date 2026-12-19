@@ -284,8 +284,13 @@ export function WorkflowBrowserDialog({
 
 function RegisterProblem({ result }: { result: RegisterResult }) {
   const { t } = useTranslation()
-  const hint =
-    result.blocked === 'noId'
+  // no id because the file has no 87 nodes at all: saving again won't help,
+  // the reason is the missing node (issue list)
+  const no87 = result.blocked === 'noId' && result.status === 'no87'
+  const needsSave = result.blocked === 'noId' && !no87
+  const hint = no87
+    ? null
+    : needsSave
       ? t('comfy.browser.noIdHint')
       : result.blocked === 'duplicate'
         ? t('comfy.browser.duplicateHint')
@@ -298,14 +303,14 @@ function RegisterProblem({ result }: { result: RegisterResult }) {
       data-comfy-register-problem={result.blocked ?? ''}
     >
       <div className="text-sm font-medium">
-        {result.blocked === 'noId'
+        {needsSave
           ? t('comfy.issue.needsSave')
           : t('comfy.browser.problems', { name: result.name })}
       </div>
-      {result.blocked !== 'noId' && result.blocked !== 'duplicate' && (
+      {!needsSave && result.blocked !== 'duplicate' && (
         <IssueList issues={result.issues} />
       )}
-      <p className="text-xs text-muted-foreground">{hint}</p>
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
       {result.uncontrolledSeeds > 0 && result.blocked === 'needsForce' && (
         <p className="flex items-start gap-1 text-xs text-muted-foreground">
           <HugeiconsIcon
