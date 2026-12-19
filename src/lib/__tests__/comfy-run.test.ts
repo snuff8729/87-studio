@@ -6,8 +6,11 @@ import {
   buildComfyImageMeta,
   buildRunPrompt,
   comfyNumericValues,
+  pngWorkflow,
+  recordedSeed,
   sentPromptsOf,
 } from '../comfy-run'
+import { INPUT_PINS } from '../comfy-types'
 import type { ComfySnapshot, Studio87Values } from '../comfy-types'
 
 const saved = JSON.parse(
@@ -235,7 +238,8 @@ describe('buildComfyImageMeta', () => {
       scheduler: 'karras',
     })
     return {
-      snap: snap(),
+      // every 87 pin wired: all values were used
+      snap: { ...snap(), connectedPins: [...INPUT_PINS] },
       promptId: 'p-1',
       values: v,
       sentPrompts: sentPromptsOf(v),
@@ -307,6 +311,76 @@ describe('buildComfyImageMeta', () => {
     expect(meta.characterPositions).toEqual(positions)
     expect(meta.wildcards).toEqual(wildcards)
     expect(meta.style).toEqual(style)
+  })
+})
+
+describe('recordedSeed / unwired pins', () => {
+  it('87 seed pin wired (or unknown) → the 87 seed', () => {
+    expect(recordedSeed(['seed'], 7, { '8.seed': 42 })).toEqual({
+      seed: 7,
+      used: true,
+    })
+    expect(recordedSeed(undefined, 7, {})).toEqual({ seed: 7, used: true })
+  })
+  it('seed pin unwired → first controlled seed/noise_seed value', () => {
+    expect(
+      recordedSeed(['prompt'], 7, {
+        '5.steps': 3,
+        '9:2.noise_seed': 99,
+        '8.seed': 42,
+      }),
+    ).toEqual({ seed: 99, used: true })
+  })
+  it('seed pin unwired and no controlled seed → 87 seed, not used', () => {
+    expect(recordedSeed(['prompt'], 7, { '5.steps': 3 })).toEqual({
+      seed: 7,
+      used: false,
+    })
+  })
+  it('meta: unwired pins are left out of parameters; seed from the sampler', () => {
+    const v = values({
+      steps: 22,
+      cfg: 5,
+      cfgRescale: 0,
+      sampler: 'euler',
+      scheduler: 'karras',
+    })
+    const meta = buildComfyImageMeta({
+      snap: { ...snap(), connectedPins: ['prompt', 'width', 'steps'] },
+      promptId: 'p',
+      values: v,
+      sentPrompts: sentPromptsOf(v),
+      controlValues: { '8.seed': 42 },
+      prompts: { generalPrompt: '', negativePrompt: '', characterPrompts: [] },
+    })
+    expect(meta.parameters).toEqual({ width: 1024, steps: 22, seed: 42 })
+  })
+  it('meta: no seed used anywhere → parameters without seed', () => {
+    const v = values()
+    const meta = buildComfyImageMeta({
+      snap: { ...snap(), connectedPins: [] },
+      promptId: 'p',
+      values: v,
+      sentPrompts: sentPromptsOf(v),
+      controlValues: {},
+      prompts: { generalPrompt: '', negativePrompt: '', characterPrompts: [] },
+    })
+    expect(meta.parameters).toEqual({})
+  })
+})
+
+describe('pngWorkflow', () => {
+  it('drops extra.studio87, keeps the rest of the graph (copy)', () => {
+    const file = structuredClone(saved)
+    const w = pngWorkflow(file)!
+    expect((w.extra as Record<string, unknown>).studio87).toBeUndefined()
+    expect((w.extra as Record<string, unknown>).ds).toEqual(file.extra.ds)
+    expect(w.nodes).toEqual(file.nodes)
+    expect(file.extra.studio87).toBeDefined()
+  })
+  it('non-objects → undefined', () => {
+    expect(pngWorkflow(null)).toBeUndefined()
+    expect(pngWorkflow([1])).toBeUndefined()
   })
 })
 

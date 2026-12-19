@@ -58,7 +58,13 @@ export async function attachComfySnapshot(
  */
 export async function refreshComfySnapshot(
   resolvedParametersJson: string,
-): Promise<{ json: string; changed: boolean }> {
+): Promise<{
+  json: string
+  changed: boolean
+  /** when changed: the replaced and the new snapshot (for pending jobs) */
+  old?: ComfySnapshot
+  snapshot?: ComfySnapshot
+}> {
   let parsed: Record<string, unknown>
   try {
     parsed = JSON.parse(resolvedParametersJson) as Record<string, unknown>
@@ -71,7 +77,12 @@ export async function refreshComfySnapshot(
   const snapshot = await takeSnapshot(old?.workflowId ?? parsed.comfyWorkflowId)
   const changed = JSON.stringify(old ?? null) !== JSON.stringify(snapshot)
   if (!changed) return { json: resolvedParametersJson, changed: false }
-  return { json: JSON.stringify({ ...parsed, comfy: snapshot }), changed }
+  return {
+    json: JSON.stringify({ ...parsed, comfy: snapshot }),
+    changed,
+    ...(old?.uid && old.api && { old: old as ComfySnapshot }),
+    snapshot,
+  }
 }
 
 /**

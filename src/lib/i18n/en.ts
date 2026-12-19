@@ -1638,7 +1638,10 @@ const en = {
       ok: 'OK',
       offline: 'ComfyUI not connected — file checks only',
       missingFile: 'File missing',
+      warn: 'Warning: {{reason}}',
     },
+    warnHint:
+      'Generate is allowed. ComfyUI checks these values when it runs and the queue shows any error.',
     issue: {
       noInput: 'No 87 input node',
       multipleInputs: 'More than one 87 input node',

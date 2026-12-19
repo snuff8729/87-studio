@@ -99,12 +99,24 @@ function collectControls(graph, apiOut, prefix = '', out = []) {
   return out
 }
 
+// Cheap pre-check on the serialized state (root nodes + subgraph
+// definitions): most saved workflows have no 87 input node, and for those
+// the hook must not run graphToPrompt() or change anything.
+function hasInputNode(state) {
+  const isInput = (n) => n?.type === INPUT_TYPE
+  if ((state?.nodes ?? []).some(isInput)) return true
+  for (const sg of state?.definitions?.subgraphs ?? [])
+    if ((sg?.nodes ?? []).some(isInput)) return true
+  return false
+}
+
 async function beforeSave(wf) {
   const store = workflowStore()
   const activeState = wf.changeTracker?.activeState
   // graphToPrompt() describes the canvas graph = the active workflow only.
   // Proxy vs raw object differ, so compare by path (spec §4.4).
   if (!activeState || !wf.path || wf.path !== store?.activeWorkflow?.path) return
+  if (!hasInputNode(activeState)) return
   const { output } = await app.graphToPrompt()
   if (!Object.values(output).some((n) => n?.class_type === INPUT_TYPE)) return
   const path = relPath(wf.path)

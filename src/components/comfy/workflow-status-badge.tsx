@@ -40,6 +40,11 @@ export function WorkflowStatusBadge({
     icon = Alert02Icon
     label = lines[0] ?? status
     tone = 'text-amber-400'
+  } else if (lines.length > 0) {
+    // warnings only (missing combo values): not blocking
+    icon = Alert02Icon
+    label = t('comfy.status.warn', { reason: lines[0] })
+    tone = 'text-amber-400'
   } else if (offline) {
     icon = WifiDisconnected02Icon
     label = t('comfy.status.offline')
@@ -48,6 +53,7 @@ export function WorkflowStatusBadge({
   return (
     <span
       data-status={status}
+      data-warn={status === 'ok' && lines.length > 0 ? '' : undefined}
       data-offline={offline ? '' : undefined}
       title={lines.length > 1 ? lines.join('\n') : label}
       className={cn(
@@ -63,21 +69,31 @@ export function WorkflowStatusBadge({
   )
 }
 
-/** Issue lines (max 5 + "외 N개") under a row/result. */
+/**
+ * Issue lines (max 5 + "외 N개") under a row/result. `warn` = an ok
+ * workflow's warnings (amber, "경고" + a not-blocking hint).
+ */
 export function IssueList({
   issues,
+  warn = false,
   className,
 }: {
   issues: ReadonlyArray<WorkflowIssue>
+  warn?: boolean
   className?: string
 }) {
   const { t } = useTranslation()
   const lines = issueLines(issues, t)
   if (!lines.length) return null
-  return (
+  const list = (
     <ul
       data-comfy-issues
-      className={cn('space-y-0.5 text-xs text-muted-foreground', className)}
+      data-comfy-warn={warn ? '' : undefined}
+      className={cn(
+        'space-y-0.5 text-xs',
+        warn ? 'text-amber-400/90' : 'text-muted-foreground',
+        !warn && className,
+      )}
     >
       {lines.map((l) => (
         <li key={l} className="break-words">
@@ -85,5 +101,12 @@ export function IssueList({
         </li>
       ))}
     </ul>
+  )
+  if (!warn) return list
+  return (
+    <div className={cn('space-y-0.5', className)}>
+      {list}
+      <p className="text-xs text-muted-foreground">{t('comfy.warnHint')}</p>
+    </div>
   )
 }

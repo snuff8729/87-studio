@@ -13,6 +13,7 @@ import {
   getGlobalQueueStats,
   getNextBatchOrder,
   getQueueStatus,
+  propagateComfySnapshot,
   reorderBatches,
   reorderJobsInBatch,
 } from '../services/generation'
@@ -20,6 +21,7 @@ import { refreshComfySnapshot } from '../services/comfy-snapshot'
 import { createLogger } from '../services/logger'
 import { previewResolvedPrompts } from '../services/prompt'
 import type { ResolvedPrompts } from '../services/prompt'
+import type { ComfySnapshot } from '@/lib/comfy-types'
 
 const log = createLogger('fn.queue')
 
@@ -222,11 +224,16 @@ export const retryBatch = createServerFn({ method: 'POST' })
     // ComfyUI: use the latest saved workflows (any not ready → throws, nothing queued)
     const refreshedParams = new Map<number, string>()
     let refreshed = false
+    const replaced: Array<{ old: ComfySnapshot; snapshot: ComfySnapshot }> = []
     for (const job of failedJobs) {
       const r = await refreshComfySnapshot(job.resolvedParameters)
       refreshedParams.set(job.id, r.json)
       if (r.changed) refreshed = true
+      if (r.old && r.snapshot)
+        replaced.push({ old: r.old, snapshot: r.snapshot })
     }
+    // pending jobs queued from the same save(s) get the new save too
+    for (const r of replaced) propagateComfySnapshot(r.old, r.snapshot)
 
     const newBatch = db
       .insert(generationBatches)
@@ -265,7 +272,7 @@ export const retryBatch = createServerFn({ method: 'POST' })
       refreshed,
     })
     enqueueBatch(newBatch.id)
-    return { ...newBatch, refreshed }
+    return { id: newBatch.id, refreshed }
   })
 
 /** Combined queue status + global stats */

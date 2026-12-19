@@ -32,6 +32,9 @@ export const MSG = {
   timeout: (ms: number) =>
     `${Math.max(1, Math.round(ms / 60000))}분 안에 끝나지 않아 중단했어요`,
   cancelled: '취소했어요',
+  vanished:
+    'ComfyUI 대기열에서 이 작업이 사라졌어요 (ComfyUI에서 지운 것 같아요)',
+  interrupted: 'ComfyUI에서 실행이 중단됐어요',
 }
 
 /** Stable client id for /prompt (one per 87 Studio server). */
@@ -142,14 +145,24 @@ export function formatNodeErrors(
   return lines.slice(0, 3).join('; ') + more
 }
 
+/**
+ * Queue a prompt. `workflow` (the saved graph) goes into
+ * `extra_data.extra_pnginfo` like ComfyUI's Run, so images saved by
+ * SaveImage nodes carry the workflow.
+ */
 export async function queuePromptAt(
   url: string,
   prompt: ApiPrompt,
+  workflow?: Record<string, unknown>,
 ): Promise<{ promptId: string }> {
   const res = await request(url, '/prompt', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ prompt, client_id: CLIENT_ID }),
+    body: JSON.stringify({
+      prompt,
+      client_id: CLIENT_ID,
+      ...(workflow && { extra_data: { extra_pnginfo: { workflow } } }),
+    }),
     timeoutMs: 30000,
   })
   let body: {
@@ -191,6 +204,38 @@ export async function interruptAt(
   await post('/interrupt', { prompt_id: promptId })
 }
 
+/**
+ * Is the prompt still in ComfyUI's queue (running or pending)? null =
+ * unknown (request failed / unexpected answer): don't conclude anything.
+ */
+export async function inQueueAt(
+  url: string,
+  promptId: string,
+): Promise<boolean | null> {
+  try {
+    const q = await json<{
+      queue_running?: Array<Array<unknown>>
+      queue_pending?: Array<Array<unknown>>
+    }>(url, '/queue', 10000)
+    if (!Array.isArray(q.queue_running) && !Array.isArray(q.queue_pending))
+      return null
+    return [...(q.queue_running ?? []), ...(q.queue_pending ?? [])].some(
+      (item) => Array.isArray(item) && item[1] === promptId,
+    )
+  } catch {
+    return null
+  }
+}
+
+/** Stopped from ComfyUI (its Cancel/interrupt): execution_interrupted. */
+function wasInterrupted(entry: HistoryEntry): boolean {
+  return (
+    entry.status?.status_str === 'error' &&
+    !!entry.status.messages?.some((m) => m[0] === 'execution_interrupted') &&
+    !entry.status.messages.some((m) => m[0] === 'execution_error')
+  )
+}
+
 function executionError(entry: HistoryEntry): string | null {
   if (entry.status?.status_str !== 'error') return null
   const msg = entry.status.messages?.find(
@@ -209,7 +254,11 @@ function executionError(entry: HistoryEntry): string | null {
 /**
  * Poll `/history/{id}` every `pollMs` until done. execution_error →
  * ComfyError('execution'); timeout → interrupt + ComfyError('timeout');
- * `isCancelled()` → interrupt + ComfyError('cancelled').
+ * `isCancelled()` → interrupt + ComfyError('cancelled'). Stopped or
+ * removed from ComfyUI's own UI: execution_interrupted → "실행이 중단됐어요";
+ * every `queueCheckEvery` polls without history the prompt must still be
+ * in `/queue`, else → "대기열에서 사라졌어요". (Our own cancel/pause never
+ * gets there: it throws 'cancelled' right after interrupting.)
  */
 export async function waitForHistoryAt(
   url: string,
@@ -217,16 +266,37 @@ export async function waitForHistoryAt(
   timeoutMs: number,
   isCancelled?: () => boolean,
   pollMs = 1000,
+  queueCheckEvery = 10,
 ): Promise<HistoryEntry> {
   const end = Date.now() + timeoutMs
+  const history = async () =>
+    (
+      await json<Record<string, HistoryEntry | undefined>>(
+        url,
+        `/history/${encodeURIComponent(promptId)}`,
+        10000,
+      )
+    )[promptId]
+  let polls = 0
   for (;;) {
-    const h = await json<Record<string, HistoryEntry | undefined>>(
-      url,
-      `/history/${encodeURIComponent(promptId)}`,
-      10000,
-    )
-    const entry = h[promptId]
+    let entry = await history()
+    polls++
+    if (!entry && polls % queueCheckEvery === 0) {
+      const queued = await inQueueAt(url, promptId)
+      // finished between the two requests? look at the history once more
+      if (queued === false) {
+        entry = await history()
+        if (!entry) {
+          if (isCancelled?.()) throw new ComfyError('cancelled', MSG.cancelled)
+          throw new ComfyError('execution', MSG.vanished)
+        }
+      }
+    }
     if (entry) {
+      if (wasInterrupted(entry)) {
+        if (isCancelled?.()) throw new ComfyError('cancelled', MSG.cancelled)
+        throw new ComfyError('execution', MSG.interrupted)
+      }
       const err = executionError(entry)
       if (err) throw new ComfyError('execution', err)
       if (entry.status?.completed || entry.status?.status_str === 'success')

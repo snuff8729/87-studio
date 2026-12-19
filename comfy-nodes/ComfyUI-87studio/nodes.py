@@ -100,7 +100,7 @@ class Studio87Output:
         for image in images:
             arr = np.clip(255.0 * image.cpu().numpy(), 0, 255).astype(np.uint8)
             file = f"{filename}_{counter:05}_.png"
-            Image.fromarray(arr).save(os.path.join(full_folder, file), compress_level=1)
+            Image.fromarray(arr).save(os.path.join(full_folder, file), compress_level=4)
             results.append({"filename": file, "subfolder": subfolder, "type": "temp"})
             counter += 1
         # `images` = ComfyUI's standard preview key (shown when the workflow is

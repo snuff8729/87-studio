@@ -428,10 +428,14 @@ export function ParameterForm({ localParams, set, style }: ParameterFormProps) {
             />
           )}
           {sel.workflow &&
-            sel.workflow.status !== 'ok' &&
-            sel.workflow.issues.length > 1 && (
-              <IssueList issues={sel.workflow.issues} />
-            )}
+            (sel.workflow.status === 'ok'
+              ? sel.workflow.issues.length > 0 && (
+                  // warnings only (missing values): Generate stays allowed
+                  <IssueList issues={sel.workflow.issues} warn />
+                )
+              : sel.workflow.issues.length > 1 && (
+                  <IssueList issues={sel.workflow.issues} />
+                ))}
         </section>
       ) : (
         /* Model */

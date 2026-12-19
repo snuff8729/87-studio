@@ -76,8 +76,11 @@ export async function getObjectInfo(force = false): Promise<ObjectInfo | null> {
   return value
 }
 
-export function queuePrompt(prompt: ApiPrompt): Promise<{ promptId: string }> {
-  return queuePromptAt(getComfyUrl(), prompt)
+export function queuePrompt(
+  prompt: ApiPrompt,
+  workflow?: Record<string, unknown>,
+): Promise<{ promptId: string }> {
+  return queuePromptAt(getComfyUrl(), prompt, workflow)
 }
 
 export function waitForHistory(

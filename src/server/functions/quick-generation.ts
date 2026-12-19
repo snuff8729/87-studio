@@ -69,7 +69,7 @@ export const createQuickGenerationJob = createServerFn({ method: 'POST' })
         completedCount: 0,
         status: 'pending',
       })
-      .returning()
+      .returning({ id: generationJobs.id })
       .get()
 
     enqueueBatch(batch.id)
@@ -80,7 +80,8 @@ export const createQuickGenerationJob = createServerFn({ method: 'POST' })
       count: data.count,
     })
 
-    return job
+    // ids only: resolved_parameters may hold a large ComfyUI snapshot
+    return { id: job.id, batchId: batch.id }
   })
 
 export const listQuickImages = createServerFn({ method: 'GET' })

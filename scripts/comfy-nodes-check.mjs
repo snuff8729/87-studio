@@ -208,11 +208,30 @@ async function uiChecks() {
       const n = window.LiteGraph.createNode('KSampler')
       window.app.graph.add(n)
       window.app.extensionManager.workflow.activeWorkflow.changeTracker.checkState()
+      // count graphToPrompt calls: the save hook must return early here
+      const orig = window.app.graphToPrompt
+      window.__g2p = 0
+      window.app.graphToPrompt = function (...a) {
+        window.__g2p++
+        return orig.apply(this, a)
+      }
     })
     await page.mouse.click(700, 820)
     await page.keyboard.press('Control+s')
     await promptName('check-d')
     check(fs.existsSync(path.join(WF_DIR, 'check-d.json')) && !read('check-d.json').extra?.studio87, 'no 87 input node → no extra.studio87')
+    const g2p = await page.evaluate(() => window.__g2p)
+    check(g2p === 0, `no 87 input node → save hook returns early, no graphToPrompt (${g2p} calls)`)
+    // save again (Ctrl+S on the now-named file): still no call, no change
+    const dBefore = fs.readFileSync(path.join(WF_DIR, 'check-d.json'), 'utf8')
+    await page.mouse.click(700, 820)
+    await page.keyboard.press('Control+s')
+    await page.waitForTimeout(1500)
+    const g2p2 = await page.evaluate(() => window.__g2p)
+    check(
+      g2p2 === 0 && !JSON.parse(fs.readFileSync(path.join(WF_DIR, 'check-d.json'), 'utf8')).extra?.studio87,
+      `re-save without 87 nodes: still no graphToPrompt (${g2p2}), no extra.studio87 (file ${dBefore === fs.readFileSync(path.join(WF_DIR, 'check-d.json'), 'utf8') ? 'unchanged' : 'rewritten'})`,
+    )
   } catch (e) {
     check(false, `ui error: ${e?.message ?? e}`)
     await page.screenshot({ path: path.join(TMP, 'ui-fail.png') }).catch(() => {})

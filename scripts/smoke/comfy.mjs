@@ -17,7 +17,12 @@
 //   failures: ComfyUI down at Generate → queued → banner "ComfyUI에 연결할 수
 //     없어요" → back up → Retry completes; node_errors → banner text → file
 //     re-saved (fixed) → Retry uses the new api + "최신 워크플로로 다시 시도";
-//     Retry while the workflow is not ready → stays failed, readable reason
+//     Retry while the workflow is not ready → stays failed, readable reason;
+//     missing LoRA = warning only (registers without force, amber badge,
+//     Generate allowed) → 2-scene Generate fails on scene 1 → fixed save →
+//     Resume → BOTH scenes run the new save (pending job refreshed too);
+//     stopped / removed from ComfyUI's own UI → readable failures + Retry
+//   reinstall of the 87 nodes removes stale files; extra_pnginfo.workflow sent
 //   pause / cancel while a ComfyUI run is in flight → /interrupt, no image rows,
 //     pending / cancelled, no error banner
 //   sync: rename/move → list name updated, generation continues; delete →
@@ -254,6 +259,13 @@ const toastText = () =>
     .locator('[data-sonner-toast]')
     .allInnerTexts()
     .then((a) => a.join(' | '))
+// removing sonner's DOM can crash React on the next toast: wait them out
+const waitNoToasts = () =>
+  until(
+    async () => (await page.locator('[data-sonner-toast]').count()) === 0,
+    20000,
+    'toasts gone',
+  )
 const clearToasts = () =>
   page.evaluate(() =>
     document.querySelectorAll('[data-sonner-toast]').forEach((t) => t.remove()),
@@ -369,6 +381,23 @@ check(
   )),
   'settings: 87 nodes "설치됨 v1" (fake /object_info has the nodes)',
 )
+// reinstall replaces the folder: a file not in the pack doesn't linger
+const NODES_DEST = path.join(COMFY_DIR, 'custom_nodes/ComfyUI-87studio')
+const stale = path.join(NODES_DEST, 'web/stale-old.js')
+fs.writeFileSync(stale, '// left over from an older pack')
+fs.writeFileSync(path.join(COMFY_DIR, 'custom_nodes/other-pack.txt'), 'keep')
+await waitNoToasts()
+await installBtn.click()
+check(
+  !!(await until(
+    async () => /설치했어요/.test(await toastText()) && !fs.existsSync(stale),
+    10000,
+    'reinstall',
+  )) &&
+    fs.existsSync(path.join(NODES_DEST, 'web/studio87.js')) &&
+    fs.existsSync(path.join(COMFY_DIR, 'custom_nodes/other-pack.txt')),
+  'settings: reinstall removes stale files of the old pack (other custom_nodes untouched)',
+)
 
 // workflow browser + registration
 async function openBrowser() {
@@ -417,25 +446,28 @@ check(
   (await dlg.locator('[data-comfy-force]').count()) === 0,
   'register 87없음: no force button (no id to track)',
 )
-// missing LoRA value → needsForce → 그래도 등록
+// missing LoRA value → a warning only: registered right away (no force),
+// the warning listed in the register toast
+await waitNoToasts()
 await fileBtn(dlg, '없는값.json').click()
-await until(
-  async () =>
-    (await problem.getAttribute('data-comfy-register-problem')) === 'needsForce',
-  8000,
-  'needsForce',
-)
-check(
-  (await problem.innerText()).includes(
-    '없는 값: LoraLoader #3 lora_name = missing_lora.safetensors',
-  ),
-  'register 없는값: "없는 값: LoraLoader #3 lora_name = missing_lora.safetensors"',
-)
-await dlg.locator('[data-comfy-force]').click()
 await dlg.waitFor({ state: 'hidden', timeout: 8000 })
 check(
   !!q1(`select id from comfy_workflows where path = '없는값.json'`),
-  'register 없는값: force-registered',
+  'register 없는값: registered without "그래도 등록" (missing value = warning)',
+)
+const warnToast = await until(
+  async () => {
+    const t = await toastText()
+    return /없는값.*등록했어요/.test(t) && t
+  },
+  6000,
+  'warning toast',
+)
+check(
+  !!warnToast &&
+    warnToast.includes('없는 값: LoraLoader #3 lora_name = missing_lora.safetensors') &&
+    warnToast.includes('생성은 할 수 있어요'),
+  'register 없는값: toast lists "없는 값: LoraLoader #3 lora_name = missing_lora.safetensors" + not-blocking hint',
 )
 dlg = await openBrowser()
 await fileBtn(dlg, '정상.json').click()
@@ -461,9 +493,11 @@ check(
 )
 const badId = q1(`select id from comfy_workflows where path = '없는값.json'`)?.id
 check(
-  (await statusOf(badId).getAttribute('data-status')) === 'badValues' &&
-    (await rowOf(badId).innerText()).includes('없는 값'),
-  'list: 없는값 → ⚠ 없는 값',
+  (await statusOf(badId).getAttribute('data-status')) === 'ok' &&
+    (await statusOf(badId).getAttribute('data-warn')) === '' &&
+    (await statusOf(badId).innerText()).includes('경고: 없는 값') &&
+    (await rowOf(badId).locator('[data-comfy-warn]').count()) === 1,
+  'list: 없는값 → amber "경고: 없는 값" (status ok) + warning list with hint',
 )
 await card.scrollIntoViewIfNeeded()
 await shot('settings-1440')
@@ -605,6 +639,22 @@ for (const m of metas) {
     bodyMatches++
 }
 check(bodyMatches === 4, `DB ↔ fake: sentPrompts/characters/seeds equal the /prompt bodies (${bodyMatches}/4)`)
+check(
+  wBodies.every((b) => {
+    const wf = b.body.extra_data?.extra_pnginfo?.workflow
+    return (
+      Array.isArray(wf?.nodes) &&
+      wf.nodes.length === ORIGINAL_OK.nodes.length &&
+      wf.extra &&
+      !('studio87' in wf.extra)
+    )
+  }),
+  'extra_data.extra_pnginfo.workflow sent (saved graph without extra.studio87), like ComfyUI Run',
+)
+check(
+  wImages.every((g, k) => g.seed === metas[k].parameters.seed),
+  'seed pin wired: generated_images.seed = parameters.seed = the 87 seed',
+)
 const k8 = wBodies.map((b) => b.body.prompt['8'].inputs.seed)
 check(
   new Set(k8).size === k8.length,
@@ -689,8 +739,12 @@ async function quickGenerate(label, opts) {
   await until(async () => await btn.isEnabled(), 8000, `${label}: Generate enabled`)
   const before = q1('select coalesce(max(id),0) m from generation_batches').m
   await btn.click()
+  // batch and job rows are separate commits: wait until the job is visible
   const b = await until(
-    () => q1('select * from generation_batches where id > ?', before),
+    () => {
+      const row = q1('select * from generation_batches where id > ?', before)
+      return row && jobsOfBatch(row.id).length > 0 ? row : null
+    },
     10000,
     `${label}: batch created`,
   )
@@ -860,6 +914,149 @@ check(
   !!(await waitJob(ej?.id, ['completed'], 20000, 'job completed after re-save')),
   '(e) after saving in ComfyUI again, Retry completes',
 )
+
+// ── 7b. Retry/Resume also refreshes the pending jobs of the same Generate ──
+// A missing LoRA is only a warning now: Generate is allowed, ComfyUI's
+// /prompt validation rejects scene 1; scene 2 waits (pending) with the same
+// snapshot. After fixing + saving in ComfyUI, Retry must move BOTH jobs to
+// the new save (scene 2 would otherwise fail again with the fixed error).
+const LORA_OK = ORIGINAL_OK.extra.studio87.api['3'].inputs.lora_name
+const setLora = (name) => (w) => {
+  w.nodes.find((n) => n.id === 3).widgets_values[0] = name
+  w.extra.studio87.api['3'].inputs.lora_name = name
+}
+writeWf('정상.json', resaved(fixedOk, setLora('missing_lora.safetensors')))
+await open('/settings#settings-comfyui')
+check(
+  !!(await until(
+    async () =>
+      (await statusOf(WF_ID).getAttribute('data-status')) === 'ok' &&
+      (await statusOf(WF_ID).getAttribute('data-warn')) === '',
+    10000,
+    'warn badge',
+  )),
+  '7b: missing LoRA in the selected workflow → "경고" badge, status ok',
+)
+await open(`/workspace/${projectId}`)
+await page.getByRole('tab').nth(3).click()
+await page.getByTestId('engine-seg').waitFor({ timeout: 10000 })
+check(
+  (await page.locator('[data-comfy-selected-status][data-warn]').count()) === 1 &&
+    (await page.locator('[data-comfy-warn]').count()) === 1 &&
+    (await page.getByTestId('generate-blocked-reason').count()) === 0,
+  '7b: Params shows the warning (amber + hint) and Generate stays allowed',
+)
+await setCounts([1, 1])
+const pBefore = q1('select coalesce(max(id),0) m from generation_batches').m
+n0 = acceptedPrompts().length
+await wsGenerate.click()
+const PB = await until(
+  () => q1('select * from generation_batches where id > ?', pBefore),
+  10000,
+  '7b batch created',
+)
+const pJobs = () => jobsOfBatch(PB?.id ?? -1)
+await until(() => pJobs()[0]?.status === 'failed', 20000, '7b scene 1 failed', 300)
+check(
+  pJobs().length === 2 &&
+    pJobs()[0].status === 'failed' &&
+    pJobs()[1].status === 'pending' &&
+    /노드 #3 LoraLoader: lora_name 'missing_lora\.safetensors' 없음/.test(
+      pJobs()[0].error_message ?? '',
+    ),
+  `7b: ComfyUI validation rejected scene 1 ("${pJobs()[0]?.error_message}"), scene 2 pending`,
+)
+// fixed in ComfyUI: original LoRA back + steps 23, saved
+writeWf('정상.json', resaved(fixedOk, (w) => {
+  setLora(LORA_OK)(w)
+  setKSampler8Steps(23)(w)
+}))
+n0 = acceptedPrompts().length
+await open('/queue')
+await banner.waitFor({ timeout: 10000 })
+await waitNoToasts()
+await banner.getByRole('button', { name: '재시도', exact: true }).click()
+check(
+  !!(await until(
+    async () => (await toastText()).includes('최신 워크플로로 다시 시도했어요'),
+    8000,
+    '7b refreshed toast',
+  )),
+  '7b: Resume → "최신 워크플로로 다시 시도했어요"',
+)
+await until(
+  () => pJobs().every((j) => j.status === 'completed'),
+  30000,
+  '7b both scenes completed',
+  300,
+)
+const pBodies = acceptedPrompts().slice(n0)
+check(
+  pJobs().every((j) => j.status === 'completed'),
+  `7b: both scenes completed (${pJobs().map((j) => j.status).join(', ')})`,
+)
+check(
+  pBodies.length === 2 &&
+    pBodies.every(
+      (b) =>
+        b.body.prompt['8'].inputs.steps === 23 &&
+        b.body.prompt['3'].inputs.lora_name === LORA_OK,
+    ),
+  `7b: both requests used the new save (steps ${pBodies.map((b) => b.body.prompt['8'].inputs.steps).join(', ')})`,
+)
+check(
+  pJobs().every((j) => snapOf(j)?.api?.['8']?.inputs?.steps === 23),
+  '7b: the pending scene-2 job snapshot was replaced too',
+)
+
+// ── 7c. stopped / removed from ComfyUI's own UI → readable failure ──
+await ctl({ historyDelayMs: 60000 })
+n0 = acceptedPrompts().length
+const ij = await quickGenerate('interrupted in ComfyUI')
+await until(() => acceptedPrompts().length > n0, 10000, 'run in flight')
+await sleep(1200)
+await ctl({ interruptExternal: true })
+await waitJob(ij?.id, ['failed'], 15000, 'interrupted job failed')
+check(
+  jobRow(ij?.id)?.error_message === 'ComfyUI에서 실행이 중단됐어요',
+  `7c: interrupted in ComfyUI → job failed "${jobRow(ij?.id)?.error_message}"`,
+)
+await open('/queue')
+await banner.waitFor({ timeout: 10000 })
+check(
+  (await banner.innerText()).includes('ComfyUI에서 실행이 중단됐어요'),
+  '7c: queue banner "ComfyUI에서 실행이 중단됐어요"',
+)
+await ctl({ historyDelayMs: 0 })
+await banner.getByRole('button', { name: '재시도', exact: true }).click()
+check(
+  !!(await waitJob(ij?.id, ['completed'], 20000, 'interrupted job retried')),
+  '7c: Retry after an interruption completes',
+)
+await ctl({ historyDelayMs: 60000 })
+n0 = acceptedPrompts().length
+const vj = await quickGenerate('removed from the ComfyUI queue')
+await until(() => acceptedPrompts().length > n0, 10000, 'run in flight')
+await ctl({ vanish: true })
+await waitJob(vj?.id, ['failed'], 30000, 'vanished job failed')
+check(
+  jobRow(vj?.id)?.error_message ===
+    'ComfyUI 대기열에서 이 작업이 사라졌어요 (ComfyUI에서 지운 것 같아요)',
+  `7c: removed from ComfyUI's queue → job failed "${jobRow(vj?.id)?.error_message}"`,
+)
+await open('/queue')
+await banner.waitFor({ timeout: 10000 })
+check(
+  (await banner.innerText()).includes('ComfyUI 대기열에서 이 작업이 사라졌어요'),
+  '7c: queue banner "대기열에서 이 작업이 사라졌어요"',
+)
+await ctl({ historyDelayMs: 0 })
+await banner.getByRole('button', { name: '재시도', exact: true }).click()
+check(
+  !!(await waitJob(vj?.id, ['completed'], 20000, 'vanished job retried')),
+  '7c: Retry after the removal completes',
+)
+await until(() => idle(), 10000, 'idle after 7c')
 
 // ── 8. (f) pause / cancel while a ComfyUI run is in flight ──
 await ctl({ historyDelayMs: 60000 })

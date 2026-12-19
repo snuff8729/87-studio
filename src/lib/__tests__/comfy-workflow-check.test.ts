@@ -6,6 +6,7 @@ import {
   connectedPins,
   describeIssues,
   findInputNode,
+  hasWarnings,
   outputNodeIds,
 } from '../comfy-workflow-check'
 import type { ObjectInfo } from '../comfy-types'
@@ -123,11 +124,14 @@ describe('checkWorkflow — saved with 87 nodes', () => {
     // lower-priority issues are still listed
     expect(r.issues.map((i) => i.code)).toContain('badValue')
   })
-  it('combo value not in the list → badValues with input/value', () => {
+  it('combo value not in the list → ok + badValue warning with input/value', () => {
     const f = saved()
     f.extra.studio87.api['3'].inputs.lora_name = 'foo.safetensors'
     const r = checkWorkflow(f, objectInfo)
-    expect(r.status).toBe('badValues')
+    // a warning: ComfyUI decides at run time (VALIDATE_INPUTS nodes skip the list)
+    expect(r.status).toBe('ok')
+    expect(hasWarnings(r)).toBe(true)
+    expect(r.extra).toBeDefined()
     expect(r.issues).toEqual([
       {
         code: 'badValue',
@@ -147,6 +151,7 @@ describe('checkWorkflow — saved with 87 nodes', () => {
     f.extra.studio87.api['1'].inputs.sampler = 'not-a-sampler'
     const r = checkWorkflow(f, objectInfo)
     expect(r.status).toBe('ok')
+    expect(hasWarnings(r)).toBe(false)
   })
   it('new-style COMBO specs are checked too', () => {
     const oi = structuredClone(objectInfo)
@@ -155,7 +160,8 @@ describe('checkWorkflow — saved with 87 nodes', () => {
       { options: ['a.safetensors'] },
     ]
     const r = checkWorkflow(saved(), oi)
-    expect(r.status).toBe('badValues')
+    expect(r.status).toBe('ok')
+    expect(r.issues.map((i) => i.code)).toEqual(['badValue'])
   })
   it('offline (objectInfo null) + file ok → ok, offline', () => {
     const f = saved()

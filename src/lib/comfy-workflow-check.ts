@@ -1,8 +1,12 @@
 /**
  * Checking a saved ComfyUI workflow file for use by 87 Studio (spec §2.3).
  *
- * Status priority: no87 > needsSave > missingNodes > badValues > ok.
+ * Status priority: no87 > needsSave > missingNodes > ok.
  * All issues found are returned (the UI shows the first few).
+ * Combo values missing from /object_info (`badValue`) are warnings only:
+ * the status stays `ok` (ComfyUI skips the list check for inputs a node
+ * validates itself, e.g. LoadImage `pasted/x.png`; its /prompt validation
+ * decides at run time).
  * `objectInfo === null` = ComfyUI offline: only file checks run.
  */
 import { fingerprintGraph } from './comfy-fingerprint'
@@ -240,15 +244,20 @@ export function checkWorkflow(
   if (offline) return result('ok', [], rest)
 
   const { missing, bad } = nodeIssues(parsed.api, objectInfo)
-  const status: WorkflowStatus = missing.length
-    ? 'missingNodes'
-    : bad.length
-      ? 'badValues'
-      : 'ok'
+  // missing values are warnings: they never block (status stays ok)
+  const status: WorkflowStatus = missing.length ? 'missingNodes' : 'ok'
   return result(status, [...missing, ...bad], rest)
 }
 
 /** One Korean line per issue (spec §2.3 wording); save issues collapse to one. */
+/** ok status with warnings (missing combo values) only. */
+export function hasWarnings(check: {
+  status: WorkflowStatus
+  issues: ReadonlyArray<WorkflowIssue>
+}): boolean {
+  return check.status === 'ok' && check.issues.length > 0
+}
+
 function issueLine(i: WorkflowIssue): string {
   switch (i.code) {
     case 'noInput':

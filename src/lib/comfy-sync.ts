@@ -38,3 +38,46 @@ export function duplicateUids(
   }
   return dup
 }
+
+/** JSON with object keys sorted (stable comparison of runnable prompts). */
+export function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_k, v: unknown) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.entries(v as Record<string, unknown>).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0,
+          ),
+        )
+      : v,
+  )
+}
+
+interface SnapshotSource {
+  uid: string
+  api: unknown
+}
+
+/**
+ * Retry refreshed `old` → `next`: a pending job's `resolved_parameters`
+ * JSON gets `comfy` = `next` when its snapshot came from the same save
+ * (same uid AND the same old runnable prompt). Anything else → null (leave
+ * the job alone: another workflow, or a snapshot taken from another save).
+ */
+export function refreshedPendingParams(
+  pendingJson: string,
+  old: SnapshotSource,
+  next: SnapshotSource,
+): string | null {
+  let parsed: Record<string, unknown>
+  try {
+    parsed = JSON.parse(pendingJson) as Record<string, unknown>
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object' || parsed.engine !== 'comfyui')
+    return null
+  const snap = parsed.comfy as Partial<SnapshotSource> | undefined
+  if (!snap || snap.uid !== old.uid) return null
+  if (stableJson(snap.api) !== stableJson(old.api)) return null
+  return JSON.stringify({ ...parsed, comfy: next })
+}

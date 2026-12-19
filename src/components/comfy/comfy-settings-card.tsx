@@ -419,7 +419,9 @@ function WorkflowRow({
   onUnregister: () => void
 }) {
   const { t } = useTranslation()
-  const showIssues = row.status !== 'ok' && row.issues.length > 1
+  // ok + issues = warnings only (missing values): listed with a hint
+  const warn = row.status === 'ok' && row.issues.length > 0
+  const showIssues = warn || (row.status !== 'ok' && row.issues.length > 1)
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -443,7 +445,7 @@ function WorkflowRow({
                 data-testid="comfy-wf-status"
               />
             </div>
-            {showIssues && <IssueList issues={row.issues} />}
+            {showIssues && <IssueList issues={row.issues} warn={warn} />}
             {row.uncontrolledSeeds > 0 && (
               <p className="flex items-start gap-1 text-xs text-muted-foreground">
                 <HugeiconsIcon

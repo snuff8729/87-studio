@@ -24,6 +24,7 @@ import {
   outputNodeIds,
 } from '@/lib/comfy-workflow-check'
 import { duplicateUids, resolveWorkflowFile } from '@/lib/comfy-sync'
+import { pngWorkflow } from '@/lib/comfy-run'
 
 export { normalizeComfyDir } from './comfy-files'
 
@@ -155,6 +156,7 @@ export async function checkRegistered(id: number): Promise<RegisteredCheck> {
         outputNodeIds: outputNodeIds(extra.api),
         connectedPins: connectedPins(extra.api, inputNodeId),
         controls: extra.controls,
+        workflow: pngWorkflow(file),
       }
     }
   }

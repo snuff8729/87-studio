@@ -10,9 +10,27 @@ import type {
   ApiPrompt,
   CharacterEntry,
   ComfySnapshot,
+  InputPin,
   Studio87Values,
 } from './comfy-types'
 import type { ResolvedPrompts } from '@/server/services/prompt'
+
+/**
+ * The saved workflow graph as ComfyUI's Run embeds it in the PNG
+ * (`extra_pnginfo.workflow`): the file without our `extra.studio87`.
+ */
+export function pngWorkflow(
+  file: unknown,
+): Record<string, unknown> | undefined {
+  if (!file || typeof file !== 'object' || Array.isArray(file)) return undefined
+  const graph = structuredClone(file) as Record<string, unknown>
+  const extra = graph.extra
+  if (extra && typeof extra === 'object' && !Array.isArray(extra)) {
+    const { studio87: _studio87, ...rest } = extra as Record<string, unknown>
+    graph.extra = rest
+  }
+  return graph
+}
 
 /** Character list JSON for the `characters` pin (87 Studio syntax). */
 export function buildCharacterList(
@@ -154,8 +172,33 @@ export function buildRunPrompt(
   return { prompt, controlValues }
 }
 
+const SEED_INPUTS = new Set(['seed', 'noise_seed'])
+
+/**
+ * The seed to record for a run (filename, `generated_images.seed`,
+ * `parameters.seed`). 87 seed pin wired → the 87 seed. Otherwise the first
+ * "control after generate" seed/noise_seed value the run used; none → the
+ * 87 seed with `used: false` (it reached no sampler: not in parameters).
+ * `connectedPins` undefined = unknown → treated as wired.
+ */
+export function recordedSeed(
+  connectedPins: ReadonlyArray<InputPin> | undefined,
+  seed87: number,
+  controlValues: Record<string, number>,
+): { seed: number; used: boolean } {
+  if (!connectedPins || connectedPins.includes('seed'))
+    return { seed: seed87, used: true }
+  for (const [key, value] of Object.entries(controlValues)) {
+    const input = key.slice(key.lastIndexOf('.') + 1)
+    if (SEED_INPUTS.has(input) && Number.isFinite(value))
+      return { seed: value, used: true }
+  }
+  return { seed: seed87, used: false }
+}
+
 export interface ComfyImageMetaArgs {
-  snap: Pick<ComfySnapshot, 'workflowId' | 'name' | 'path'>
+  snap: Pick<ComfySnapshot, 'workflowId' | 'name' | 'path'> &
+    Partial<Pick<ComfySnapshot, 'connectedPins'>>
   promptId: string
   values: Studio87Values
   sentPrompts: ComfySentPrompts
@@ -169,21 +212,27 @@ export interface ComfyImageMetaArgs {
 
 /**
  * Image metadata for a ComfyUI run (spec §2.7). `parameters` holds the
- * values actually sent (ComfyUI sampler/scheduler names); unset values
- * (widget kept) are left out.
+ * values actually used (ComfyUI sampler/scheduler names): unset values
+ * (widget kept) and values whose 87 pin is not wired are left out; the seed
+ * follows `recordedSeed`.
  */
 export function buildComfyImageMeta(a: ComfyImageMetaArgs) {
   const v = a.values
-  const parameters: Record<string, string | number> = {
-    width: v.width,
-    height: v.height,
-  }
-  if (v.steps !== undefined) parameters.steps = v.steps
-  if (v.cfg !== undefined) parameters.scale = v.cfg
-  if (v.cfgRescale !== undefined) parameters.cfgRescale = v.cfgRescale
-  if (v.sampler !== undefined) parameters.sampler = v.sampler
-  if (v.scheduler !== undefined) parameters.scheduler = v.scheduler
-  parameters.seed = v.seed
+  const pins = a.snap.connectedPins
+  const wired = (pin: InputPin) => !pins || pins.includes(pin)
+  const parameters: Record<string, string | number> = {}
+  if (wired('width')) parameters.width = v.width
+  if (wired('height')) parameters.height = v.height
+  if (v.steps !== undefined && wired('steps')) parameters.steps = v.steps
+  if (v.cfg !== undefined && wired('cfg')) parameters.scale = v.cfg
+  if (v.cfgRescale !== undefined && wired('cfg_rescale'))
+    parameters.cfgRescale = v.cfgRescale
+  if (v.sampler !== undefined && wired('sampler'))
+    parameters.sampler = v.sampler
+  if (v.scheduler !== undefined && wired('scheduler'))
+    parameters.scheduler = v.scheduler
+  const seed = recordedSeed(pins, v.seed, a.controlValues)
+  if (seed.used) parameters.seed = seed.seed
   return {
     engine: 'comfyui' as const,
     comfy: {

@@ -34,8 +34,10 @@ import {
   buildCharacterList,
   buildComfyImageMeta,
   comfyNumericValues,
+  recordedSeed,
 } from '@/lib/comfy-run'
 import { naiSamplerToComfy, naiSchedulerToComfy } from '@/lib/comfy-samplers'
+import { refreshedPendingParams } from '@/lib/comfy-sync'
 import {
   AI_POSITION,
   resolveCharacterPositions,
@@ -494,6 +496,7 @@ export async function resumeQueue(): Promise<{
     stoppedJobId,
   })
   let refreshed = false
+  let replaced: { old?: ComfySnapshot; snapshot?: ComfySnapshot } = {}
   if (queueStopped === 'error' && stoppedJobId != null) {
     const jobId = stoppedJobId
     const stopped = db
@@ -507,6 +510,7 @@ export async function resumeQueue(): Promise<{
         const r = await refreshComfySnapshot(resolvedParameters)
         resolvedParameters = r.json
         refreshed = r.changed
+        replaced = r
       } catch (error) {
         const message = describeNotReady(
           error instanceof Error ? error.message : String(error),
@@ -541,12 +545,56 @@ export async function resumeQueue(): Promise<{
       .where(eq(generationJobs.id, stoppedJobId))
       .get()
     if (job?.batchId) updateBatchStatusFromJobs(job.batchId)
+    if (refreshed && replaced.old && replaced.snapshot)
+      propagateComfySnapshot(replaced.old, replaced.snapshot)
   }
   queueStopped = null
   stoppedJobId = null
   persistQueueStopped()
   if (!processing) processQueue()
   return { resumed: true, refreshed }
+}
+
+/**
+ * Retry/Resume refreshed a snapshot (spec §2.6): pending jobs queued from the
+ * same save (same uid + same old api, e.g. the other scenes of one Generate)
+ * get the new snapshot too, so they don't fail again with the fixed error.
+ * Running/completed/cancelled/failed jobs are left alone. Returns the count.
+ */
+export function propagateComfySnapshot(
+  old: ComfySnapshot,
+  next: ComfySnapshot,
+): number {
+  const pending = db
+    .select({
+      id: generationJobs.id,
+      resolvedParameters: generationJobs.resolvedParameters,
+    })
+    .from(generationJobs)
+    .where(eq(generationJobs.status, 'pending'))
+    .all()
+  let count = 0
+  const now = new Date().toISOString()
+  for (const job of pending) {
+    const json = refreshedPendingParams(job.resolvedParameters, old, next)
+    if (json == null) continue
+    db.update(generationJobs)
+      .set({ resolvedParameters: json, updatedAt: now })
+      .where(
+        and(
+          eq(generationJobs.id, job.id),
+          eq(generationJobs.status, 'pending'),
+        ),
+      )
+      .run()
+    count++
+  }
+  if (count > 0)
+    log.info('comfy.snapshotPropagated', 'Pending jobs moved to the new save', {
+      uid: next.uid,
+      count,
+    })
+  return count
 }
 
 function isComfyJson(json: string): boolean {
@@ -1098,10 +1146,16 @@ async function runComfyImage(args: {
     throw error
   }
   const duration = Date.now() - args.startedAt
+  // 87 seed pin not wired → the sampler's own seed is the one to record
+  const { seed } = recordedSeed(
+    snap.connectedPins,
+    values.seed,
+    result.controlValues,
+  )
   log.info('job.progress', 'ComfyUI run finished', {
     jobId,
     index: i + 1,
-    seed: values.seed,
+    seed,
     promptId: result.promptId,
     images: result.images.length,
     durationMs: duration,
@@ -1133,7 +1187,7 @@ async function runComfyImage(args: {
     const { filePath, thumbnailPath } = saveImage(
       job.projectId,
       jobId,
-      values.seed,
+      seed,
       result.images[n],
       n,
     )
@@ -1147,7 +1201,7 @@ async function runComfyImage(args: {
         sourceSceneId: job.sourceSceneId,
         filePath,
         thumbnailPath,
-        seed: values.seed,
+        seed,
         metadata,
       })
       .returning()

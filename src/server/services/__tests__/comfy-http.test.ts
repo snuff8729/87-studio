@@ -5,6 +5,7 @@ import {
   fetchViewAt,
   formatNodeErrors,
   historyImages,
+  inQueueAt,
   objectInfoAt,
   queuePromptAt,
   systemStatsAt,
@@ -110,6 +111,20 @@ beforeAll(async () => {
               },
             },
           })
+        if (id === 'p-int')
+          return send(200, {
+            'p-int': {
+              status: {
+                status_str: 'error',
+                completed: false,
+                messages: [
+                  ['execution_start', {}],
+                  ['execution_interrupted', { node_id: '8' }],
+                ],
+              },
+              outputs: {},
+            },
+          })
         if (id === 'p-fail')
           return send(200, {
             'p-fail': {
@@ -137,6 +152,11 @@ beforeAll(async () => {
         res.writeHead(200, { 'content-type': 'image/png' })
         return res.end(Buffer.from([0x89, 0x50, 0x4e, 0x47]))
       }
+      if (u.pathname === '/queue' && req.method === 'GET')
+        return send(200, {
+          queue_running: [[1, 'p-slow', {}, {}, []]],
+          queue_pending: [[2, 'p-waiting', {}, {}, []]],
+        })
       if (u.pathname === '/interrupt' || u.pathname === '/queue')
         return send(200, {})
       send(404, {})
@@ -173,6 +193,14 @@ describe('ComfyUI online', () => {
     expect(posted.at(-1)).toMatchObject({
       path: '/prompt',
       body: { client_id: '87studio' },
+    })
+    expect(posted.at(-1)?.body).not.toHaveProperty('extra_data')
+  })
+  it('workflow → extra_data.extra_pnginfo.workflow (like ComfyUI Run)', async () => {
+    const workflow = { nodes: [{ id: 1 }], extra: { ds: {} } }
+    await queuePromptAt(url, { '1': { class_type: 'X', inputs: {} } }, workflow)
+    expect(posted.at(-1)?.body).toMatchObject({
+      extra_data: { extra_pnginfo: { workflow } },
     })
   })
   it('node_errors → readable validation error', async () => {
@@ -215,6 +243,52 @@ describe('ComfyUI online', () => {
     expect(posted.find((p) => p.path === '/interrupt')?.body).toEqual({
       prompt_id: 'p-slow',
     })
+  })
+  it('interrupted from ComfyUI → readable failure (not cancel)', async () => {
+    const err = await waitForHistoryAt(
+      url,
+      'p-int',
+      10_000,
+      undefined,
+      10,
+    ).catch((e) => e)
+    expect(err.kind).toBe('execution')
+    expect(err.message).toBe('ComfyUI에서 실행이 중단됐어요')
+  })
+  it('interrupted while our own cancel is set → cancelled', async () => {
+    const err = await waitForHistoryAt(
+      url,
+      'p-int',
+      10_000,
+      () => true,
+      10,
+    ).catch((e) => e)
+    expect(err.kind).toBe('cancelled')
+  })
+  it('removed from the ComfyUI queue (no history) → vanished failure', async () => {
+    const err = await waitForHistoryAt(
+      url,
+      'p-gone',
+      10_000,
+      undefined,
+      5,
+      3,
+    ).catch((e) => e)
+    expect(err.kind).toBe('execution')
+    expect(err.message).toBe(
+      'ComfyUI 대기열에서 이 작업이 사라졌어요 (ComfyUI에서 지운 것 같아요)',
+    )
+  })
+  it('still queued (running/pending) → keeps waiting', async () => {
+    for (const id of ['p-slow', 'p-waiting']) {
+      const err = await waitForHistoryAt(url, id, 120, undefined, 5, 2).catch(
+        (e) => e,
+      )
+      expect(err.kind).toBe('timeout')
+    }
+    expect(await inQueueAt(url, 'p-slow')).toBe(true)
+    expect(await inQueueAt(url, 'p-gone')).toBe(false)
+    expect(await inQueueAt(await closedUrl(), 'p-slow')).toBeNull()
   })
   it('cancel → interrupt + cancelled', async () => {
     const err = await waitForHistoryAt(

@@ -47,7 +47,10 @@ export async function nodesStatus(): Promise<{
   }
 }
 
-/** Copy the bundled node pack over `custom_nodes/ComfyUI-87studio/`. */
+/**
+ * Replace `custom_nodes/ComfyUI-87studio/` with the bundled node pack
+ * (removed first so files dropped from the pack don't linger).
+ */
 export async function installNodes(): Promise<void> {
   const dest = installedDir()
   if (!dest) throw new Error('NO_COMFY_DIR')
@@ -56,6 +59,9 @@ export async function installNodes(): Promise<void> {
     throw new Error('NODES_NOT_BUNDLED')
   // only ever create our own folder inside an existing custom_nodes
   if (!fs.existsSync(path.dirname(dest))) throw new Error('NO_CUSTOM_NODES')
+  // remove only our own folder (never anything else in custom_nodes)
+  if (path.basename(dest) !== NODES_FOLDER) throw new Error('BAD_NODES_DIR')
+  await fs.promises.rm(dest, { recursive: true, force: true })
   await fs.promises.cp(src, dest, {
     recursive: true,
     force: true,

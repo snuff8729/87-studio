@@ -38,7 +38,7 @@ export async function generateComfyImages(
     runIndex,
     Math.random,
   )
-  const { promptId } = await queuePrompt(prompt)
+  const { promptId } = await queuePrompt(prompt, snap.workflow)
   log.info('queued', 'ComfyUI prompt queued', {
     workflowId: snap.workflowId,
     promptId,

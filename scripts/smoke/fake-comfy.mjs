@@ -16,9 +16,15 @@
 //                             `studio87_images` on every Studio87Output node
 //                             (fail-exec → status error + execution_error)
 //   GET  /view                64×64 PNG (sharp gradient, colour from the filename)
+//   GET  /queue               { queue_running: [[n, id, …]], queue_pending: [] }
+//                             = prompts whose history isn't ready yet
 //   POST /interrupt, /queue   recorded (type 'interrupt' / 'queue')
 //   POST /__control           merge state: { down, failValidation, failExec,
-//                             historyDelayMs, images, clearLog }
+//                             historyDelayMs, images, clearLog }; one-shot
+//                             actions on every prompt still in flight:
+//                             interruptExternal (stopped from ComfyUI's UI →
+//                             history execution_interrupted), vanish (deleted
+//                             from ComfyUI's queue → no history, not in /queue)
 //   GET  /__state             state + counters
 // While `down` is set every non-control request gets its socket destroyed
 // (the client sees a connection error, like a stopped ComfyUI).
@@ -153,6 +159,14 @@ const server = http.createServer(async (req, res) => {
     if (p === '/__control' && req.method === 'POST') {
       const body = await readBody(req)
       if (body.clearLog) fs.writeFileSync(LOG, '')
+      for (const pr of prompts.values()) {
+        if (Date.now() - pr.at >= pr.delay || pr.interrupted || pr.vanished)
+          continue // finished or already stopped
+        if (body.interruptExternal) pr.interrupted = true
+        else if (body.vanish) pr.vanished = true
+      }
+      if (body.interruptExternal || body.vanish)
+        record({ type: 'control', body })
       for (const k of [
         'down',
         'failValidation',
@@ -230,7 +244,7 @@ const server = http.createServer(async (req, res) => {
     if (hm && req.method === 'GET') {
       const id = decodeURIComponent(hm[1])
       const pr = prompts.get(id)
-      if (!pr) return send(res, 200, {})
+      if (!pr || pr.vanished) return send(res, 200, {})
       if (pr.interrupted)
         return send(res, 200, {
           [id]: {
@@ -288,6 +302,18 @@ const server = http.createServer(async (req, res) => {
       const buf = await png(url.searchParams.get('filename') ?? 'x')
       res.writeHead(200, { 'content-type': 'image/png' })
       return res.end(buf)
+    }
+
+    if (p === '/queue' && req.method === 'GET') {
+      const running = []
+      let n = 0
+      for (const [id, pr] of prompts) {
+        n++
+        if (pr.vanished || pr.interrupted) continue
+        if (Date.now() - pr.at >= pr.delay) continue // history ready = done
+        running.push([n, id, {}, {}, pr.outputs])
+      }
+      return send(res, 200, { queue_running: running, queue_pending: [] })
     }
 
     if ((p === '/interrupt' || p === '/queue') && req.method === 'POST') {

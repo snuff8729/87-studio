@@ -71,7 +71,6 @@ export type WorkflowStatus =
   | 'no87'
   | 'needsSave'
   | 'missingNodes'
-  | 'badValues'
   | 'missingFile'
 
 export interface WorkflowIssue {
@@ -82,6 +81,7 @@ export interface WorkflowIssue {
     | 'notSaved'
     | 'staleSave'
     | 'missingNode'
+    /** warning only: the status stays ok */
     | 'badValue'
     | 'missingFile'
   nodeId?: string
@@ -111,6 +111,12 @@ export interface ComfySnapshot {
   outputNodeIds: Array<string>
   connectedPins: Array<InputPin>
   controls: Array<ComfyControl>
+  /**
+   * The saved graph without `extra.studio87`, sent as
+   * `extra_data.extra_pnginfo.workflow` like ComfyUI's Run (absent in
+   * snapshots taken before this field existed)
+   */
+  workflow?: Record<string, unknown>
 }
 
 export interface CharacterEntry {

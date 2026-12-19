@@ -1636,7 +1636,10 @@ const ko: DeepStringify<typeof en> = {
       ok: '정상',
       offline: 'ComfyUI 연결 안 됨 — 파일 검사만 함',
       missingFile: '파일 없음',
+      warn: '경고: {{reason}}',
     },
+    warnHint:
+      '생성은 할 수 있어요. 실행할 때 ComfyUI가 이 값을 확인하고, 문제가 있으면 큐에서 알려 드려요.',
     issue: {
       noInput: '87 입력 노드 없음',
       multipleInputs: '87 입력 노드가 2개 이상',

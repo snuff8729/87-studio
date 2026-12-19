@@ -10,7 +10,7 @@ import {
   InformationCircleIcon,
   Loading03Icon,
 } from '@hugeicons/core-free-icons'
-import { COMFY_STATUS_KEY, COMFY_WORKFLOWS_KEY } from './use-comfy'
+import { COMFY_STATUS_KEY, COMFY_WORKFLOWS_KEY, issueLines } from './use-comfy'
 import { IssueList } from './workflow-status-badge'
 import type { RegisterResult, WorkflowTreeItem } from '@/server/functions/comfy'
 import {
@@ -104,12 +104,31 @@ export function WorkflowBrowserDialog({
     try {
       const r = await registerComfyWorkflow({ data: { path, force } })
       if (r.id != null && !r.blocked) {
-        toast.success(t('comfy.browser.registeredToast', { name: r.name }), {
-          description:
-            r.uncontrolledSeeds > 0
-              ? t('comfy.uncontrolledSeeds', { count: r.uncontrolledSeeds })
-              : undefined,
-        })
+        // ok with warnings (missing values): registered, warnings listed
+        const warnings =
+          r.status === 'ok' ? issueLines(r.issues, t).map((l) => `· ${l}`) : []
+        const lines = [
+          ...warnings,
+          ...(warnings.length ? [t('comfy.warnHint')] : []),
+          ...(r.uncontrolledSeeds > 0
+            ? [t('comfy.uncontrolledSeeds', { count: r.uncontrolledSeeds })]
+            : []),
+        ]
+        const description = lines.length ? (
+          <div data-comfy-register-toast className="space-y-0.5">
+            {lines.map((l) => (
+              <p key={l}>{l}</p>
+            ))}
+          </div>
+        ) : undefined
+        if (warnings.length)
+          toast.warning(t('comfy.browser.registeredToast', { name: r.name }), {
+            description,
+          })
+        else
+          toast.success(t('comfy.browser.registeredToast', { name: r.name }), {
+            description,
+          })
         void qc.invalidateQueries({ queryKey: COMFY_STATUS_KEY })
         void qc.invalidateQueries({ queryKey: COMFY_WORKFLOWS_KEY })
         close(false)

@@ -20,6 +20,7 @@ import {
   getNextBatchOrder,
   getQueueStatus,
   pauseQueue,
+  propagateComfySnapshot,
   resumeQueue,
 } from '../services/generation'
 import { createLogger } from '../services/logger'
@@ -101,10 +102,10 @@ export const createGenerationJob = createServerFn({ method: 'POST' })
           completedCount: 0,
           status: 'pending',
         })
-        .returning()
+        .returning({ id: generationJobs.id })
         .get()
 
-      jobs.push(job)
+      jobs.push(job.id)
     }
 
     enqueueBatch(batch.id)
@@ -113,11 +114,12 @@ export const createGenerationJob = createServerFn({ method: 'POST' })
       projectId: data.projectId,
       batchId: batch.id,
       jobCount: jobs.length,
-      jobIds: jobs.map((j) => j.id),
+      jobIds: jobs,
       sceneIds: data.projectSceneIds,
     })
 
-    return jobs
+    // ids only: resolved_parameters may hold a large ComfyUI snapshot
+    return { batchId: batch.id, jobIds: jobs }
   })
 
 export const listJobs = createServerFn({ method: 'GET' }).handler(async () => {
@@ -217,8 +219,10 @@ export const retryJob = createServerFn({ method: 'POST' })
       throw new Error('Job not found or not failed')
 
     // ComfyUI: use the latest saved workflow (not ready → throws, nothing queued)
-    const { json: resolvedParameters, changed: refreshed } =
-      await refreshComfySnapshot(job.resolvedParameters)
+    const r = await refreshComfySnapshot(job.resolvedParameters)
+    const { json: resolvedParameters, changed: refreshed } = r
+    // other scenes of the same Generate still pending get the new save too
+    if (r.old && r.snapshot) propagateComfySnapshot(r.old, r.snapshot)
 
     // Get project name for batch label
     const project = job.projectId
@@ -265,7 +269,7 @@ export const retryJob = createServerFn({ method: 'POST' })
         completedCount: 0,
         status: 'pending',
       })
-      .returning()
+      .returning({ id: generationJobs.id })
       .get()
 
     log.info('retryJob', 'Retrying failed job', {
@@ -275,5 +279,5 @@ export const retryJob = createServerFn({ method: 'POST' })
       refreshed,
     })
     enqueueBatch(batch.id)
-    return { ...newJob, refreshed }
+    return { id: newJob.id, batchId: batch.id, refreshed }
   })
