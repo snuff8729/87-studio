@@ -1,0 +1,188 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { buildCharacterList, buildRunPrompt } from '../comfy-run'
+import type { ComfySnapshot, Studio87Values } from '../comfy-types'
+
+const saved = JSON.parse(
+  fs.readFileSync(
+    path.resolve('src/lib/__tests__/fixtures/comfy/fixture-87.json'),
+    'utf8',
+  ),
+)
+
+function snap(): ComfySnapshot {
+  const s = structuredClone(saved.extra.studio87)
+  return {
+    workflowId: 1,
+    uid: s.id,
+    name: 'fixture-87',
+    path: s.path,
+    api: s.api,
+    inputNodeId: '1',
+    outputNodeIds: ['10'],
+    connectedPins: ['seed'],
+    controls: s.controls,
+  }
+}
+
+const values = (over: Partial<Studio87Values> = {}): Studio87Values => ({
+  prompt: '1.2::red hair::, hatsune miku (cosplay)',
+  negative: '{bad}',
+  characters: [
+    {
+      name: 'Alice',
+      prompt: '{girl}',
+      negative: '[ugly]',
+      position: { x: 0.3, y: 0.5 },
+    },
+  ],
+  seed: 1234,
+  width: 1024,
+  height: 1536,
+  ...over,
+})
+
+/** deterministic rng: returns the given values in order */
+const seq = (...xs: Array<number>) => {
+  let i = 0
+  return () => xs[i++ % xs.length]
+}
+
+describe('buildRunPrompt', () => {
+  it('sets the 87 input node values (snake_case, JSON characters, NAI→SD)', () => {
+    const { prompt } = buildRunPrompt(
+      snap(),
+      values({
+        steps: 22,
+        cfg: 4.5,
+        cfgRescale: 0.2,
+        sampler: 'euler_ancestral',
+        scheduler: 'karras',
+      }),
+      0,
+      seq(0.5),
+    )
+    const inp = prompt['1'].inputs
+    expect(inp.prompt).toBe('(red hair:1.2), hatsune miku \\(cosplay\\)')
+    expect(inp.negative).toBe('(bad:1.05)')
+    expect(JSON.parse(inp.characters as string)).toEqual([
+      {
+        name: 'Alice',
+        prompt: '(girl:1.05)',
+        negative: '(ugly:0.952)',
+        position: { x: 0.3, y: 0.5 },
+      },
+    ])
+    expect(inp).toMatchObject({
+      seed: 1234,
+      width: 1024,
+      height: 1536,
+      steps: 22,
+      cfg: 4.5,
+      cfg_rescale: 0.2,
+      sampler: 'euler_ancestral',
+      scheduler: 'karras',
+    })
+    expect(inp.cfgRescale).toBeUndefined()
+  })
+  it('keeps widget (test) values for undefined keys', () => {
+    const { prompt } = buildRunPrompt(snap(), values(), 0, seq(0.5))
+    const orig = saved.extra.studio87.api['1'].inputs
+    const inp = prompt['1'].inputs
+    for (const k of ['steps', 'cfg', 'cfg_rescale', 'sampler', 'scheduler'])
+      expect(inp[k]).toEqual(orig[k])
+  })
+  it('randomize gives a new seed per run (two calls differ)', () => {
+    const a = buildRunPrompt(snap(), values(), 0, seq(0.1))
+    const b = buildRunPrompt(snap(), values(), 1, seq(0.7))
+    const sa = a.prompt['8'].inputs.seed as number
+    const sb = b.prompt['8'].inputs.seed as number
+    expect(Number.isInteger(sa) && Number.isInteger(sb)).toBe(true)
+    expect(sa).not.toBe(sb)
+    expect(a.controlValues['8.seed']).toBe(sa)
+    expect(sa).toBeLessThanOrEqual(Number.MAX_SAFE_INTEGER)
+  })
+  it('randomize uses min + floor(random * (max - min + 1))', () => {
+    const s = snap()
+    s.controls = [
+      { nodeId: '8', input: 'seed', mode: 'randomize', min: 10, max: 19 },
+    ]
+    expect(
+      buildRunPrompt(s, values(), 0, seq(0.55)).prompt['8'].inputs.seed,
+    ).toBe(15)
+    expect(
+      buildRunPrompt(s, values(), 0, seq(0.999)).prompt['8'].inputs.seed,
+    ).toBe(19)
+  })
+  it('increment / decrement by runIndex, clamped; fixed untouched', () => {
+    const s = snap()
+    s.api['8'].inputs.steps = 20
+    s.api['8'].inputs.denoise = 7
+    s.controls = [
+      { nodeId: '8', input: 'steps', mode: 'increment', min: 1, max: 22 },
+      { nodeId: '8', input: 'seed', mode: 'decrement', min: 0, max: 100 },
+      { nodeId: '8', input: 'denoise', mode: 'fixed', min: 0, max: 1 },
+    ]
+    s.api['8'].inputs.seed = 5
+    const r3 = buildRunPrompt(s, values(), 3, seq(0.5))
+    expect(r3.prompt['8'].inputs.steps).toBe(22) // 20 + 3 → clamped to 22
+    expect(r3.prompt['8'].inputs.seed).toBe(2)
+    expect(r3.prompt['8'].inputs.denoise).toBe(7)
+    const r1 = buildRunPrompt(s, values(), 1, seq(0.5))
+    expect(r1.prompt['8'].inputs.steps).toBe(21)
+    expect(
+      buildRunPrompt(s, values(), 9, seq(0.5)).prompt['8'].inputs.seed,
+    ).toBe(0)
+  })
+  it('leaves linked inputs alone', () => {
+    const s = snap()
+    s.controls = [
+      { nodeId: '7', input: 'seed', mode: 'randomize', min: 0, max: 100 },
+    ]
+    const r = buildRunPrompt(s, values(), 0, seq(0.5))
+    expect(r.prompt['7'].inputs.seed).toEqual(['1', 5])
+    expect(r.controlValues).toEqual({})
+  })
+  it('does not mutate the snapshot', () => {
+    const s = snap()
+    const before = JSON.stringify(s)
+    buildRunPrompt(s, values(), 2, seq(0.3))
+    expect(JSON.stringify(s)).toBe(before)
+  })
+})
+
+describe('buildCharacterList', () => {
+  const chars = [
+    { characterId: 1, name: 'A', prompt: 'a', negative: 'na' },
+    { characterId: 2, name: 'B', prompt: 'b', negative: '' },
+  ]
+  it('no positions / useCoords false → all null', () => {
+    expect(buildCharacterList(chars, undefined).map((c) => c.position)).toEqual(
+      [null, null],
+    )
+    expect(
+      buildCharacterList(chars, {
+        useCoords: false,
+        centers: [
+          { x: 0.5, y: 0.5 },
+          { x: 0.5, y: 0.5 },
+        ],
+      }).map((c) => c.position),
+    ).toEqual([null, null])
+  })
+  it('useCoords true → centers by index', () => {
+    expect(
+      buildCharacterList(chars, {
+        useCoords: true,
+        centers: [
+          { x: 0.3, y: 0.5 },
+          { x: 0.7, y: 0.5 },
+        ],
+      }),
+    ).toEqual([
+      { name: 'A', prompt: 'a', negative: 'na', position: { x: 0.3, y: 0.5 } },
+      { name: 'B', prompt: 'b', negative: '', position: { x: 0.7, y: 0.5 } },
+    ])
+  })
+})

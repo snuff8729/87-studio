@@ -103,7 +103,9 @@ class Studio87Output:
             Image.fromarray(arr).save(os.path.join(full_folder, file), compress_level=1)
             results.append({"filename": file, "subfolder": subfolder, "type": "temp"})
             counter += 1
-        return {"ui": {"studio87_images": results}}
+        # `images` = ComfyUI's standard preview key (shown when the workflow is
+        # run directly in ComfyUI). 87 Studio reads only `studio87_images`.
+        return {"ui": {"studio87_images": results, "images": results}}
 
 
 NODE_CLASS_MAPPINGS = {

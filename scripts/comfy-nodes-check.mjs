@@ -85,6 +85,7 @@ async function runtimeChecks() {
   if (!entry) return
   const imgs = entry.outputs?.['3']?.studio87_images ?? []
   check(imgs.length === 1 && imgs[0].type === 'temp' && imgs[0].filename.startsWith('87studio_'), `studio87_images ${JSON.stringify(imgs)}`)
+  check(JSON.stringify(entry.outputs?.['3']?.images ?? []) === JSON.stringify(imgs), 'ui images (preview) = studio87_images')
   check(entry.outputs?.['4']?.text?.[0] === 'x, girl', `combined_prompt = ${JSON.stringify(entry.outputs?.['4']?.text)}`)
   check(entry.outputs?.['5']?.text?.[0] === 'bad', `combined_negative (empty char negative skipped) = ${JSON.stringify(entry.outputs?.['5']?.text)}`)
   if (imgs[0]) {
