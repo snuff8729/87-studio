@@ -25,7 +25,7 @@ NAI(NovelAI) 4/4.5를 활용하여 캐릭터 이미지 세트를 효율적으로
 
 - **SQLite** (better-sqlite3) — 로컬 파일 DB (`data/studio.db`)
 - **Drizzle ORM** 0.45.1 — 타입 세이프 ORM
-  - drizzle-kit 0.31.9으로 마이그레이션 관리 (17개 마이그레이션 파일)
+  - drizzle-kit 0.31.9으로 마이그레이션 관리 (0000~0025)
   - 스키마 파일에서 TypeScript 타입 자동 추론
 
 ### UI
@@ -70,7 +70,7 @@ NAI(NovelAI) 4/4.5를 활용하여 캐릭터 이미지 세트를 효율적으로
   - 다운로드 ZIP: `data/downloads/{downloadId}.zip` (5분 후 자동 삭제)
 - 썸네일 자동 생성 (sharp 라이브러리, 장변 300px 기준, 원본 비율 유지)
 - **이미지 서빙**: Vite 커스텀 플러그인 (`serveDataFiles()` in `vite.config.ts`)
-  - `/api/images/`, `/api/thumbnails/`, `/api/downloads/`, `/api/references/` 경로 매핑
+  - `/api/images/`, `/api/thumbnails/`, `/api/downloads/`, `/api/references/`, `/api/bundle-previews/`, `/api/lora-thumbs/` 경로 매핑
   - 프로덕션은 Nitro가 정적 파일 서빙 처리
 - **데이터 디렉토리** (`STUDIO_DATA_DIR`, 기본 `./data`): DB·로그·이미지·썸네일·참조·다운로드·tag-images 위치
   - DB에는 항상 논리 경로(`data/images/...`)가 저장되고, 디스크 접근 시 `src/server/data-dir.ts`(`dataPath()`)와 `src/server/data-fs.ts`(node:fs 래퍼)가 `STUDIO_DATA_DIR`로 매핑. 환경변수가 없으면 경로를 그대로 사용(동작 변화 없음)
@@ -125,6 +125,8 @@ src/
 │   │   └── index.tsx          # 캐릭터 파츠 라이브러리 (?tab=characters|outfits|presets|axes&id=&projectId=)
 │   ├── bundles/
 │   │   └── index.tsx          # 프롬프트 번들 관리 (종류 Text·Wildcard·Style)
+│   ├── loras/
+│   │   └── index.tsx          # 로라 목록/정보 (MasterDetail, ?lora=<name>, ComfyUI 로라 목록 또는 폴더 스캔)
 │   ├── generate/
 │   │   └── index.tsx          # 빠른 생성 (프로젝트 없이 직접 생성)
 │   ├── queue/
@@ -183,6 +185,7 @@ src/
 │   │   ├── tag-gallery-content.tsx  # 태그 갤러리 콘텐츠
 │   │   ├── tag-gallery-dialog.tsx   # 태그 갤러리 다이얼로그 (container 지정 시 Radix 다이얼로그 내부에 렌더)
 │   │   └── use-tag-gallery.tsx      # useTagGallery() 훅 + appendTag (모든 프롬프트 입력의 태그 버튼 공용)
+│   ├── loras/                 # 로라 UI: lora-list-editor(공용 줄 편집기 LoraListEditor/LoraRow/StrengthControl/TriggerChips), lora-picker(＋ Popover+Command), lora-detail(/loras 상세), scene-loras-section(SceneView), character-loras-field(Chars 탭), bulk-loras-dialog(선택 헤더 ⋯ "로라…"), applied-loras-list(생성 정보), lora-thumb, use-loras(쿼리 훅), use-lora-draft(디바운스 저장)
 │   ├── comfy/                 # ComfyUI 엔진 UI: comfy-settings-card(설정 카드), folder-browser-dialog(서버 폴더 찾아보기), workflow-browser-dialog(워크플로 등록), workflow-status-badge, comfy-generate(Generate 차단 이유·토스트·Refs 안내), use-comfy(쿼리 훅)
 │   ├── queue/                 # 큐 컴포넌트
 │   │   └── queue-status-widget.tsx  # 큐 상태 위젯
@@ -219,9 +222,9 @@ src/
 │       └── tournament-dialog.tsx  # 이상형 월드컵 (토너먼트)
 ├── server/
 │   ├── db/
-│   │   ├── schema.ts          # Drizzle 스키마 정의 (33개 테이블)
+│   │   ├── schema.ts          # Drizzle 스키마 정의 (35개 테이블)
 │   │   ├── index.ts           # DB 연결 (better-sqlite3)
-│   │   └── migrations/        # drizzle-kit 마이그레이션 파일 (0000~0024)
+│   │   └── migrations/        # drizzle-kit 마이그레이션 파일 (0000~0025)
 │   ├── services/
 │   │   ├── prompt.ts          # 프롬프트 합성 로직
 │   │   ├── nai.ts             # NAI API 클라이언트 (모델 선택 지원)
@@ -229,6 +232,7 @@ src/
 │   │   ├── image.ts           # 이미지 저장, 썸네일 생성, 스토리지 관리
 │   │   ├── download.ts        # 다운로드 ZIP 생성, 파일명 템플릿
 │   │   ├── reference.ts       # 참조 이미지 처리 (Vibe 인코딩, Precise 리사이즈/레터박싱)
+│   │   ├── lora-library.ts    # 로라 라이브러리 (이름 목록 = ComfyUI object_info 또는 models/loras 스캔, loras 행 자동 생성·트리거 읽기, 썸네일 캐시) + lora-files.ts(safetensors 헤더·폴더 스캔, fs만)
 │   │   ├── comfy-*.ts         # ComfyUI 엔진: comfy-files(폴더·트리·읽기, fs만), comfy-http(HTTP·오류 문구, DB 없음), comfy-client(설정 URL·object_info 캐시·샘플러 목록), comfy-workflows(등록·검사·id 추적), comfy-nodes(노드 묶음 설치·상태), comfy-snapshot(Generate/Retry 사본), comfy-generate(1회 실행)
 │   │   └── logger.ts          # 구조화된 JSON 로깅 (로테이션)
 │   └── functions/             # Server Functions (21개)
@@ -252,6 +256,7 @@ src/
 │       ├── quick-generation.ts  # 빠른 생성 워크플로우
 │       ├── queue.ts           # 큐 상태 조회 및 관리
 │       ├── references.ts      # 참조 이미지 관리 (업로드, 삭제, 파라미터 업데이트)
+│       ├── loras.ts           # 로라 목록/정보 (listLoras, getLora, updateLora, rereadLoraMeta, getLoraNames)
 │       └── tag-bookmarks.ts   # 태그 북마크 CRUD 및 이미지 연결
 ├── hooks/
 │   └── use-mobile.ts          # 모바일(<768px) 감지 훅 (shadcn sidebar)
@@ -261,6 +266,7 @@ src/
 │   ├── scene-templates.ts     # 씬 템플릿 다이얼로그 순수 로직 (복제 이름, 이동, 키 추천/이름 변경, 레이아웃 파싱)
 │   ├── bundle.ts              # @{bundle:name} 참조 추출/치환 유틸
 │   ├── style-bundles.ts       # 그림체 번들 순수 로직 (pickImageStyle, applyStyleToParams, appendStyleNegative, jitterDelay, detectPromptStyle, StyleParams; 테스트)
+│   ├── loras.ts               # 로라 순수 로직 (LoraEntry, sanitizeLoras, mergeLoras, applyLorasToImage, @{sl:N} 마커, prependTriggers, buildA1111Parameters; 테스트) + lora-meta.ts(safetensors 메타 → 트리거·기본 모델·썸네일) + png-text.ts(PNG iTXt 청크 삽입)
 │   ├── comfy-*.ts             # ComfyUI 순수 로직 (comfy-types, comfy-workflow-check, comfy-sync, comfy-run, comfy-samplers, comfy-fingerprint, comfy-issue-text; 테스트) + nai-to-sd.ts(NAI → SD 문법)
 │   ├── wildcard.ts            # 와일드카드 번들 순수 로직 (참조·모드·고정 옵션 파싱, 이미지별 선택, 마커 치환, 미리보기; 테스트)
 │   ├── use-bundles.ts         # 번들 데이터 React Query 훅
@@ -315,10 +321,11 @@ scripts/smoke/style-bundles.mjs # 그림체 번들 스모크 (NAI_MOCK 서버 �
 scripts/smoke/wildcard.mjs     # 와일드카드 번들 스모크 (NAI_MOCK 서버 전용, 실제 쓰기: 번들 에디터(스위치·모드·개수·배지·Add bundle)·워크스페이스 순차 4장·Quick :random/:seq/고정 옵션/번들 참조 줄·갤러리 promptTag, DB 읽기전용 교차검증)
 scripts/smoke/fake-comfy.mjs   # 가짜 ComfyUI 서버 (`--port 8199 [--fail-validation] [--fail-exec] [--history-delay ms] [--images n] [--log file]`; /system_stats·/object_info(픽스처)·/prompt(본문을 jsonl에 기록, COMBO 값 검증)·/history·/view(sharp PNG)·/interrupt; `GET /queue`(아직 안 끝난 프롬프트); `POST /__control`로 down·실패·지연·장수 토글 + 진행 중 프롬프트에 `interruptExternal`(ComfyUI에서 중단) / `vanish`(대기열에서 삭제), `GET /__state`)
 scripts/smoke/comfy.mjs        # ComfyUI 엔진 스모크 (NAI_MOCK 서버 + fake-comfy 전용, 새 seed 필요, 실제 쓰기; `FAKE_COMFY`, `COMFY_FIXTURE_DIR`(픽스처 복사 위치): 설정·노드 설치·등록·배지, 워크스페이스 2씬×2·Quick, 시드/본문/metadata 교차검증, 2장 실행, 연결 끊김·node_errors·재저장 Retry·준비 안 됨 Retry, 없는 값 경고(등록·배지·Params, Generate 허용) → 2씬 중 1씬 검증 실패 → 고친 저장본 → 재시도 시 대기 씬까지 새 사본, ComfyUI에서 중단/삭제 문구 + 재시도, 재설치 시 옛 파일 제거, extra_pnginfo, 실행 중 일시정지/취소 interrupt, 이름 변경/삭제/복원, 1440/390)
+scripts/smoke/loras.mjs        # 로라 스모크 (NAI_MOCK 서버 + fake-comfy 전용, 실제 쓰기, 같은 데이터로 재실행 가능(시작 시 스모크 프로젝트·라이브러리 캐릭터·번들의 로라 상태를 DB로 초기화); 픽스처 복사본에 헤더만 있는 가짜 safetensors(fake object_info의 로라 이름 전부, bibi_v6 trigger_phrase, crosscore ss_tag_frequency, 한자 이름 + .preview.png)와 87 LoRA 노드가 든 `로라.json`을 만듦: /loras 목록·키워드·썸네일·기본 강도, ComfyUI 꺼짐 → 폴더 목록, 프로젝트/라이브러리 캐릭터/씬(끄기 포함)/그림체 로라 → 87 LoRA 노드 `loras`·트리거 자리·image_loras·metadata.loras·PNG iTXt, Quick 와일드카드 그림체 2옵션, NovelAI 무적용, 87 LoRA 노드 없는 워크플로 경고, 이미지 상세·갤러리 ?lora=·번들로 저장, 씬 템플릿 → 적용, 1440/390)
 scripts/smoke/fixtures/comfy/  # 가짜 ComfyUI 폴더 (`ComfyUI/main.py`, `custom_nodes/`, `user/default/workflows/{정상,87없음,저장필요,없는값}.json` — 정상 = 확장이 저장한 실제 파일)
 scripts/comfy-test-instance.mjs # 실제 ComfyUI 테스트 인스턴스 `start|stop|restart|status` (포트 8189, `--cpu`, 임시 user/custom_nodes/output/temp/input, 기본은 87 노드만 로드; 8188 거부, PID로만 종료)
 scripts/comfy-nodes-check.mjs  # 노드 묶음 검사 (fingerprint 벡터 + 8189 인스턴스 실행 검사, `--ui`면 저장 훅까지)
-comfy-nodes/ComfyUI-87studio/  # ComfyUI 노드 묶음 (Studio87Input/Studio87Output + web/ 저장 훅·fingerprint, 버전 1)
+comfy-nodes/ComfyUI-87studio/  # ComfyUI 노드 묶음 (Studio87Input/Studio87Output/Studio87Lora + web/ 저장 훅·fingerprint, 버전 2)
 scripts/demo/                  # 데모 데이터: seed.mjs(가짜 데이터 생성, `--out demo*` 지정 가능), start-demo.bat(빌드 결과를 ./demo 데이터로 :3001에 NAI_MOCK=1로 실행). `npm run demo`, `npm run demo:seed`
 LICENSE                        # GPL-3.0
 THIRD_PARTY_NOTICES.md         # NAIA2.0 (DNT-LAB, GPL-3.0) 출처·커밋 SHA·변환 내용
@@ -543,6 +550,7 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 - 이미지는 로컬 파일시스템에 저장, 썸네일 자동 생성
 - **갤러리 레이아웃**: 무한 스크롤 그리드 (헤더 "Gallery {n}", 액션 Select·Export, 툴바 = 필터 칩 + ＋ Filter + 정렬 + 카드 크기 슬라이더 `87studio-grid-gallery`)
 - **이미지 상세**: 별도 라우트 (`/gallery/$imageId`)
+- **로라 필터**: URL `?lora=<로라 이름>` (`image_loras` 조인, 칩 + ＋ Filter "로라"(`gallery/lora-filter-dialog.tsx`, 검색 + 폴더 그룹 + 이미지 수, 열 때만 목록 로드), 이미지 상세 로라 이름·/loras "갤러리에서 보기"에서 진입; 다운로드/내보내기에도 적용)
 - **최소 승률 필터**: `+ Filter` → Min win rate (50/60/70/80%), URL `?minWinRate=`, 매치가 1회 이상인 이미지만 (`listImages`, 헬퍼 `src/lib/win-rate.ts`)
 - **일괄 태그**: 선택 헤더의 Tag 팝오버 (`bulk-tag-popover.tsx`, `getImageTagCounts`/`bulkUpdateImageTags`) — 전체가 가진 태그는 클릭 시 제거, 그 외는 추가, 새 태그 생성 가능
 - **태그 북마크에 추가**: 이미지 상세(오버레이/라우트 헤더)와 선택 헤더의 북마크 팝오버 (`add-to-bookmark-popover.tsx`, `addBookmarkImagesFromGallery`, 이미 있는 이미지는 건너뜀)
@@ -719,7 +727,7 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 - **ZIP 형식**으로 이미지 데이터 반환 (fflate로 압축 해제)
 - ZIP 압축 해제 후 이미지 파일 추출하여 `data/images/{projectId}/`에 저장
 
-## DB 스키마 (Drizzle ORM) — 33개 테이블 (캐릭터 파츠 6개는 "캐릭터 파츠" 절 참고)
+## DB 스키마 (Drizzle ORM) — 35개 테이블 (캐릭터 파츠 6개는 "캐릭터 파츠" 절 참고)
 
 ### projects
 
@@ -747,6 +755,7 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 | char_negative | text (NOT NULL, DEFAULT '')      | 캐릭터별 네거티브 프롬프트     |
 | position      | text                             | JSON PositionSpec (NULL = ai)  |
 | appearance    | text (NOT NULL, DEFAULT 'all')   | 'all' \| 'selected' (씬별 등장 기본값) |
+| loras         | text (NOT NULL, DEFAULT '[]')    | JSON LoraEntry[] (캐릭터 로라, 라이브러리 연결 시 무시; 0025) |
 | created_at    | text                             |                                |
 | updated_at    | text                             |                                |
 
@@ -769,6 +778,7 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 | name          | text (NOT NULL)                     | UNIQUE(scene_pack_id, name) |
 | description   | text                                |                             |
 | placeholders  | text (DEFAULT '{}')                 | JSON. 플레이스홀더 기본값   |
+| loras         | text (NOT NULL, DEFAULT '[]')       | JSON LoraEntry[] (템플릿 씬 로라, 적용 시 복사; 0025) |
 | sort_order    | integer (DEFAULT 0)                 |                             |
 | created_at    | text                                |                             |
 | updated_at    | text                                |                             |
@@ -793,6 +803,8 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 | source_scene_id       | integer (FK → scenes, SET NULL)             | 원본 추적용                               |
 | name                  | text (NOT NULL)                             | UNIQUE(project_scene_pack_id, name)       |
 | placeholders          | text (DEFAULT '{}')                         | JSON. general_prompt용. 스냅샷, 편집 가능 |
+| loras                 | text (NOT NULL, DEFAULT '[]')               | JSON LoraEntry[] (씬 로라; 0025)          |
+| lora_off              | text (NOT NULL, DEFAULT '[]')               | JSON 이름 배열 (이 씬에서 끈 프로젝트 로라; 0025) |
 | thumbnail_image_id    | integer                                     | 대표 썸네일 이미지 ID                     |
 | sort_order            | integer (DEFAULT 0)                         |                                           |
 | created_at            | text                                        |                                           |
@@ -901,6 +913,7 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 | preview_path       | text                        | 업로드 이미지 미리보기 논리 경로 `data/bundle-previews/<id>.webp` |
 | wildcard_mode      | text (NOT NULL, DEFAULT 'random') | 와일드카드 기본 모드 'random' / 'sequential' |
 | content            | text (NOT NULL, DEFAULT '') | 번들 프롬프트     |
+| loras              | text (NOT NULL, DEFAULT '[]') | JSON LoraEntry[] (그림체 번들 로라; 0025) |
 | thumbnail_image_id | integer                     | 대표 썸네일       |
 | created_at         | text                        |                   |
 | updated_at         | text                        |                   |
@@ -995,6 +1008,29 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 | name       | text                        | 표시 이름 (`.json` 제외, 하위 폴더는 `폴더 / 이름`)     |
 | created_at / updated_at | text           |                                                        |
 
+### loras (마이그레이션 0025)
+
+| 컬럼               | 타입                            | 설명                                                              |
+| ------------------ | ------------------------------- | ----------------------------------------------------------------- |
+| id                 | integer (PK, autoincrement)     |                                                                   |
+| name               | text (NOT NULL, UNIQUE)         | ComfyUI loras 폴더 기준 상대 경로 (Windows면 `\` 구분, `LoraLoader.lora_name`과 같은 문자열) |
+| triggers           | text (NOT NULL, DEFAULT '[]')   | JSON `[{text, defaultOn, source: 'meta'\|'tags'\|'user'}]` (순서 = 칩 순서) |
+| default_strength   | real (NOT NULL, DEFAULT 1)      | 새 줄의 강도                                                      |
+| memo               | text                            |                                                                   |
+| thumbnail_image_id | integer                         | 지정 썸네일 (없으면 파일 썸네일)                                  |
+| meta_read_at       | text                            | safetensors 헤더를 읽은 시각                                      |
+| created_at / updated_at | text                       |                                                                   |
+
+### image_loras (마이그레이션 0025)
+
+| 컬럼      | 타입                                     | 설명                         |
+| --------- | ---------------------------------------- | ---------------------------- |
+| image_id  | integer (FK → generated_images, CASCADE) | 복합 PK                      |
+| lora_name | text (NOT NULL)                          | 복합 PK, 인덱스 (갤러리 `?lora=`) |
+| strength  | real (NOT NULL)                          | 실제 적용 강도               |
+
+- ComfyUI 이미지만 기록. 그 외 0025 컬럼: `library_characters.loras`(라이브러리 캐릭터 로라), 위 표의 `characters.loras`·`scenes.loras`·`project_scenes.loras`/`lora_off`·`prompt_bundles.loras`. 프로젝트·Quick 로라는 컬럼 없이 `parameters.loras`
+
 ### settings (앱 설정 저장용)
 
 | 컬럼       | 타입            | 설명                                            |
@@ -1033,13 +1069,13 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 ## ComfyUI 엔진
 
 - 스펙: `docs/superpowers/specs/2026-12-19-comfyui-engine-design.md` (gitignored, 작업 폴더에만). 생성 흐름(프로젝트·씬·캐릭터·번들·큐·갤러리)은 그대로, 엔진만 사용자가 등록한 ComfyUI 워크플로로 바꾼다. 엔진이 NAI(또는 `engine` 없음)이면 기존 동작 그대로
-- **노드 묶음** `comfy-nodes/ComfyUI-87studio/` (버전 `STUDIO87_NODES_VERSION = 1` = Python `__version__`): `Studio87Input`(카테고리 `87 Studio`, 위젯 `prompt, negative, characters, seed, width, height, steps, cfg, cfg_rescale, sampler, scheduler` = 테스트 값, 출력 핀 13개 고정 순서 `prompt, negative, combined_prompt, combined_negative, characters, seed, width, height, steps, cfg, cfg_rescale, sampler, scheduler`), `Studio87Output`(OUTPUT_NODE, temp 폴더에 `87studio_` PNG, ui `studio87_images`(+ 미리보기용 `images`)). 화면 확장 `web/studio87.js`가 `ComfyWorkflow.prototype.save`를 감싸 저장(Ctrl+S·메뉴·다른 이름으로·자동 저장)마다 `extra.studio87 = {id, path, api(graphToPrompt().output), fingerprint, version, controls}`를 같은 파일에 기록(87 입력 노드가 루트·서브그래프 정의 어디에도 없으면 graphToPrompt 없이 바로 통과, 아무것도 안 바꿈). `Studio87Output` PNG는 ComfyUI 기본 압축(compress_level 4). fingerprint 규칙은 `web/studio87-fingerprint.js`(87-studio `src/lib/comfy-fingerprint.ts`가 재사용, 테스트 벡터 `fingerprint.vectors.json`)
+- **노드 묶음** `comfy-nodes/ComfyUI-87studio/` (버전 `STUDIO87_NODES_VERSION = 2` = Python `__version__`): `Studio87Input`(카테고리 `87 Studio`, 위젯 `prompt, negative, characters, seed, width, height, steps, cfg, cfg_rescale, sampler, scheduler` = 테스트 값, 출력 핀 13개 고정 순서 `prompt, negative, combined_prompt, combined_negative, characters, seed, width, height, steps, cfg, cfg_rescale, sampler, scheduler`), `Studio87Output`(OUTPUT_NODE, temp 폴더에 `87studio_` PNG, ui `studio87_images`(+ 미리보기용 `images`)), `Studio87Lora`(v2, 표시 이름 `87 Studio LoRA`, 입력 `model`(필수)·`clip`(선택), 위젯 `loras` = 87-studio가 보내는 JSON `[{name, strength}]`, 출력 `MODEL, CLIP`, 로드 캐시는 (경로, mtime) 키 + 마지막 실행에 쓴 로라만 유지; 항목마다 `folder_paths.get_full_path('loras', name)` → 없으면 `LoRA not found: <name>` 실행 오류, 강도 0은 건너뜀, 모델·clip 같은 강도). 화면 확장 `web/studio87.js`가 `ComfyWorkflow.prototype.save`를 감싸 저장(Ctrl+S·메뉴·다른 이름으로·자동 저장)마다 `extra.studio87 = {id, path, api(graphToPrompt().output), fingerprint, version, controls}`를 같은 파일에 기록(87 입력 노드가 루트·서브그래프 정의 어디에도 없으면 graphToPrompt 없이 바로 통과, 아무것도 안 바꿈). `Studio87Output` PNG는 ComfyUI 기본 압축(compress_level 4). fingerprint 규칙은 `web/studio87-fingerprint.js`(87-studio `src/lib/comfy-fingerprint.ts`가 재사용, 테스트 벡터 `fingerprint.vectors.json`)
 - **설정 › ComfyUI** (`comfy-settings-card.tsx`): 폴더(`comfy_dir`, main.py 폴더 또는 그 위 폴더 → 정규화, 서버 폴더 찾아보기), 주소(`comfy_url`, 기본 `http://127.0.0.1:8188`, 연결 점 + 버전), 87 노드(설치 = `custom_nodes/ComfyUI-87studio/` 폴더만 지운 뒤 앱 내장 폴더를 복사(옛 파일 안 남음) — 87-studio가 ComfyUI 폴더에 쓰는 유일한 경우; 상태 설치 안 됨/설치됨 vN/업데이트 있음/로드 안 됨), 워크플로 목록(상태 배지·⋯ 등록 해제 — 파일은 그대로) + ＋ 등록(워크플로 폴더 트리, 87 노드 있음/없음/이미 등록됨/복사본 칩, 문제가 있으면 이유 + "그래도 등록"(없는 값만 있으면 경고 토스트와 함께 바로 등록); `extra.studio87`이 없는 파일은 번호표가 없어 등록 불가 — "ComfyUI에서 열어 저장해 주세요", 87 노드가 아예 없으면 그 이유 목록)
 - **동기화**: 워크플로는 경로가 아니라 `uid`(번호표)로 추적 — 마지막 경로에 같은 uid가 있으면 그 파일, 없으면 워크플로 폴더 전체에서 같은 uid(최신 수정 파일)를 찾아 경로·이름 갱신(이름 변경/이동/복원 자동 반영), 없으면 "파일 없음". 같은 uid가 두 파일이면 다른 쪽은 "복사본(번호표 중복)". 검사(`checkWorkflow`): 87 노드 없음 > 저장 필요(`extra.studio87` 없음 / fingerprint 불일치) > ComfyUI에 없는 노드 > 정상. 없는 COMBO 값(`badValue`)은 **경고만**(상태는 정상 + issues, `hasWarnings`; 노란 "경고: 없는 값…" 배지·목록 + "생성은 할 수 있어요" 안내, 설정 목록·Params·등록 토스트) — ComfyUI가 VALIDATE_INPUTS 노드(LoadImage `pasted/…` 등)의 목록 검사를 건너뛰므로 막지 않고 실행 시 `/prompt` 검증에 맡김; ComfyUI 연결 안 됨이면 파일 기반 검사만(정상 + offline). 확인 시점 = 설정·Params·워크플로 Select 열 때, Generate/Retry 때 (폴더 감시 없음)
 - **Params**(워크스페이스·Quick 공용 `ParameterForm`): 맨 위 엔진 Segmented(`engine`, NovelAI 선택 = 키 삭제), ComfyUI면 모델 대신 워크플로 Select(`comfyWorkflowId`) + 상태, 87 입력에서 연결 안 된 핀의 항목은 흐림 "이 워크플로에선 안 쓰임", Sampler/Scheduler는 ComfyUI KSampler 목록(`comfySampler`/`comfyScheduler`, 첫 항목 "워크플로 값" = 보내지 않음), UC 프리셋·SMEA/DYN·VAR+·DECRISP 숨김, Refs 탭 흐림 + 안내, Chars 탭 위치 안내 한 줄. 워크플로가 정상이 아니면 Generate 비활성 + 이유 한 줄(연결만 안 된 경우는 허용 → 큐 오류 배너)
 - **생성 경로**: Generate 시 `attachComfySnapshot`이 재검사 후 `resolved_parameters.comfy`(`{workflowId, uid, name, path, api, inputNodeId, outputNodeIds, connectedPins, controls, workflow}`; `workflow` = 저장 그래프에서 `extra.studio87`을 뺀 것(`pngWorkflow`) → `/prompt`의 `extra_data.extra_pnginfo.workflow`로 ComfyUI Run처럼 전송)에 사본 저장 — 이후 ComfyUI 수정은 대기 중 작업에 영향 없음. 비정상이면 `COMFY_WORKFLOW_NOT_READY:<issues JSON>` → 토스트 "워크플로를 실행할 수 없어요". Retry(배너 재시도·retryBatch·retryJob)는 `refreshComfySnapshot`으로 최신 저장본 사본으로 갱신(바뀌면 토스트 "최신 워크플로로 다시 시도했어요"; 같은 uid + 같은 옛 api 사본을 가진 **대기(pending) 작업도 함께** 새 사본으로 — `propagateComfySnapshot`/`refreshedPendingParams`(comfy-sync.ts), 진행 중·완료·취소 작업은 그대로), 비정상이면 실패 유지 + 배너에 읽을 수 있는 이유. `processJob`(generation.ts)은 와일드카드·그림체·Rnd Res 등 이미지별 값을 같이 계산한 뒤 `runComfyImage`로 분기: 87 입력 값 설정(프롬프트·캐릭터는 `naiToSd`로 NAI → SD 문법 변환, 크기·steps·cfg·cfg_rescale이 비어 있으면 Params 표시 기본값 832×1216·28·5·0을 보냄(`comfyNumericValues`), sampler/scheduler는 정했을 때만), `controls`(control after generate)는 실행마다 적용(randomize 새 값, increment/decrement = 저장값 ± 이미지 인덱스), `/prompt` → `/history` 1초 폴링(30분 타임아웃, 10회마다 `GET /queue`에 없고 history도 없으면 "ComfyUI 대기열에서 이 작업이 사라졌어요 (ComfyUI에서 지운 것 같아요)", ComfyUI에서 중단(`execution_interrupted`)은 "ComfyUI에서 실행이 중단됐어요" — 우리 취소/일시정지는 실패 아님) → 87 출력 노드 이미지 `/view` → 기존 저장 경로(실행 1회에 여러 장이면 모두 저장, 파일명 `…_<n>.png`, 진행은 실행 1회 = 1). ComfyUI 작업 앞에서는 딜레이 없음, API 키 검사·참조 이미지 없음. 일시정지/취소 시 진행 중 ComfyUI 실행은 `/interrupt`로 즉시 중단(이미지 버림, 실패 아님 — NAI는 기존처럼 완료 대기)
 - 오류 문구(큐 배너): "ComfyUI에 연결할 수 없어요 (주소)", "ComfyUI에서 실행이 중단됐어요", "ComfyUI 대기열에서 이 작업이 사라졌어요 (…)", node_errors → "노드 #7 LoraLoader: lora_name 'x' 없음"(첫 3개), 실행 오류 → "노드 #12 KSampler: 메시지", "87 Studio 출력 노드에서 이미지가 나오지 않았어요", "30분 안에 끝나지 않아 중단했어요"
-- **이미지 metadata**: `engine: 'comfyui'`, `comfy: {workflowId, workflowName, workflowPath, promptId, sentPrompts(변환 후), controlValues}`, `prompts`(87 문법), `parameters`(실제 쓰인 값, ComfyUI sampler 이름; 87 입력에서 연결 안 된 핀의 값은 뺌. 87 시드 핀이 연결 안 됐으면 `recordedSeed`가 controls의 첫 seed/noise_seed 값을 `parameters.seed`·`generated_images.seed`·파일명에 기록, 그것도 없으면 seed 생략), `characterPositions` 등. 이미지 상세 "ComfyUI · 워크플로 이름" + "ComfyUI가 쓴 값". 번들로 저장 시 sampler/scheduler 제외
+- **이미지 metadata**: `engine: 'comfyui'`, `comfy: {workflowId, workflowName, workflowPath, promptId, sentPrompts(변환 후), controlValues}`, `prompts`(87 문법), `parameters`(실제 쓰인 값, ComfyUI sampler 이름; 87 입력에서 연결 안 된 핀의 값은 뺌. 87 시드 핀이 연결 안 됐으면 `recordedSeed`가 controls의 첫 seed/noise_seed 값을 `parameters.seed`·`generated_images.seed`·파일명에 기록, 그것도 없으면 seed 생략), `characterPositions`, `loras`(적용된 로라 `[{name, strength, triggers, from, character?, bundle?}]`) 등. 이미지 상세 "ComfyUI · 워크플로 이름" + "ComfyUI가 쓴 값". 번들로 저장 시 sampler/scheduler 제외
 - 캐릭터 목록 JSON(`characters` 핀): 씬에 등장하는 캐릭터만 Chars 순서 `[{name, prompt, negative, position: {x,y}|null}]`, 위치는 이미지마다 `resolveCharacterPositions`(전원 AI면 null, V3 규칙 없음)
 - 테스트: 순수 로직 `src/lib/__tests__/comfy-*.test.ts`, `nai-to-sd.test.ts` (픽스처 `src/lib/__tests__/fixtures/comfy/`), 서버 `src/server/services/__tests__/comfy-{workflows,http,snapshot}.test.ts`
 - **스모크** (실제 ComfyUI 없이): `fake-comfy.mjs` + `comfy.mjs`
@@ -1049,7 +1085,21 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
   runtime/node/node.exe scripts/smoke/fake-comfy.mjs --port 8199
   PW_CORE=<playwright-core> runtime/node/node.exe scripts/smoke/comfy.mjs http://127.0.0.1:3100 demo-mock/data/studio.db
   ```
+  fake-comfy의 `--log`(기본 OS 임시 폴더)·dev 서버 로그는 **레포 밖**에 두고, 스모크 도중 레포 파일(문서 포함)을 고치지 않는다 — vite 루트 안의 모듈 아닌 파일(`.jsonl`·`.md` 등)이 바뀌면 dev 서버가 full-reload를 보내 열린 페이지가 새로고침됨(토스트·대화상자 확인이 깨짐)
 - **실제 ComfyUI 확인**은 테스트 인스턴스만(`node scripts/comfy-test-instance.mjs start`, 8189, 임시 폴더, `--cpu`). 사용자의 ComfyUI(8188)에는 `POST /prompt` 금지(GET만), 사용자 ComfyUI 폴더는 바꾸지 않는다. 종료는 PID로만
+
+## ComfyUI 로라 (LoRA)
+
+- 스펙: `docs/superpowers/specs/2026-12-20-comfy-loras-design.md`, 계획 `docs/superpowers/plans/2026-12-20-comfy-loras.md` (gitignored). **ComfyUI 엔진에서만 적용**, NovelAI(또는 `engine` 없음)이면 요청·metadata·파일은 이전과 같음(로라·트리거 없음, `@{sl:N}` 마커만 제거)
+- **로라 줄** (모든 위치 공통 `LoraEntry = {name, strength(-2~2, 소수 2자리), triggers(켠 키워드, 로라 정보의 키워드 순서)}`, `src/lib/loras.ts`): 공용 `LoraListEditor`(헤더 ＋ 로라 추가 = Popover+Command(폴더 그룹·썸네일·키워드), 줄 = 썸네일·이름·강도 Popover(숫자+슬라이더)·⋯(위/아래·정보 열기·삭제), 키워드 칩: 켠 것 = primary 소프트, 로라 정보에서 지운 켠 키워드는 흐린 "목록에 없음"(누르면 끔), `getLoraNames`가 목록을 알 때 없는 이름은 "파일 없음" 칩(모르면 경고 안 함)). 새 줄 = 기본 강도 + `defaultOn` 키워드 켬. 엔진 NovelAI면 섹션 흐림 + "ComfyUI 엔진에서만 적용돼요"(편집 가능)
+- **위치**: 프로젝트(Params "프로젝트 로라", `parameters.loras`; Quick은 로컬 상태 parameters) · 캐릭터(Chars 탭 "캐릭터 로라" `characters.loras`, 라이브러리 연결 캐릭터는 `library_characters.loras` 읽기 전용 + "라이브러리에서 편집" → `/characters` 상세의 로라 칸; Quick 로컬 캐릭터도 같음) · 씬(SceneView "로라" 접이식 섹션 — 기본 접힘, localStorage `87studio-scene-loras-open:<projectId>`; 프로젝트 로라 흐린 목록 + 줄마다 "이 씬에서 끄기"(`lora_off`) + "이 씬 전용" `project_scenes.loras`; 선택 헤더 ⋯ "로라…" 일괄 `bulkSetSceneLoras`(추가·제거·프로젝트 로라 켬/끔, 한 트랜잭션)) · 씬 템플릿(Editor 키 목록 아래 접이식 "씬 로라" `scenes.loras`, 800ms 자동 저장/flush, 적용 시 `project_scenes.loras`로 복사, 변환은 반대) · 그림체 번들(Style 편집기 접이식 "로라" `prompt_bundles.loras`). 복제/복사(씬 복제·"현재 씬 값 복사"·캐릭터/프로젝트 복제·라이브러리 복제/분리)도 함께 복사, `lora_off`는 템플릿 제외
+- **합치기** (이미지마다, `applyLorasToImage`/`mergeLoras`, 와일드카드 pick 뒤 생성 루프): 순서 = 프로젝트(씬에서 끈 것 제외) → 등장 캐릭터(Chars 순서, Off·Replace 제외) → 씬 → 그림체 번들(최종 텍스트에 남은 마커 순서). 같은 이름은 처음 자리에 한 번, 강도 우선순위 씬 > 캐릭터 > 그림체 > 프로젝트. 그림체 번들은 로라가 있으면 펼쳐지는 자리에 `@{sl:<bundleId>}` 마커를 남겨(와일드카드 옵션 줄 포함) 실제로 뽑힌 번들의 로라만 들어감
+- **트리거 자리**: 프로젝트·씬 키워드 → 일반 프롬프트 맨 앞(프로젝트, 씬 순), 캐릭터 → 그 캐릭터 프롬프트 맨 앞, 그림체 → 마커 자리(`키워드, 번들 내용`). 같은 프롬프트에 이미 있는 키워드는 건너뜀(trim + 소문자 비교)
+- **전송**: `buildRunPrompt`가 스냅샷 api의 모든 `Studio87Lora` 노드 `inputs.loras`(링크가 아니면)를 `JSON.stringify([{name, strength}])`로. 87 LoRA 노드가 없는 워크플로는 `WorkflowCheck.hasLoraNode = false` → 로라가 있으면 Params에 노란 경고 "이 워크플로엔 87 LoRA 노드가 없어 로라가 적용되지 않아요"(Generate는 막지 않음; 프로젝트·씬·등장 캐릭터(라이브러리 연결 포함)·일반 프롬프트의 그림체 번들 로라를 모두 셈). 실행 시 스냅샷 api에 `Studio87Lora`가 없으면(`apiHasLoraNode`) NAI처럼 처리: 마커만 제거, 키워드·로라·`image_loras`·`<lora:…>` 없음 + 경고 로그. 실행 오류 `LoRA not found: x` → "로라 'x'를 ComfyUI에서 찾을 수 없어요"
+- **기록**: metadata `loras`, `image_loras` 행, PNG 파일에 iTXt(UTF-8, 압축 없음) `parameters`(A1111 형식: 프롬프트 + 캐릭터 프롬프트, ` <lora:표시이름:강도>`…, `Negative prompt:`, Steps/Sampler/Schedule type/CFG scale/Seed/Size/Workflow) + `87studio`(metadata JSON) — `addPngTextChunks`(실패 시 원본 저장 + 경고 로그). `/metadata` 인스펙터는 `87studio` 청크가 있으면 그 `prompts`(87 문법, 캐릭터 분리·이름)를 프롬프트 출처로 씀(`applyStudio87Prompts` — 표시·프로젝트 생성·Quick 가져오기·번들로 저장 공통) + 엔진·워크플로·로라 표시, A1111 경로는 `<lora:…>` 제거(`stripA1111LoraTags`). 와일드카드 pick·옵션(metadata `wildcards`, `prompts.wildcards`)에는 `@{sl:N}` 마커를 남기지 않음(`stripPickMarkers`/`stripWildcardOptionMarkers`). 이미지 상세 "로라" 목록(이름 → /loras, 강도, 출처 배지 프로젝트/씬/캐릭터 이름/번들 이름, 켠 키워드) + "ComfyUI로 보낸 프롬프트" 접이식. 번들로 저장(ComfyUI 이미지): 캐릭터 출처를 뺀 로라 체크 목록(기본 체크, 켠 키워드 함께) → Style 번들 `loras`. 갤러리 `?lora=<name>`(칩 + ＋ Filter "로라"; 다운로드/내보내기 필터 포함)
+- **로라 목록 `/loras`** (사이드바 Library, MasterDetail, `?lora=`): 이름 목록 = ComfyUI 연결 시 `object_info.LoraLoader.lora_name`, 아니면 `<comfy_dir>/models/loras` 재귀 스캔(`.safetensors .ckpt .pt .bin .pth .sft`, 안내 한 줄), 폴더도 없으면 설정 안내. DB 행만 있고 목록에 없으면 "파일 없음"(정보 유지). 처음 보는 파일은 safetensors 헤더만 읽어(8바이트 길이 + JSON, 상한 64MB) 행 생성: `modelspec.trigger_phrase` → 기본 켬, 없으면 `ss_tag_frequency` 상위 20(빈도순, 꺼짐). 상세: 키워드(누르면 기본 켬 토글, 드래그 순서, 추가(`source: 'user'`)·삭제, "파일에서 다시 읽기" = user 키워드 유지), 기본 강도, 메모, 이 로라를 쓴 이미지(핀 = 썸네일 지정, "갤러리에서 보기"). 썸네일 = 지정 이미지 → 헤더 `modelspec.thumbnail` → 같은 폴더 `<base>.preview.png|.png|.jpg|.jpeg|.webp`, 파일 썸네일은 장변 256 webp로 `data/lora-thumbs/<sha1(name)>.webp` 캐시(`/api/lora-thumbs/`)
+- 선택자(스모크): 줄 `data-lora-row`, 칩 `data-lora-trigger` + `data-on`, 섹션 `data-lora-section="project|character|scene|style|template"`, ＋ `data-lora-add` / 옵션 `data-lora-option`, 강도 `data-lora-strength(-input)`, 씬 끄기 `data-lora-off`, 목록 `data-lora-item`, 상세 `data-lora-detail`/`data-lora-keyword`+`data-default-on`, 생성 정보 `data-image-lora`/`data-lora-from`, 번들로 저장 `data-save-lora`, 경고 `data-comfy-no-lora-node`
+- 테스트: `src/lib/__tests__/{loras,png-text,lora-meta}.test.ts`, `comfy-run`/`comfy-workflow-check`/`nai-metadata` 케이스, `src/server/services/__tests__/lora-library.test.ts`. 스모크 `scripts/smoke/loras.mjs`(comfy.mjs와 같은 준비: NAI_MOCK 서버 + fake-comfy; 같은 데이터로 재실행 가능)
 
 ## NAI Mock 모드 (유료 API 없이 큐 테스트)
 

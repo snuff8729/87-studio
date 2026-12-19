@@ -44,12 +44,14 @@ import {
   parseSceneCardSize,
   sceneBoardSizeKey,
 } from './scene-board-prefs'
+import type { LoraEntry } from '@/lib/loras'
 import type { SceneCardSize } from './scene-board-prefs'
 import type { ReactNode } from 'react'
 import type { AddSceneConfig } from './add-scene-popover'
 import type { SceneFilter, SceneFilterCounts } from './scene-filters'
 import type { RailPack } from './scene-rail'
 import type { SceneImageSortBy } from './scene-detail'
+import { SceneLorasSection } from '@/components/loras/scene-loras-section'
 import { effectivePresence } from '@/lib/scene-characters'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -110,6 +112,9 @@ export interface SceneViewScene {
   placeholders: string | null
   /** Raw JSON string from `project_scenes.axis_values`. */
   axisValues?: string | null
+  /** Raw JSON `project_scenes.loras` / `lora_off` */
+  loras?: string | null
+  loraOff?: string | null
   thumbnailImageId: number | null
   thumbnailPath: string | null
   /** `recentImageCount` (live-updated during generation). */
@@ -140,6 +145,10 @@ export interface SceneViewProps {
   onImageSortByChange?: (sort: SceneImageSortBy) => void
   /** Canvas of the position section; false hides it (V3 models) */
   positions?: { aspect: number } | false
+  /** Project LoRAs (`parameters.loras`) shown in the scene LoRA section */
+  projectLoras?: Array<LoraEntry>
+  /** Generation engine (LoRAs only apply with ComfyUI) */
+  engine?: 'nai' | 'comfyui'
 }
 
 function thumbUrl(path: string) {
@@ -218,6 +227,8 @@ export function SceneView({
   imageSortBy,
   onImageSortByChange,
   positions,
+  projectLoras = [],
+  engine = 'nai',
 }: SceneViewProps) {
   const { t } = useTranslation()
   const onboarding = useOnboardingMaybe()
@@ -469,140 +480,164 @@ export function SceneView({
         </div>
       </div>
 
-      {/* ── Characters in this scene (presence / replace) ── */}
-      {characters.length > 0 && (
-        <SceneCharactersSection
-          key={`cast-${sceneId}`}
-          projectId={projectId}
-          sceneId={sceneId}
-          characters={characters}
-          overrides={characterOverrides}
-          onChange={onPlaceholdersChange}
-        />
-      )}
+      {/* Mobile: the sections and the image grid scroll together (open
+          sections would otherwise push the grid out of reach). Desktop:
+          `contents` = no box, the layout below is unchanged. Unpositioned,
+          so the bulk bar still anchors to the panel root. */}
+      <div
+        className="max-md:flex max-md:min-h-0 max-md:flex-1 max-md:flex-col max-md:overflow-y-auto md:contents"
+        data-scene-scroll
+      >
+        {/* ── Characters in this scene (presence / replace) ── */}
+        {characters.length > 0 && (
+          <SceneCharactersSection
+            key={`cast-${sceneId}`}
+            projectId={projectId}
+            sceneId={sceneId}
+            characters={characters}
+            overrides={characterOverrides}
+            onChange={onPlaceholdersChange}
+          />
+        )}
 
-      {/* ── Parts (view/framing, per-character axes and outfit) ── */}
-      {partsSlots.length > 0 && (
+        {/* ── Parts (view/framing, per-character axes and outfit) ── */}
+        {partsSlots.length > 0 && (
+          <section
+            className={cn(
+              'flex shrink-0 flex-col border-b',
+              partsOpen && 'md:max-h-[min(40%,26rem)]',
+            )}
+            data-testid="scene-parts-section"
+          >
+            <button
+              onClick={() => setPartsOpen(!partsOpen)}
+              aria-expanded={partsOpen}
+              className="flex h-9 shrink-0 items-center gap-1.5 px-3 text-xs font-medium uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <HugeiconsIcon
+                icon={ArrowDown01Icon}
+                className={cn(
+                  'size-4 transition-transform',
+                  !partsOpen && '-rotate-90',
+                )}
+              />
+              {t('sceneParts.title')}
+            </button>
+            {partsOpen && (
+              <div className="min-h-0 overflow-y-auto px-3 pb-4 sm:px-4">
+                <ScenePartsSection
+                  key={sceneId}
+                  projectId={projectId}
+                  sceneId={sceneId}
+                  sceneAxisValues={scene.axisValues}
+                  slots={partsSlots}
+                  overrides={characterOverrides}
+                  onSaved={onPlaceholdersChange}
+                />
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ── Placeholders (collapsible, max 45% of the panel when open) ── */}
         <section
           className={cn(
             'flex shrink-0 flex-col border-b',
-            partsOpen && 'max-h-[min(40%,26rem)]',
+            showPlaceholders && 'md:max-h-[min(45%,30rem)]',
           )}
-          data-testid="scene-parts-section"
         >
           <button
-            onClick={() => setPartsOpen(!partsOpen)}
-            aria-expanded={partsOpen}
-            className="flex h-9 shrink-0 items-center gap-1.5 px-3 text-xs font-medium uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
+            onClick={() => setPlaceholdersOpen(!placeholdersOpen)}
+            disabled={forcedOpen}
+            aria-expanded={showPlaceholders}
+            title={t('sceneView.togglePlaceholders')}
+            className="flex h-9 shrink-0 items-center gap-1.5 px-3 text-xs font-medium uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none"
           >
-            <HugeiconsIcon
-              icon={ArrowDown01Icon}
-              className={cn(
-                'size-4 transition-transform',
-                !partsOpen && '-rotate-90',
-              )}
-            />
-            {t('sceneParts.title')}
-          </button>
-          {partsOpen && (
-            <div className="min-h-0 overflow-y-auto px-3 pb-4 sm:px-4">
-              <ScenePartsSection
-                key={sceneId}
-                projectId={projectId}
-                sceneId={sceneId}
-                sceneAxisValues={scene.axisValues}
-                slots={partsSlots}
-                overrides={characterOverrides}
-                onSaved={onPlaceholdersChange}
+            {!forcedOpen && (
+              <HugeiconsIcon
+                icon={ArrowDown01Icon}
+                className={cn(
+                  'size-4 transition-transform',
+                  !showPlaceholders && '-rotate-90',
+                )}
               />
-            </div>
+            )}
+            {t('sceneView.placeholders')}
+            {placeholderCount > 0 && (
+              <span className="tabular-nums text-muted-foreground/60">
+                {placeholderCount}
+              </span>
+            )}
+          </button>
+          {showPlaceholders && (
+            <ScrollFade className="min-h-0 px-3 pb-4 sm:px-4">
+              <PlaceholderEditor
+                key={sceneId}
+                sceneId={sceneId}
+                scenePlaceholders={parsedPlaceholders}
+                characterOverrides={parsedCharOverrides}
+                generalPlaceholderKeys={generalPlaceholderKeys}
+                characterPlaceholderKeys={presentPlaceholderKeys}
+                characters={presentCharacters}
+                onSaveGeneral={handleSaveGeneral}
+                onSaveCharOverride={handleSaveCharOverride}
+                onPlaceholdersChange={onPlaceholdersChange}
+                getPrompts={getPrompts}
+              />
+            </ScrollFade>
           )}
         </section>
-      )}
 
-      {/* ── Placeholders (collapsible, max 45% of the panel when open) ── */}
-      <section
-        className={cn(
-          'flex shrink-0 flex-col border-b',
-          showPlaceholders && 'max-h-[min(45%,30rem)]',
+        {positions && presentCharacters.length > 0 && (
+          <ScenePositionsSection
+            key={`positions-${sceneId}`}
+            projectId={projectId}
+            sceneId={sceneId}
+            characters={presentCharacters}
+            overrides={characterOverrides}
+            aspect={positions.aspect}
+            onChange={onPlaceholdersChange}
+          />
         )}
-      >
-        <button
-          onClick={() => setPlaceholdersOpen(!placeholdersOpen)}
-          disabled={forcedOpen}
-          aria-expanded={showPlaceholders}
-          title={t('sceneView.togglePlaceholders')}
-          className="flex h-9 shrink-0 items-center gap-1.5 px-3 text-xs font-medium uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none"
-        >
-          {!forcedOpen && (
-            <HugeiconsIcon
-              icon={ArrowDown01Icon}
-              className={cn(
-                'size-4 transition-transform',
-                !showPlaceholders && '-rotate-90',
-              )}
-            />
-          )}
-          {t('sceneView.placeholders')}
-          {placeholderCount > 0 && (
-            <span className="tabular-nums text-muted-foreground/60">
-              {placeholderCount}
-            </span>
-          )}
-        </button>
-        {showPlaceholders && (
-          <ScrollFade className="min-h-0 px-3 pb-4 sm:px-4">
-            <PlaceholderEditor
-              key={sceneId}
-              sceneId={sceneId}
-              scenePlaceholders={parsedPlaceholders}
-              characterOverrides={parsedCharOverrides}
-              generalPlaceholderKeys={generalPlaceholderKeys}
-              characterPlaceholderKeys={presentPlaceholderKeys}
-              characters={presentCharacters}
-              onSaveGeneral={handleSaveGeneral}
-              onSaveCharOverride={handleSaveCharOverride}
-              onPlaceholdersChange={onPlaceholdersChange}
-              getPrompts={getPrompts}
-            />
-          </ScrollFade>
+
+        {(engine === 'comfyui' ||
+          projectLoras.length > 0 ||
+          (!!scene.loras && scene.loras !== '[]')) && (
+          <SceneLorasSection
+            key={`loras-${sceneId}`}
+            projectId={projectId}
+            sceneId={sceneId}
+            projectLoras={projectLoras}
+            storedLoras={scene.loras}
+            storedOff={scene.loraOff}
+            engine={engine}
+            onSaved={onPlaceholdersChange}
+          />
         )}
-      </section>
 
-      {positions && presentCharacters.length > 0 && (
-        <ScenePositionsSection
-          key={`positions-${sceneId}`}
-          projectId={projectId}
-          sceneId={sceneId}
-          characters={presentCharacters}
-          overrides={characterOverrides}
-          aspect={positions.aspect}
-          onChange={onPlaceholdersChange}
-        />
-      )}
-
-      {/* ── Images (scroll container — must stay unpositioned so the bulk
+        {/* ── Images (scroll container — must stay unpositioned so the bulk
           bar anchors to this panel's root) ── */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <SceneDetail
-          key={sceneId}
-          sceneId={sceneId}
-          characters={characters}
-          generalPlaceholderKeys={generalPlaceholderKeys}
-          projectId={projectId}
-          thumbnailImageId={scene.thumbnailImageId}
-          onThumbnailChange={onThumbnailChange}
-          projectThumbnailImageId={projectThumbnailImageId}
-          onProjectThumbnailChange={onProjectThumbnailChange}
-          refreshKey={(refreshKey ?? 0) + localRefresh}
-          hidePlaceholders
-          hideSceneActions
-          sceneName={scene.name}
-          sortBy={imageSortBy}
-          onSortByChange={onImageSortByChange}
-          selectMode={selectMode}
-          onSelectModeChange={setSelectMode}
-        />
+        <div className="min-h-0 flex-1 overflow-y-auto max-md:flex-none max-md:overflow-visible">
+          <SceneDetail
+            key={sceneId}
+            sceneId={sceneId}
+            characters={characters}
+            generalPlaceholderKeys={generalPlaceholderKeys}
+            projectId={projectId}
+            thumbnailImageId={scene.thumbnailImageId}
+            onThumbnailChange={onThumbnailChange}
+            projectThumbnailImageId={projectThumbnailImageId}
+            onProjectThumbnailChange={onProjectThumbnailChange}
+            refreshKey={(refreshKey ?? 0) + localRefresh}
+            hidePlaceholders
+            hideSceneActions
+            sceneName={scene.name}
+            sortBy={imageSortBy}
+            onSortByChange={onImageSortByChange}
+            selectMode={selectMode}
+            onSelectModeChange={setSelectMode}
+          />
+        </div>
       </div>
 
       <TournamentDialog

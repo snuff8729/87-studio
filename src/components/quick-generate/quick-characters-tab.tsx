@@ -15,6 +15,7 @@ import {
   PartsPromptHint,
 } from '@/components/workspace/character-parts-panel'
 import { AxisSegmented } from '@/components/parts/axis-segmented'
+import { CharacterLorasField } from '@/components/loras/character-loras-field'
 import { AI_POSITION } from '@/lib/character-positions'
 import { summarizeEmptyItems } from '@/lib/character-parts'
 import {
@@ -160,6 +161,32 @@ export function QuickCharactersTab({
               globalAxes={globalAxes}
               items={library.data?.items ?? []}
               onChange={(patch) => updateCharacter(c.id, patch)}
+            />
+          )
+        }}
+        renderLoras={(c) => {
+          const x = characters.find((e) => e.id === c.id)
+          if (!x) return null
+          const libId = x.libraryCharacterId ?? null
+          const libChar =
+            libId !== null
+              ? library.data?.characters.find((e) => e.id === libId)
+              : undefined
+          // A deleted library character is ignored: own LoRAs apply again
+          const linked =
+            libId !== null && (!library.data || libChar)
+              ? { id: libId, loras: libChar?.loras ?? [] }
+              : undefined
+          return (
+            <CharacterLorasField
+              linked={linked}
+              value={x.loras ?? []}
+              onChange={(loras) =>
+                updateCharacter(c.id, {
+                  loras: loras.length > 0 ? loras : undefined,
+                })
+              }
+              engine={engine}
             />
           )
         }}

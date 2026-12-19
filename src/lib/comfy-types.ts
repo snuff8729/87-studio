@@ -5,9 +5,10 @@
  */
 
 /** Must equal `__version__` in comfy-nodes/ComfyUI-87studio/__init__.py */
-export const STUDIO87_NODES_VERSION = 1
+export const STUDIO87_NODES_VERSION = 2
 export const INPUT_CLASS = 'Studio87Input'
 export const OUTPUT_CLASS = 'Studio87Output'
+export const LORA_CLASS = 'Studio87Lora'
 /** Output pins of the 87 input node, in slot order (index 0–12). */
 export const INPUT_PINS = [
   'prompt',
@@ -98,6 +99,8 @@ export interface WorkflowCheck {
   /** seed/noise_seed "control after generate" widgets not fed by the 87 seed pin */
   uncontrolledSeeds: number
   connectedPins: Array<InputPin>
+  /** The workflow has a 87 LoRA node (`Studio87Lora`); no effect on status */
+  hasLoraNode: boolean
 }
 
 /** Copy of a workflow taken at queue time (`resolved_parameters.comfy`). */
@@ -139,4 +142,6 @@ export interface Studio87Values {
   cfgRescale?: number
   sampler?: string
   scheduler?: string
+  /** 87 LoRA nodes' list (`Studio87Lora.loras`); undefined = empty list */
+  loras?: Array<{ name: string; strength: number }>
 }

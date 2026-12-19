@@ -4,6 +4,7 @@ import {
   useNavigate,
   useRouter,
 } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -35,6 +36,7 @@ import type {
 import type { SaveStatus } from '@/components/workspace/workspace-title'
 import type { ScenePositionSpec } from '@/lib/character-positions'
 import type { BulkCastChange } from '@/components/workspace/bulk-characters-dialog'
+import type { BulkLorasChange } from '@/components/loras/bulk-loras-dialog'
 import { extractPlaceholders } from '@/lib/placeholder'
 import { useStableArray } from '@/lib/utils'
 import { useTranslation } from '@/lib/i18n'
@@ -63,6 +65,7 @@ import {
   addProjectScene,
   bulkDeleteProjectScenes,
   bulkSetCharacterPresence,
+  bulkSetSceneLoras,
   deleteProjectScene,
   duplicateProjectScene,
   getAllCharacterOverrides,
@@ -95,7 +98,8 @@ import {
   toastComfyNotReady,
   useComfyGenerateBlock,
 } from '@/components/comfy/comfy-generate'
-import { usePromptStyle } from '@/lib/use-bundles'
+import { usePromptStyle, usePromptStyleHasLoras } from '@/lib/use-bundles'
+import { getLibrary } from '@/server/functions/library'
 import { ScenePackDialog } from '@/components/workspace/scene-pack-dialog'
 import { ImportDialog } from '@/components/workspace/import-dialog'
 import { GenerationProgress } from '@/components/workspace/generation-progress'
@@ -141,6 +145,7 @@ import {
 import { WorkspaceTitle } from '@/components/workspace/workspace-title'
 import { HistoryStrip } from '@/components/quick-generate/history-strip'
 import { DownloadDialog } from '@/components/common/download-dialog'
+import { parseLoras, sanitizeLoras } from '@/lib/loras'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -490,6 +495,35 @@ function WorkspacePage() {
   )
   const allSceneIds = useMemo(() => allScenes.map((s) => s.id), [allScenes])
 
+  // ── LoRAs ──
+  const projectLoras = useMemo(
+    () => sanitizeLoras(params.loras),
+    [params.loras],
+  )
+  // Same query as the Chars tab (library character LoRAs for linked slots)
+  const { data: library } = useQuery({
+    queryKey: ['library', projectId],
+    queryFn: () => getLibrary({ data: { projectId } }),
+  })
+  const styleHasLoras = usePromptStyleHasLoras(generalPrompt)
+  // Scene / character / style-bundle LoRAs exist (Params: no-87-LoRA-node warning)
+  const hasOtherLoras = useMemo(
+    () =>
+      styleHasLoras ||
+      allScenes.some((s) => parseLoras(s.loras).length > 0) ||
+      data.characters.some((c) => {
+        const libChar =
+          c.libraryCharacterId != null
+            ? library?.characters.find((x) => x.id === c.libraryCharacterId)
+            : undefined
+        // a deleted library character → the slot's own LoRAs apply again
+        if (c.libraryCharacterId != null && (!library || libChar))
+          return (libChar?.loras?.length ?? 0) > 0
+        return parseLoras(c.loras).length > 0
+      }),
+    [styleHasLoras, allScenes, data.characters, library],
+  )
+
   // ── Character overrides (for the selected scene's placeholder editor) ──
   const [characterOverrides, setCharacterOverrides] = useState<
     Record<number, Array<SceneViewCharacterOverride>>
@@ -620,6 +654,8 @@ function WorkspacePage() {
             packName: selectedSceneEntry.packName,
             placeholders: selectedSceneEntry.placeholders,
             axisValues: selectedSceneEntry.axisValues,
+            loras: selectedSceneEntry.loras,
+            loraOff: selectedSceneEntry.loraOff,
             thumbnailImageId: selectedSceneEntry.thumbnailImageId,
             thumbnailPath: selectedSceneEntry.thumbnailPath,
             imageCount: selectedSceneEntry.recentImageCount,
@@ -1135,6 +1171,34 @@ function WorkspacePage() {
     ],
   )
 
+  const bulkLoras = useMemo(
+    () => ({
+      projectLoras,
+      sceneLoraNames: [
+        ...new Set(
+          allScenes
+            .filter((s) => checkedVisibleIds.includes(s.id))
+            .flatMap((s) => parseLoras(s.loras).map((l) => l.name)),
+        ),
+      ],
+      onApply: async (change: BulkLorasChange) => {
+        try {
+          await bulkSetSceneLoras({
+            data: { sceneIds: checkedVisibleIds, ...change },
+          })
+          toast.success(
+            t('loras.bulk.success', { count: checkedVisibleIds.length }),
+          )
+          await router.invalidate()
+        } catch (err) {
+          toast.error(t('loras.bulk.failed'))
+          throw err
+        }
+      },
+    }),
+    [projectLoras, allScenes, checkedVisibleIds, router, t],
+  )
+
   const bulkCast = useMemo(
     () =>
       data.characters.length > 0
@@ -1201,6 +1265,7 @@ function WorkspacePage() {
         deleteImageCount={checkedImageCount}
         positions={bulkPositions}
         cast={bulkCast}
+        loras={bulkLoras}
         renderExport={(trigger) => (
           <DownloadDialog
             trigger={trigger}
@@ -1222,6 +1287,7 @@ function WorkspacePage() {
       handleMoveScenes,
       bulkPositions,
       bulkCast,
+      bulkLoras,
       projectId,
       data.project.name,
     ],
@@ -1576,6 +1642,8 @@ function WorkspacePage() {
               generalPlaceholderKeys={stableGeneralKeys}
               characterPlaceholderKeys={characterPlaceholderKeys}
               positions={editorPositions(params)}
+              projectLoras={projectLoras}
+              engine={comfy ? 'comfyui' : 'nai'}
               getPrompts={getPrompts}
               onPlaceholdersChange={handlePlaceholdersChange}
               onRenameScene={handleRenameScene}
@@ -1724,6 +1792,7 @@ function WorkspacePage() {
                   localParams={params}
                   set={setParam}
                   style={promptStyle}
+                  hasOtherLoras={hasOtherLoras}
                 />
               ),
             },

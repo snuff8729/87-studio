@@ -3,9 +3,11 @@
  * (spec §2.6, §4.3).
  */
 import { naiToSd } from './nai-to-sd'
+import { LORA_CLASS } from './comfy-types'
 import type { ResolvedPositions } from './character-positions'
 import type { StyleFollowKey } from './style-bundles'
 import type { WildcardPick } from './wildcard'
+import type { AppliedLora } from './loras'
 import type {
   ApiPrompt,
   CharacterEntry,
@@ -102,6 +104,12 @@ export function comfyNumericValues(p: Record<string, unknown>): {
   }
 }
 
+/** The runnable prompt has a 87 LoRA node (no node → LoRAs are not applied). */
+export function apiHasLoraNode(api: ApiPrompt | undefined | null): boolean {
+  if (!api) return false
+  return Object.values(api).some((n) => n?.class_type === LORA_CLASS)
+}
+
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v))
 }
@@ -141,6 +149,14 @@ export function buildRunPrompt(
       if (Array.isArray(input.inputs[k])) continue // linked from elsewhere
       input.inputs[k] = v
     }
+  }
+
+  // Every 87 LoRA node gets the same list (an empty list = no LoRA)
+  const loras = JSON.stringify(values.loras ?? [])
+  for (const node of Object.values(prompt)) {
+    if (node.class_type !== LORA_CLASS) continue
+    if (Array.isArray(node.inputs.loras)) continue // linked from elsewhere
+    node.inputs.loras = loras
   }
 
   const controlValues: Record<string, number> = {}
@@ -208,6 +224,8 @@ export interface ComfyImageMetaArgs {
   positions?: ResolvedPositions
   wildcards?: Array<WildcardPick>
   style?: { bundle: string; applied: Array<StyleFollowKey> }
+  /** LoRAs applied to this image (empty = none, not recorded) */
+  loras?: Array<AppliedLora>
 }
 
 /**
@@ -248,5 +266,6 @@ export function buildComfyImageMeta(a: ComfyImageMetaArgs) {
     ...(a.positions && { characterPositions: a.positions }),
     ...(a.wildcards && a.wildcards.length > 0 && { wildcards: a.wildcards }),
     ...(a.style && { style: a.style }),
+    ...(a.loras && a.loras.length > 0 && { loras: a.loras }),
   }
 }

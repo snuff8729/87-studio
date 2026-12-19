@@ -29,6 +29,16 @@ written to ComfyUI's temp folder (`87studio_*.png`, cleared when ComfyUI
 restarts) and returned to 87 Studio. Other Save/Preview nodes are ignored by
 87 Studio. At least one output node is needed.
 
+**87 Studio LoRA** (`Studio87Lora`, pack version 2) — applies the LoRAs chosen in
+87 Studio (project / character / scene / style bundle). Inputs `model` (required)
+and `clip` (optional — leave it unconnected for model-only LoRAs), outputs
+`MODEL`, `CLIP`. The `loras` widget is a test value (empty = no LoRA); 87 Studio
+overwrites it for every image with JSON `[{ "name", "strength" }]`, where `name`
+is the path relative to the ComfyUI `loras` folder (same strings as LoraLoader).
+One strength is used for both model and clip. A missing file fails the run with
+`LoRA not found: <name>`. If a workflow has several LoRA nodes they all receive
+the same list. Typical wiring: checkpoint → 87 Studio LoRA → sampler.
+
 ## Save hook (web extension)
 
 When a workflow containing the input node is saved (Ctrl+S, menu Save, Save As),

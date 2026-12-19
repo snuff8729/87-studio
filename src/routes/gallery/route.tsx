@@ -109,6 +109,10 @@ export const Route = createFileRoute('/gallery')({
       : undefined,
     outfitItem: search.outfitItem ? Number(search.outfitItem) : undefined,
     outfitPreset: search.outfitPreset ? Number(search.outfitPreset) : undefined,
+    lora:
+      typeof search.lora === 'string' && search.lora.trim()
+        ? search.lora
+        : undefined,
     imageDetail: search.imageDetail ? Number(search.imageDetail) : undefined,
   }),
   loaderDeps: ({ search }) => search,
@@ -394,6 +398,7 @@ function GalleryLayout() {
             libraryCharacterId={search.libraryCharacter}
             outfitItemId={search.outfitItem}
             outfitPresetId={search.outfitPreset}
+            loraName={search.lora}
           />
         )}
 
@@ -524,6 +529,7 @@ function GalleryHeader({
   libraryCharacterId,
   outfitItemId,
   outfitPresetId,
+  loraName,
 }: {
   count: number | string
   selectMode: boolean
@@ -544,6 +550,7 @@ function GalleryHeader({
   libraryCharacterId: number | undefined
   outfitItemId: number | undefined
   outfitPresetId: number | undefined
+  loraName: string | undefined
 }) {
   const { t } = useTranslation()
   usePageHeader({ count })
@@ -666,6 +673,7 @@ function GalleryHeader({
             libraryCharacterId={libraryCharacterId}
             outfitItemId={outfitItemId}
             outfitPresetId={outfitPresetId}
+            loraName={loraName}
           />
         </>
       )}

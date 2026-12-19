@@ -112,6 +112,7 @@ export const createScenePackFromProjectScenes = createServerFn({
           name: ps.name,
           placeholders: ps.placeholders || '{}',
           axisValues: ps.axisValues || '{}',
+          loras: ps.loras || '[]',
           sortOrder: i,
         })
         .run()
@@ -165,6 +166,7 @@ export const duplicateScenePack = createServerFn({ method: 'POST' })
           description: s.description,
           placeholders: s.placeholders,
           axisValues: s.axisValues,
+          loras: s.loras,
           sortOrder: i,
         })
         .run()

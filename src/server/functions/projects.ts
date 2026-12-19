@@ -229,6 +229,7 @@ export const assignScenePack = createServerFn({ method: 'POST' })
           name: scene.name,
           placeholders: scene.placeholders,
           axisValues: scene.axisValues,
+          loras: scene.loras,
           sortOrder: scene.sortOrder,
         })
         .run()
@@ -292,6 +293,7 @@ export const duplicateProject = createServerFn({ method: 'POST' })
           sourceId: lc.sourceId,
           thumbnailImageId: null,
           sortOrder: lc.sortOrder,
+          loras: lc.loras,
         })
         .returning()
         .get()
@@ -364,6 +366,7 @@ export const duplicateProject = createServerFn({ method: 'POST' })
           ),
           position: ch.position,
           appearance: ch.appearance,
+          loras: ch.loras,
         })
         .returning()
         .get()
@@ -404,6 +407,8 @@ export const duplicateProject = createServerFn({ method: 'POST' })
             name: scene.name,
             placeholders: scene.placeholders,
             axisValues: scene.axisValues,
+            loras: scene.loras,
+            loraOff: scene.loraOff,
             thumbnailImageId: null,
             sortOrder: scene.sortOrder,
           })

@@ -23,8 +23,10 @@ import {
 } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
 import { PromptTagDialog } from '@/components/gallery/prompt-tag-dialog'
+import { LoraFilterDialog } from '@/components/gallery/lora-filter-dialog'
 import { WIN_RATE_PRESETS } from '@/lib/win-rate'
 import { useTranslation } from '@/lib/i18n'
+import { loraDisplayName } from '@/lib/loras'
 
 export type { GalleryFilters, GallerySort }
 
@@ -62,6 +64,7 @@ export function activeFilterCount(f: GalleryFilters) {
     f.libraryCharacter,
     f.outfitItem,
     f.outfitPreset,
+    f.lora,
   ].filter(Boolean).length
 }
 
@@ -130,6 +133,7 @@ export function GalleryToolbar({
 }) {
   const { t } = useTranslation()
   const [promptTagOpen, setPromptTagOpen] = useState(false)
+  const [loraOpen, setLoraOpen] = useState(false)
   const projectName = projects.find((p) => p.id === filters.project)?.name
   const sceneName = scenes.find((s) => s.id === filters.projectSceneId)?.name
   const tagName = tags.find((x) => x.id === filters.tag)?.name
@@ -212,6 +216,13 @@ export function GalleryToolbar({
           kind="bundle"
           label={bundleName ?? String(filters.bundle)}
           onRemove={() => onChange({ bundle: undefined })}
+        />
+      )}
+      {filters.lora && (
+        <Chip
+          kind="lora"
+          label={t('loras.galleryChip', { name: loraDisplayName(filters.lora) })}
+          onRemove={() => onChange({ lora: undefined })}
         />
       )}
       {filters.promptTag && (
@@ -417,6 +428,14 @@ export function GalleryToolbar({
             {filters.promptTag && <HugeiconsIcon icon={Tick02Icon} />}
           </DropdownMenuItem>
 
+          <DropdownMenuItem
+            data-filter-option="lora"
+            onSelect={() => setLoraOpen(true)}
+          >
+            {t('gallery.filterLora')}
+            {filters.lora && <HugeiconsIcon icon={Tick02Icon} />}
+          </DropdownMenuItem>
+
           {globalAxes
             .filter((a) => a.values.length > 0)
             .map((axis) => {
@@ -480,6 +499,15 @@ export function GalleryToolbar({
         initial={filters.promptTag}
         onApply={(tag) => onChange({ promptTag: tag })}
       />
+      {/* mounted only while open: the LoRA list is loaded on demand */}
+      {loraOpen && (
+        <LoraFilterDialog
+          open
+          onOpenChange={setLoraOpen}
+          current={filters.lora}
+          onApply={(name) => onChange({ lora: name })}
+        />
+      )}
 
       {chipCount > 0 && (
         <Button

@@ -96,6 +96,7 @@ const missing = (
   issues: [{ code: 'missingFile' }],
   uncontrolledSeeds: 0,
   connectedPins: [],
+  hasLoraNode: false,
 })
 
 /**

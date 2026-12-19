@@ -6,11 +6,13 @@ import { createLogger } from '../services/logger'
 import type { PositionSpec } from '@/lib/character-positions'
 import type { OutfitEntry } from '@/lib/character-parts'
 import type { Appearance } from '@/lib/scene-characters'
+import type { LoraEntry } from '@/lib/loras'
 import {
   parseOutfitEntries,
   stringifyOutfitEntries,
 } from '@/lib/character-parts'
 import { encodePosition } from '@/lib/character-positions'
+import { sanitizeLoras } from '@/lib/loras'
 
 const log = createLogger('fn.characters')
 
@@ -80,13 +82,18 @@ export const updateCharacter = createServerFn({ method: 'POST' })
       position?: PositionSpec | null
       /** Scene appearance default (all scenes / only selected scenes) */
       appearance?: Appearance
+      /** Character LoRAs (used only while not linked to a library character) */
+      loras?: Array<LoraEntry>
     }) => data,
   )
   .handler(async ({ data }) => {
-    const { id, outfitItemIds, axisValues, position, ...rest } = data
+    const { id, outfitItemIds, axisValues, position, loras, ...rest } = data
     db.update(characters)
       .set({
         ...rest,
+        ...(loras !== undefined
+          ? { loras: JSON.stringify(sanitizeLoras(loras)) }
+          : {}),
         ...(outfitItemIds !== undefined
           ? { outfitItemIds: stringifyOutfitEntries(outfitItemIds) }
           : {}),
@@ -228,6 +235,7 @@ export const duplicateCharacter = createServerFn({ method: 'POST' })
           axisValues: source.axisValues,
           position: source.position,
           appearance: source.appearance,
+          loras: source.loras,
         })
         .returning()
         .get()

@@ -38,6 +38,10 @@ import { buildImport } from '@/lib/nai-import'
 import { draftFromNaiMetadata } from '@/lib/save-as-bundle'
 import { SaveAsBundleDialog } from '@/components/common/save-as-bundle-dialog'
 import { useTranslation } from '@/lib/i18n'
+import {
+  AppliedLorasList,
+  parseAppliedLoras,
+} from '@/components/loras/applied-loras-list'
 import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/metadata/')({
@@ -434,6 +438,37 @@ function PromptBlock({
   )
 }
 
+/** `87studio` chunk (ComfyUI images saved by 87 Studio): 87 prompts + LoRAs */
+function Studio87Info({
+  info,
+}: {
+  info: NonNullable<NAIMetadata['studio87']>
+}) {
+  const { t } = useTranslation()
+  // its prompts are already the Prompt / Characters tabs' source
+  // (`applyStudio87Prompts`), so only engine, workflow and LoRAs here
+  const comfy = (info.comfy ?? {}) as Record<string, unknown>
+  const workflow =
+    typeof comfy.workflowName === 'string' ? comfy.workflowName : ''
+  const loras = parseAppliedLoras(info.loras)
+  return (
+    <div
+      className="space-y-3 rounded-lg border border-border bg-card/40 p-3"
+      data-metadata-studio87
+    >
+      <div className="text-sm font-medium">
+        {t('loras.metadata.title')}
+        {info.engine === 'comfyui' && (
+          <span className="ml-2 text-xs font-normal text-muted-foreground">
+            ComfyUI{workflow ? ` · ${workflow}` : ''}
+          </span>
+        )}
+      </div>
+      <AppliedLorasList loras={loras} />
+    </div>
+  )
+}
+
 function MetadataViewer({ metadata }: { metadata: NAIMetadata }) {
   const { t } = useTranslation()
   const chars = metadata.v4_prompt?.caption?.char_captions ?? []
@@ -477,11 +512,12 @@ function MetadataViewer({ metadata }: { metadata: NAIMetadata }) {
             maxHeight="max-h-48"
           />
         ) : null}
-        {!metadata.prompt && !metadata.negativePrompt && (
+        {!metadata.prompt && !metadata.negativePrompt && !metadata.studio87 && (
           <p className="text-sm text-muted-foreground">
             {t('metadata.noPrompt')}
           </p>
         )}
+        {metadata.studio87 && <Studio87Info info={metadata.studio87} />}
       </TabsContent>
 
       {hasChars && (

@@ -61,6 +61,21 @@ export interface NAIMetadata {
 
   source?: 'text_chunk' | 'stealth_alpha'
   raw?: Record<string, unknown>
+
+  /**
+   * 87 Studio generation info (`87studio` iTXt/tEXt chunk, written for
+   * ComfyUI images): the image metadata JSON.
+   */
+  studio87?: Studio87PngInfo
+}
+
+/** Fields of the `87studio` chunk (image metadata) the app reads. */
+export interface Studio87PngInfo {
+  prompts?: unknown
+  loras?: unknown
+  engine?: string
+  comfy?: unknown
+  [key: string]: unknown
 }
 
 // ─── Gzip decompression ─────────────────────────────────────────────────────
@@ -327,6 +342,7 @@ async function extractTextChunkMetadata(
   let offset = 8
   let metadata: NAIMetadata | null = null
   let modelSource: string | null = null
+  let studio87: Studio87PngInfo | null = null
 
   while (offset < bytes.length) {
     const length =
@@ -369,6 +385,14 @@ async function extractTextChunkMetadata(
           }
         } else if (keyword === 'Source') {
           modelSource = value
+        } else if (keyword === '87studio') {
+          try {
+            const parsed = JSON.parse(value) as unknown
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+              studio87 = parsed as Studio87PngInfo
+          } catch {
+            /* ignore */
+          }
         }
       }
     }
@@ -380,8 +404,64 @@ async function extractTextChunkMetadata(
   if (metadata && modelSource) {
     metadata.model = modelSource
   }
+  if (studio87) {
+    metadata ??= { source: 'text_chunk' }
+    metadata.studio87 = studio87
+    applyStudio87Prompts(metadata)
+  }
 
   return metadata
+}
+
+/**
+ * 87 Studio ComfyUI image: its `87studio` prompts (87 syntax, characters kept
+ * separate) replace the A1111 `parameters` text (SD syntax, characters merged,
+ * `<lora:…>` tags) as the prompt source — display, project creation, Quick
+ * import and save-as-bundle all read `prompt` / `v4_prompt`.
+ */
+export function applyStudio87Prompts(metadata: NAIMetadata): void {
+  const prompts = metadata.studio87?.prompts
+  if (!prompts || typeof prompts !== 'object') return
+  const p = prompts as Record<string, unknown>
+  if (typeof p.generalPrompt !== 'string') return
+  const str = (v: unknown) => (typeof v === 'string' ? v : '')
+  const chars = Array.isArray(p.characterPrompts)
+    ? (p.characterPrompts as Array<unknown>).map((c) =>
+        c && typeof c === 'object' ? (c as Record<string, unknown>) : {},
+      )
+    : []
+  const pos = metadata.studio87?.characterPositions as
+    | { useCoords?: unknown; centers?: Array<{ x: number; y: number }> }
+    | undefined
+  const useCoords = pos?.useCoords === true
+  const center = (i: number) => {
+    const c = pos?.centers?.[i]
+    return c && typeof c.x === 'number' && typeof c.y === 'number'
+      ? c
+      : { x: 0.5, y: 0.5 }
+  }
+  metadata.prompt = p.generalPrompt
+  metadata.negativePrompt = str(p.negativePrompt)
+  metadata.v4_prompt = {
+    caption: {
+      base_caption: p.generalPrompt,
+      char_captions: chars.map((c, i) => ({
+        char_caption: str(c.prompt),
+        centers: [center(i)],
+      })),
+    },
+    use_coords: useCoords,
+  }
+  metadata.v4_negative_prompt = {
+    caption: {
+      base_caption: str(p.negativePrompt),
+      char_captions: chars.map((c, i) => ({
+        char_caption: str(c.negative),
+        centers: [center(i)],
+      })),
+    },
+    use_coords: useCoords,
+  }
 }
 
 // ─── NAI format conversion ──────────────────────────────────────────────────
@@ -480,6 +560,16 @@ function convertNAIFormat(data: Record<string, unknown>): NAIMetadata {
 
 // ─── A1111 format fallback ──────────────────────────────────────────────────
 
+/** `a, b <lora:x:0.8>` → `a, b` (A1111 LoRA tags are not prompt text) */
+export function stripA1111LoraTags(text: string): string {
+  if (!/<(?:lora|lyco):/i.test(text)) return text
+  return text
+    .replace(/\s*<(?:lora|lyco):[^>]*>/gi, '')
+    .replace(/,\s*,/g, ',')
+    .replace(/^\s*,\s*|\s*,\s*$/g, '')
+    .trim()
+}
+
 function parseA1111Format(text: string): NAIMetadata | null {
   const lines = text.split('\n')
   if (lines.length < 2) return null
@@ -499,7 +589,8 @@ function parseA1111Format(text: string): NAIMetadata | null {
   if (negativeStart === -1 && paramsStart === -1) return null
 
   const promptEnd = negativeStart !== -1 ? negativeStart : paramsStart
-  if (promptEnd > 0) metadata.prompt = lines.slice(0, promptEnd).join('\n')
+  if (promptEnd > 0)
+    metadata.prompt = stripA1111LoraTags(lines.slice(0, promptEnd).join('\n'))
 
   if (negativeStart !== -1 && paramsStart !== -1) {
     const negLines = lines.slice(negativeStart, paramsStart)

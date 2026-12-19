@@ -24,6 +24,8 @@ import { appendTag } from '@/components/tag-gallery/use-tag-gallery'
 import { createBundleFromImage } from '@/server/functions/bundles'
 import { useBundleNames } from '@/lib/use-bundles'
 import { useTranslation } from '@/lib/i18n'
+import { formatStrength } from '@/components/loras/use-loras'
+import { loraDisplayName } from '@/lib/loras'
 import {
   availableStyleSettings,
   isDuplicateBundleName,
@@ -130,6 +132,10 @@ function SaveAsBundleBody({
   const [prompt, setPrompt] = useState(source.prompt)
   const [negative, setNegative] = useState(source.negative)
   const [checked, setChecked] = useState(() => new Set(available))
+  const sourceLoras = source.loras ?? []
+  const [loraChecked, setLoraChecked] = useState(
+    () => new Set(sourceLoras.map((l) => l.name)),
+  )
   const [serverDuplicate, setServerDuplicate] = useState(false)
   const [touched, setTouched] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -165,6 +171,10 @@ function SaveAsBundleBody({
           styleParams: isStyle
             ? pickStyleParams(source.params, [...checked])
             : undefined,
+          ...(isStyle &&
+            sourceLoras.length > 0 && {
+              loras: sourceLoras.filter((l) => loraChecked.has(l.name)),
+            }),
           ...(image.type === 'gallery'
             ? { imageId: image.imageId }
             : { imageData: await image.getBase64() }),
@@ -329,6 +339,48 @@ function SaveAsBundleBody({
                   </div>
                 )}
               </div>
+
+              {sourceLoras.length > 0 && (
+                <div className="space-y-1" data-save-loras>
+                  <span className="text-sm uppercase tracking-wider text-muted-foreground">
+                    {t('loras.saveBundle.title')}
+                  </span>
+                  <p className="text-xs text-muted-foreground">
+                    {t('loras.saveBundle.hint')}
+                  </p>
+                  {sourceLoras.map((l) => (
+                    <label
+                      key={l.name}
+                      className="flex cursor-pointer items-baseline gap-2.5 py-1"
+                    >
+                      <Checkbox
+                        checked={loraChecked.has(l.name)}
+                        onCheckedChange={(v) =>
+                          setLoraChecked((cur) => {
+                            const next = new Set(cur)
+                            if (v === true) next.add(l.name)
+                            else next.delete(l.name)
+                            return next
+                          })
+                        }
+                        className="shrink-0 self-center"
+                        data-save-lora={l.name}
+                      />
+                      <span className="min-w-0 truncate text-sm" title={l.name}>
+                        {loraDisplayName(l.name)}
+                      </span>
+                      <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                        {formatStrength(l.strength)}
+                      </span>
+                      {l.triggers.length > 0 && (
+                        <span className="min-w-0 truncate text-xs text-muted-foreground">
+                          {l.triggers.join(', ')}
+                        </span>
+                      )}
+                    </label>
+                  ))}
+                </div>
+              )}
             </>
           )}
         </div>

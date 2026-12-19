@@ -38,6 +38,8 @@ export const libraryCharacters = sqliteTable(
     sourceId: integer('source_id'),
     thumbnailImageId: integer('thumbnail_image_id'),
     sortOrder: integer('sort_order').default(0),
+    /** JSON LoraEntry[] (`@/lib/loras`) */
+    loras: text('loras').notNull().default('[]'),
     createdAt: text('created_at').default(sql`(datetime('now'))`),
     updatedAt: text('updated_at').default(sql`(datetime('now'))`),
   },
@@ -177,6 +179,8 @@ export const characters = sqliteTable(
     position: text('position'),
     /** 'all' = every scene (default) | 'selected' = only scenes that turn it on */
     appearance: text('appearance').notNull().default('all'),
+    /** JSON LoraEntry[] — used only when not linked to a library character */
+    loras: text('loras').notNull().default('[]'),
     createdAt: text('created_at').default(sql`(datetime('now'))`),
     updatedAt: text('updated_at').default(sql`(datetime('now'))`),
   },
@@ -210,6 +214,8 @@ export const scenes = sqliteTable(
     description: text('description'),
     placeholders: text('placeholders').default('{}'),
     axisValues: text('axis_values').default('{}'),
+    /** JSON LoraEntry[] (`@/lib/loras`) */
+    loras: text('loras').notNull().default('[]'),
     sortOrder: integer('sort_order').default(0),
     createdAt: text('created_at').default(sql`(datetime('now'))`),
     updatedAt: text('updated_at').default(sql`(datetime('now'))`),
@@ -252,6 +258,10 @@ export const projectScenes = sqliteTable(
     name: text('name').notNull(),
     placeholders: text('placeholders').default('{}'),
     axisValues: text('axis_values').default('{}'),
+    /** JSON LoraEntry[] (`@/lib/loras`) */
+    loras: text('loras').notNull().default('[]'),
+    /** JSON string[]: project LoRA names turned off in this scene */
+    loraOff: text('lora_off').notNull().default('[]'),
     thumbnailImageId: integer('thumbnail_image_id'),
     sortOrder: integer('sort_order').default(0),
     createdAt: text('created_at').default(sql`(datetime('now'))`),
@@ -468,6 +478,8 @@ export const promptBundles = sqliteTable('prompt_bundles', {
   styleParams: text('style_params'),
   /** Style bundles: logical path of the NAIA preview image */
   previewPath: text('preview_path'),
+  /** Style bundles: JSON LoraEntry[] */
+  loras: text('loras').notNull().default('[]'),
   thumbnailImageId: integer('thumbnail_image_id'),
   createdAt: text('created_at').default(sql`(datetime('now'))`),
   updatedAt: text('updated_at').default(sql`(datetime('now'))`),
@@ -675,3 +687,35 @@ export const comfyWorkflows = sqliteTable('comfy_workflows', {
   createdAt: text('created_at').default(sql`(datetime('now'))`),
   updatedAt: text('updated_at').default(sql`(datetime('now'))`),
 })
+
+// ─── LoRAs (info for files in the ComfyUI loras folder) ────────────────────
+export const loras = sqliteTable('loras', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  /** Path relative to the ComfyUI loras folder, as in LoraLoader (\\ on Windows) */
+  name: text('name').notNull().unique(),
+  /** JSON [{ text, defaultOn, source: 'meta' | 'tags' | 'user' }] */
+  triggers: text('triggers').notNull().default('[]'),
+  defaultStrength: real('default_strength').notNull().default(1),
+  memo: text('memo'),
+  thumbnailImageId: integer('thumbnail_image_id'),
+  /** When file metadata was last read (NULL = never) */
+  metaReadAt: text('meta_read_at'),
+  createdAt: text('created_at').default(sql`(datetime('now'))`),
+  updatedAt: text('updated_at').default(sql`(datetime('now'))`),
+})
+
+/** LoRAs applied to an image (ComfyUI engine) — gallery `?lora=` filter */
+export const imageLoras = sqliteTable(
+  'image_loras',
+  {
+    imageId: integer('image_id')
+      .notNull()
+      .references(() => generatedImages.id, { onDelete: 'cascade' }),
+    loraName: text('lora_name').notNull(),
+    strength: real('strength').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.imageId, table.loraName] }),
+    index('image_loras_lora_name_idx').on(table.loraName),
+  ],
+)

@@ -4,6 +4,7 @@ import {
   generationBatches,
   generationJobs,
   imageBundles,
+  imageLoras,
   settings,
 } from '../db/schema'
 import { db } from '../db'
@@ -30,7 +31,9 @@ import type { ResolvedPositions } from '@/lib/character-positions'
 import type { StyleFollowKey, StyleInfo } from '@/lib/style-bundles'
 import type { WildcardPick } from '@/lib/wildcard'
 import type { ComfySnapshot, Studio87Values } from '@/lib/comfy-types'
+import type { AppliedLora } from '@/lib/loras'
 import {
+  apiHasLoraNode,
   buildCharacterList,
   buildComfyImageMeta,
   comfyNumericValues,
@@ -38,6 +41,14 @@ import {
 } from '@/lib/comfy-run'
 import { naiSamplerToComfy, naiSchedulerToComfy } from '@/lib/comfy-samplers'
 import { refreshedPendingParams } from '@/lib/comfy-sync'
+import {
+  applyLorasToImage,
+  buildA1111Parameters,
+  stripPickMarkers,
+  stripStyleMarkers,
+  stripWildcardOptionMarkers,
+} from '@/lib/loras'
+import { addPngTextChunks } from '@/lib/png-text'
 import {
   AI_POSITION,
   resolveCharacterPositions,
@@ -768,6 +779,16 @@ async function processJob(jobId: number) {
 
     const jobPrompts: ResolvedPrompts = JSON.parse(job.resolvedPrompts)
     const resolvedParameters = JSON.parse(job.resolvedParameters)
+    // LoRAs (and their keywords) only when the workflow has a 87 LoRA node;
+    // without one the job runs like before LoRAs existed (markers removed)
+    const applyLoras =
+      isComfy && apiHasLoraNode(resolvedParameters.comfy?.api)
+    if (isComfy && !applyLoras && jobHasLoras(jobPrompts)) {
+      log.warn('job.noLoraNode', 'Workflow has no 87 LoRA node; LoRAs skipped', {
+        jobId,
+        workflow: resolvedParameters.comfy?.name,
+      })
+    }
     const totalCount = job.totalCount ?? 1
 
     // Prepare reference data (once per job, reused for all images)
@@ -870,7 +891,7 @@ async function processJob(jobId: number) {
         jobPrompts.wildcards ?? [],
         wildcardPicks,
       )
-      const resolvedPrompts = imageStyle
+      const styledPrompts = imageStyle
         ? {
             ...pickedPrompts,
             negativePrompt: appendStyleNegative(
@@ -885,7 +906,18 @@ async function processJob(jobId: number) {
             ],
           }
         : pickedPrompts
-      const { styleFollow, ...baseParameters } = resolvedParameters
+      // LoRAs: ComfyUI gets keywords + the merged list; NAI only loses the
+      // style markers (old jobs have no LoRA fields → nothing to apply); a
+      // workflow without a 87 LoRA node is treated like NAI here
+      const { prompts: resolvedPrompts, loras: appliedLoras } = applyImageLoras(
+        styledPrompts,
+        applyLoras,
+      )
+      const {
+        styleFollow,
+        loras: _projectLoras,
+        ...baseParameters
+      } = resolvedParameters
       const styled = applyStyleToParams(
         baseParameters,
         imageStyle,
@@ -915,6 +947,7 @@ async function processJob(jobId: number) {
           style: imageStyle,
           styleApplied: styled.applied,
           wildcardPicks,
+          loras: appliedLoras,
           samplers: comfySamplers ?? null,
           startedAt: imageStart,
         })
@@ -974,7 +1007,7 @@ async function processJob(jobId: number) {
             prompts: resolvedPrompts,
             parameters: savedParameters,
             ...(wildcardPicks.length > 0 && {
-              wildcards: toStoredPicks(wildcardPicks),
+              wildcards: stripPickMarkers(toStoredPicks(wildcardPicks)),
             }),
             ...(imageStyle && {
               style: { bundle: imageStyle.name, applied: styled.applied },
@@ -1085,6 +1118,7 @@ async function runComfyImage(args: {
   style: StyleInfo | null
   styleApplied: Array<StyleFollowKey>
   wildcardPicks: Array<WildcardPick & { id: number }>
+  loras: Array<AppliedLora>
   samplers: ComfySamplerLists
   startedAt: number
 }): Promise<boolean> {
@@ -1126,6 +1160,7 @@ async function runComfyImage(args: {
     ...comfyNumericValues(p),
     sampler,
     scheduler,
+    loras: args.loras.map((l) => ({ name: l.name, strength: l.strength })),
   }
 
   // Cancel (job/batch) or pause interrupts the ComfyUI run (spec §2.6, a
@@ -1165,30 +1200,65 @@ async function runComfyImage(args: {
     sessionTiming.completedImages += 1
   }
 
-  const metadata = JSON.stringify(
-    buildComfyImageMeta({
-      snap,
-      promptId: result.promptId,
-      values,
-      sentPrompts: result.sentPrompts,
-      controlValues: result.controlValues,
-      prompts,
-      positions,
-      wildcards: toStoredPicks(args.wildcardPicks),
-      style: args.style ? { bundle: args.style.name, applied } : undefined,
-    }),
-  )
+  const meta = buildComfyImageMeta({
+    snap,
+    promptId: result.promptId,
+    values,
+    sentPrompts: result.sentPrompts,
+    controlValues: result.controlValues,
+    prompts,
+    positions,
+    wildcards: stripPickMarkers(toStoredPicks(args.wildcardPicks)),
+    style: args.style ? { bundle: args.style.name, applied } : undefined,
+    loras: args.loras,
+  })
+  const metadata = JSON.stringify(meta)
+  // Generation info inside the PNG too (A1111 `parameters` + `87studio`)
+  const pngText = [
+    {
+      key: 'parameters',
+      text: buildA1111Parameters({
+        prompt: joinPrompts(
+          result.sentPrompts.prompt,
+          result.sentPrompts.characters.map((c) => c.prompt),
+        ),
+        negative: joinPrompts(
+          result.sentPrompts.negative,
+          result.sentPrompts.characters.map((c) => c.negative),
+        ),
+        steps: num(meta.parameters.steps),
+        sampler: str(meta.parameters.sampler),
+        scheduler: str(meta.parameters.scheduler),
+        cfg: num(meta.parameters.scale),
+        seed: num(meta.parameters.seed),
+        width: values.width,
+        height: values.height,
+        loras: args.loras,
+        workflowName: snap.name,
+      }),
+    },
+    { key: '87studio', text: metadata },
+  ]
 
   // Progress is per run: if saving fails part-way, the job fails with
   // completedCount unchanged and Retry/Resume re-runs the whole run, so the
   // images saved before the failure stay as (possible) duplicates.
   for (let n = 0; n < result.images.length; n++) {
     // index suffix: images of one run share seed and may share the ms
+    let bytes = result.images[n]
+    try {
+      bytes = addPngTextChunks(bytes, pngText)
+    } catch (error) {
+      log.warn('job.pngText', 'Failed to add PNG text chunks', {
+        jobId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
     const { filePath, thumbnailPath } = saveImage(
       job.projectId,
       jobId,
       seed,
-      result.images[n],
+      bytes,
       n,
     )
     await generateThumbnail(filePath, thumbnailPath)
@@ -1212,6 +1282,12 @@ async function runComfyImage(args: {
         .onConflictDoNothing()
         .run()
     }
+    for (const l of args.loras) {
+      db.insert(imageLoras)
+        .values({ imageId: inserted.id, loraName: l.name, strength: l.strength })
+        .onConflictDoNothing()
+        .run()
+    }
     try {
       recordImageAxisValues(inserted.id, prompts)
       recordImageLibraryLinks(inserted.id, prompts)
@@ -1230,6 +1306,69 @@ async function runComfyImage(args: {
     .where(eq(generationJobs.id, jobId))
     .run()
   return true
+}
+
+/** `a, b, c` without empty parts (A1111 text: characters joined in). */
+function joinPrompts(base: string, chars: Array<string>): string {
+  return [base, ...chars]
+    .map((t) => t.trim())
+    .filter((t) => t !== '')
+    .join(', ')
+}
+
+/** The job has any LoRA rows (project, scene, characters, style bundles). */
+function jobHasLoras(p: ResolvedPrompts): boolean {
+  return (
+    (p.loras?.project?.length ?? 0) > 0 ||
+    (p.loras?.scene?.length ?? 0) > 0 ||
+    p.characterPrompts.some((c) => (c.loras?.length ?? 0) > 0) ||
+    Object.values(p.styleLoras ?? {}).some((s) => s.loras.length > 0)
+  )
+}
+
+/**
+ * Per-image LoRAs (after the wildcard pick): keywords/markers applied to the
+ * texts, negatives cleared of markers, LoRA config fields dropped from the
+ * prompts stored in metadata. NAI → no LoRAs and no keywords.
+ */
+function applyImageLoras(
+  prompts: ResolvedPrompts,
+  comfy: boolean,
+): { prompts: ResolvedPrompts; loras: Array<AppliedLora> } {
+  const applied = applyLorasToImage({
+    general: prompts.generalPrompt,
+    characters: prompts.characterPrompts.map((c) => ({
+      name: c.name,
+      prompt: c.prompt,
+      loras: c.loras ?? [],
+    })),
+    project: prompts.loras?.project ?? [],
+    projectOff: prompts.loras?.projectOff ?? [],
+    scene: prompts.loras?.scene ?? [],
+    styleLoras: prompts.styleLoras ?? {},
+    comfy,
+  })
+  const { loras: _l, styleLoras: _s, ...rest } = prompts
+  return {
+    prompts: {
+      ...rest,
+      // options of picked style bundles carry `@{sl:N}` markers
+      ...(rest.wildcards && {
+        wildcards: stripWildcardOptionMarkers(rest.wildcards),
+      }),
+      generalPrompt: applied.general,
+      negativePrompt: stripStyleMarkers(prompts.negativePrompt),
+      characterPrompts: prompts.characterPrompts.map((c, k) => {
+        const { loras: _cl, ...char } = c
+        return {
+          ...char,
+          prompt: applied.characters[k],
+          negative: stripStyleMarkers(c.negative),
+        }
+      }),
+    },
+    loras: applied.loras,
+  }
 }
 
 /** Polled (~1 s) while a ComfyUI run is in flight: paused, or job/batch cancelled. */

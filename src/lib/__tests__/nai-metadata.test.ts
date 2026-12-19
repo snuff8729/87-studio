@@ -316,3 +316,87 @@ describe('getUcPresetLabel', () => {
     expect(getUcPresetLabel(99)).toBe('Unknown (99)')
   })
 })
+
+describe('parseNAIMetadata - 87studio chunk', () => {
+  it('reads the 87studio tEXt JSON next to A1111 parameters', async () => {
+    const info = { engine: 'comfyui', loras: [{ name: 'a.safetensors', strength: 0.8 }] }
+    const png = buildPngWithChunks([
+      makeIHDR(),
+      makeTextChunk('parameters', 'girl\nNegative prompt: bad\nSteps: 20, Size: 832x1216'),
+      makeTextChunk('87studio', JSON.stringify(info)),
+      makeIEND(),
+    ])
+    const r = await parseNAIMetadata(png)
+    expect(r?.prompt).toBe('girl')
+    expect(r?.steps).toBe(20)
+    expect(r?.studio87).toEqual(info)
+  })
+
+  it('87studio alone still yields a result', async () => {
+    const png = buildPngWithChunks([
+      makeIHDR(),
+      makeTextChunk('87studio', '{"engine":"comfyui"}'),
+      makeIEND(),
+    ])
+    const r = await parseNAIMetadata(png)
+    expect(r?.studio87).toEqual({ engine: 'comfyui' })
+    expect(r?.source).toBe('text_chunk')
+  })
+
+  it('ignores a broken 87studio chunk', async () => {
+    const png = buildPngWithChunks([
+      makeIHDR(),
+      makeTextChunk('Comment', JSON.stringify({ prompt: 'x' })),
+      makeTextChunk('87studio', '{oops'),
+      makeIEND(),
+    ])
+    const r = await parseNAIMetadata(png)
+    expect(r?.prompt).toBe('x')
+    expect(r?.studio87).toBeUndefined()
+  })
+
+  it('87studio prompts replace the A1111 text (87 syntax, separate characters)', async () => {
+    const info = {
+      engine: 'comfyui',
+      prompts: {
+        generalPrompt: '1.2::girl::, smile',
+        negativePrompt: 'bad',
+        characterPrompts: [
+          { name: 'Alice', prompt: 'alice, red hair', negative: 'blur' },
+          { name: 'Bob', prompt: 'bob', negative: '' },
+        ],
+      },
+      characterPositions: { useCoords: true, centers: [{ x: 0.3, y: 0.5 }, { x: 0.7, y: 0.5 }] },
+    }
+    const png = buildPngWithChunks([
+      makeIHDR(),
+      makeTextChunk(
+        'parameters',
+        '(girl:1.2), smile, alice, red hair, bob <lora:x:0.8>\nNegative prompt: bad, blur\nSteps: 20, Size: 832x1216',
+      ),
+      makeTextChunk('87studio', JSON.stringify(info)),
+      makeIEND(),
+    ])
+    const r = await parseNAIMetadata(png)
+    expect(r?.prompt).toBe('1.2::girl::, smile')
+    expect(r?.negativePrompt).toBe('bad')
+    expect(r?.steps).toBe(20)
+    expect(r?.v4_prompt?.caption?.char_captions?.map((c) => c.char_caption)).toEqual([
+      'alice, red hair',
+      'bob',
+    ])
+    expect(r?.v4_negative_prompt?.caption?.char_captions?.[0].char_caption).toBe('blur')
+    expect(r?.v4_prompt?.use_coords).toBe(true)
+    expect(r?.v4_prompt?.caption?.char_captions?.[1].centers).toEqual([{ x: 0.7, y: 0.5 }])
+  })
+
+  it('strips <lora:…> tags from an A1111 prompt', async () => {
+    const png = buildPngWithChunks([
+      makeIHDR(),
+      makeTextChunk('parameters', 'girl, smile <lora:a:0.8> <lora:b:1>\nNegative prompt: bad\nSteps: 20'),
+      makeIEND(),
+    ])
+    const r = await parseNAIMetadata(png)
+    expect(r?.prompt).toBe('girl, smile')
+  })
+})

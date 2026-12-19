@@ -279,6 +279,9 @@ export function SceneDetail({
     measure()
     const ro = new ResizeObserver(measure)
     if (rootRef.current) ro.observe(rootRef.current)
+    // Mobile: the scene sections share this scroll container; opening one
+    // moves the grid down without resizing it
+    for (const child of Array.from(scrollEl.children)) ro.observe(child)
     return () => ro.disconnect()
   }, [scrollEl])
 

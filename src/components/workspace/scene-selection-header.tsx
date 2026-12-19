@@ -7,6 +7,7 @@ import {
   FileExportIcon,
   Layers01Icon,
   MoreVerticalIcon,
+  PuzzleIcon,
   RotateLeft01Icon,
   UserMultiple02Icon,
   ViewIcon,
@@ -16,6 +17,8 @@ import { BulkPositionsDialog } from './bulk-positions-dialog'
 import { ReserveStepper } from './scene-card'
 import { MoveToPackSub } from './project-pack-provider'
 import { selectAllState } from './scene-selection'
+import type { LoraEntry } from '@/lib/loras'
+import type { BulkLorasChange } from '@/components/loras/bulk-loras-dialog'
 import type { ReactNode } from 'react'
 import type { BulkPositionCharacter } from './bulk-positions-dialog'
 import type {
@@ -23,6 +26,7 @@ import type {
   BulkCastCharacter,
 } from './bulk-characters-dialog'
 import type { ScenePositionSpec } from '@/lib/character-positions'
+import { BulkLorasDialog } from '@/components/loras/bulk-loras-dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -65,6 +69,7 @@ export function SceneSelectionHeader({
   renderExport,
   positions,
   cast,
+  loras,
   end,
   className,
 }: {
@@ -98,6 +103,12 @@ export function SceneSelectionHeader({
     characters: Array<BulkCastCharacter>
     onApply: (changes: Array<BulkCastChange>) => Promise<void>
   }
+  /** Bulk scene LoRAs (omitted = no action) */
+  loras?: {
+    projectLoras: Array<LoraEntry>
+    sceneLoraNames: Array<string>
+    onApply: (change: BulkLorasChange) => Promise<void>
+  }
   /** Trailing slot (e.g. the card size slider) */
   end?: ReactNode
   className?: string
@@ -109,6 +120,7 @@ export function SceneSelectionHeader({
   const [deleteFiles, setDeleteFiles] = useState(false)
   const [positionsOpen, setPositionsOpen] = useState(false)
   const [castOpen, setCastOpen] = useState(false)
+  const [lorasOpen, setLorasOpen] = useState(false)
   const empty = count === 0
   const state = selectAllState(count, total)
 
@@ -238,6 +250,15 @@ export function SceneSelectionHeader({
               {t('sceneCast.bulkAction')}
             </DropdownMenuItem>
           )}
+          {loras && (
+            <DropdownMenuItem
+              data-bulk-loras-item
+              onSelect={() => setTimeout(() => setLorasOpen(true), 0)}
+            >
+              <HugeiconsIcon icon={PuzzleIcon} />
+              {t('loras.bulk.menu')}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onSelect={onResetCount}>
             <HugeiconsIcon icon={RotateLeft01Icon} />
             {t('scene.resetCount')}
@@ -266,6 +287,17 @@ export function SceneSelectionHeader({
           count={count}
           characters={cast.characters}
           onApply={cast.onApply}
+        />
+      )}
+
+      {loras && (
+        <BulkLorasDialog
+          open={lorasOpen}
+          onOpenChange={setLorasOpen}
+          count={count}
+          projectLoras={loras.projectLoras}
+          sceneLoraNames={loras.sceneLoraNames}
+          onApply={loras.onApply}
         />
       )}
 

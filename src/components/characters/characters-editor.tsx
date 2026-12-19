@@ -75,6 +75,8 @@ interface CharactersEditorProps<TId extends string | number> {
   renderAppearance?: (character: CharacterItem<TId>) => React.ReactNode
   /** Workspace: hint shown right under the prompt editor */
   renderPromptHint?: (character: CharacterItem<TId>) => React.ReactNode
+  /** Character LoRAs section shown under the negative prompt */
+  renderLoras?: (character: CharacterItem<TId>) => React.ReactNode
   /** Show the position row (false for V3 models); aspect = width / height of the canvas */
   positions?: { aspect: number } | false
   /** Generation engine: ComfyUI shows a note above Position (spec §2.4) */
@@ -94,6 +96,7 @@ export function CharactersEditor<TId extends string | number>({
   renderParts,
   renderAppearance,
   renderPromptHint,
+  renderLoras,
   positions,
   engine,
 }: CharactersEditorProps<TId>) {
@@ -306,6 +309,7 @@ export function CharactersEditor<TId extends string | number>({
           partsSlot={renderParts?.(selected)}
           appearanceSlot={renderAppearance?.(selected)}
           promptHint={renderPromptHint?.(selected)}
+          lorasSlot={renderLoras?.(selected)}
           positions={positions}
           engine={engine}
           index={selectedIndex + 1}
@@ -336,6 +340,7 @@ function CharacterBody<TId extends string | number>({
   partsSlot,
   appearanceSlot,
   promptHint,
+  lorasSlot,
   positions,
   engine,
   index,
@@ -343,6 +348,7 @@ function CharacterBody<TId extends string | number>({
   partsSlot?: React.ReactNode
   appearanceSlot?: React.ReactNode
   promptHint?: React.ReactNode
+  lorasSlot?: React.ReactNode
   character: CharacterItem<TId>
   nameInputRef: React.RefObject<HTMLInputElement | null>
   onUpdate: (patch: CharacterPatch) => void
@@ -493,6 +499,8 @@ function CharacterBody<TId extends string | number>({
           </>
         )}
       </div>
+
+      {lorasSlot}
 
       <ExpandedEditorDialog
         open={expand !== null}

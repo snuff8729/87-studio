@@ -2,7 +2,9 @@ import { createServerFn } from '@tanstack/react-start'
 import { eq, max } from 'drizzle-orm'
 import { db } from '../db'
 import { scenes } from '../db/schema'
+import type { LoraEntry } from '@/lib/loras'
 import { nextCopyName } from '@/lib/scene-templates'
+import { sanitizeLoras } from '@/lib/loras'
 
 export const createScene = createServerFn({ method: 'POST' })
   .inputValidator(
@@ -12,6 +14,7 @@ export const createScene = createServerFn({ method: 'POST' })
       description?: string
       placeholders?: string
       axisValues?: Record<string, number>
+      loras?: Array<LoraEntry>
     }) => data,
   )
   .handler(async ({ data }) => {
@@ -30,6 +33,7 @@ export const createScene = createServerFn({ method: 'POST' })
         description: data.description,
         placeholders: data.placeholders ?? '{}',
         axisValues: JSON.stringify(data.axisValues ?? {}),
+        loras: JSON.stringify(sanitizeLoras(data.loras ?? [])),
         sortOrder,
       })
       .returning()
@@ -46,15 +50,20 @@ export const updateScene = createServerFn({ method: 'POST' })
       placeholders?: string
       /** Values for global axes: { [axisId]: valueId } */
       axisValues?: Record<string, number>
+      /** Scene LoRAs (copied to project scenes when the template is applied) */
+      loras?: Array<LoraEntry>
     }) => data,
   )
   .handler(async ({ data }) => {
-    const { id, axisValues, ...updates } = data
+    const { id, axisValues, loras, ...updates } = data
     db.update(scenes)
       .set({
         ...updates,
         ...(axisValues !== undefined
           ? { axisValues: JSON.stringify(axisValues) }
+          : {}),
+        ...(loras !== undefined
+          ? { loras: JSON.stringify(sanitizeLoras(loras)) }
           : {}),
         updatedAt: new Date().toISOString(),
       })
@@ -106,6 +115,7 @@ export const duplicateScene = createServerFn({ method: 'POST' })
         description: source.description,
         placeholders: source.placeholders,
         axisValues: source.axisValues,
+        loras: source.loras,
         sortOrder: maxOrder + 1,
       })
       .returning()

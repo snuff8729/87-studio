@@ -33,6 +33,9 @@ export default defineHandler((event) => {
   } else if (pathname.startsWith('/api/bundle-previews/')) {
     basePath = resolve(dataPath('./data/bundle-previews'))
     relativePath = pathname.slice('/api/bundle-previews/'.length)
+  } else if (pathname.startsWith('/api/lora-thumbs/')) {
+    basePath = resolve(dataPath('./data/lora-thumbs'))
+    relativePath = pathname.slice('/api/lora-thumbs/'.length)
   } else if (pathname.startsWith('/api/references/')) {
     basePath = resolve(dataPath('./data/references'))
     relativePath = pathname.slice('/api/references/'.length)

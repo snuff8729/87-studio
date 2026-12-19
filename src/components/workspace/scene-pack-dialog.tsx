@@ -54,6 +54,7 @@ import {
   updateScene,
 } from '@/server/functions/scenes'
 import { assignScenePack } from '@/server/functions/projects'
+import { parseLoras } from '@/lib/loras'
 
 const LAYOUT_KEY = '87studio-templates-layout'
 
@@ -303,6 +304,7 @@ export function ScenePackDialog({
           axisValues: source
             ? JSON.parse(source.axisValues || '{}')
             : undefined,
+          loras: source ? parseLoras(source.loras) : undefined,
         },
       })
       setPack((prev) =>
@@ -416,6 +418,10 @@ export function ScenePackDialog({
     patchScene(sceneId, { axisValues: json })
   }
 
+  function handleLorasChange(sceneId: number, json: string) {
+    patchScene(sceneId, { loras: json })
+  }
+
   // ── Apply ──
   function toggleChecked(id: number, next: boolean) {
     setChecked((prev) => {
@@ -520,6 +526,7 @@ export function ScenePackDialog({
       onRename={renameScene}
       onValuesChange={handleValuesChange}
       onAxisValuesChange={handleAxisValuesChange}
+      onLorasChange={handleLorasChange}
       onDuplicate={handleDuplicateScene}
       onDelete={sceneActions.onDelete}
       flushRef={editorFlushRef}

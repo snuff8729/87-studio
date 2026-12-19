@@ -94,6 +94,63 @@ async function runtimeChecks() {
     const buf = Buffer.from(await v.arrayBuffer())
     check(v.ok && buf.subarray(1, 4).toString() === 'PNG', `/view returns PNG (${v.status}, ${buf.length} bytes)`)
   }
+  await loraChecks(info)
+}
+
+/** 87 Studio LoRA node: object_info spec + run() behaviour. */
+async function loraChecks(info) {
+  const lora = info.Studio87Lora
+  check(!!lora, 'Studio87Lora registered')
+  if (!lora) return
+  check(lora.display_name === '87 Studio LoRA' && lora.category === '87 Studio', 'Studio87Lora display name / category')
+  check(
+    JSON.stringify(lora.output) === '["MODEL","CLIP"]' && JSON.stringify(lora.output_name) === '["MODEL","CLIP"]',
+    `Studio87Lora outputs ${JSON.stringify(lora.output_name)}`,
+  )
+  const req = lora.input?.required ?? {}
+  check(
+    req.model?.[0] === 'MODEL' && req.loras?.[0] === 'STRING' && req.loras?.[1]?.multiline === true && req.loras?.[1]?.default === '',
+    'Studio87Lora required inputs model + loras (multiline, default "")',
+  )
+  check(lora.input?.optional?.clip?.[0] === 'CLIP', 'Studio87Lora optional clip')
+
+  // A /prompt run needs a MODEL, i.e. loading a checkpoint on CPU — too heavy
+  // for the test instance. Instead call run() directly with ComfyUI's python
+  // (read-only: folder_paths only looks names up in the loras folder).
+  console.log('SKIP /prompt run of Studio87Lora (needs a checkpoint); calling run() directly instead')
+  const ROOT = process.env.COMFY_ROOT ?? 'C:/Users/User/Documents/ComfyUI-Easy-Install/ComfyUI-Easy-Install'
+  const py = path.join(ROOT, 'python_embeded', 'python.exe')
+  if (!fs.existsSync(py)) return console.log(`SKIP direct run (no ${py})`)
+  const code = `
+import sys, json, importlib.util
+sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'ComfyUI'))})
+spec = importlib.util.spec_from_file_location("studio87_nodes", ${JSON.stringify(path.join(DEST, 'nodes.py'))})
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+n = m.Studio87Lora()
+r = {}
+r["empty"] = list(n.run("M", "")) == ["M", None]
+r["bad_json"] = list(n.run("M", "{oops", clip="C")) == ["M", "C"]
+r["zero_skipped"] = list(n.run("M", json.dumps([{"name": "nope.safetensors", "strength": 0}]))) == ["M", None]
+n.cache = {("stale.safetensors", 0): "x"}
+n.run("M", "[]")
+r["cache_evicted"] = n.cache == {}
+try:
+    n.run("M", json.dumps([{"name": "studio87-missing.safetensors", "strength": 0.8}]))
+    r["missing"] = "no error"
+except FileNotFoundError as e:
+    r["missing"] = str(e)
+print("RESULT " + json.dumps(r))
+`
+  const { spawnSync } = await import('node:child_process')
+  const res = spawnSync(py, ['-I', '-B', '-c', code], { cwd: path.join(ROOT, 'ComfyUI'), encoding: 'utf8', timeout: 180000 })
+  const line = (res.stdout ?? '').split(/\r?\n/).find((l) => l.startsWith('RESULT '))
+  if (!line) return check(false, `direct run failed: ${(res.stderr ?? '').slice(-800)}`)
+  const r = JSON.parse(line.slice(7))
+  check(r.empty === true, 'run(loras="") passes model through, clip None')
+  check(r.bad_json === true, 'run(invalid JSON) passes model + clip through')
+  check(r.zero_skipped === true, 'strength 0 is skipped (no lookup)')
+  check(r.cache_evicted === true, 'LoRAs not used by the last run are evicted from the cache')
+  check(r.missing === 'LoRA not found: studio87-missing.safetensors', `missing LoRA error = ${r.missing}`)
 }
 
 async function uiChecks() {

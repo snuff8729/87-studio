@@ -13,8 +13,10 @@ import { createLogger } from '../services/logger'
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from '../data-fs'
 import type { StyleParams } from '@/lib/style-bundles'
 import type { BundleKind, WildcardMode } from '@/lib/wildcard'
+import type { LoraEntry } from '@/lib/loras'
 import { parseStyleParams, sanitizeStyleParams } from '@/lib/style-bundles'
 import { normalizeKind, normalizeMode } from '@/lib/wildcard'
+import { parseLoras, sanitizeLoras } from '@/lib/loras'
 
 const log = createLogger('fn.bundles')
 
@@ -51,10 +53,11 @@ export const listBundles = createServerFn({ method: 'GET' }).handler(
         .orderBy(asc(bundleTags.name))
         .all()
 
-      const { styleParams, ...rest } = b
+      const { styleParams, loras, ...rest } = b
       return {
         ...rest,
         styleParams: parseStyleParams(styleParams),
+        loras: parseLoras(loras),
         imageCount: count?.count ?? 0,
         thumbnailPath,
         tags,
@@ -74,11 +77,16 @@ export const listBundleNames = createServerFn({ method: 'GET' }).handler(
         wildcardMode: promptBundles.wildcardMode,
         negative: promptBundles.negative,
         styleParams: promptBundles.styleParams,
+        loras: promptBundles.loras,
       })
       .from(promptBundles)
       .orderBy(asc(promptBundles.name))
       .all()
-      .map((b) => ({ ...b, styleParams: parseStyleParams(b.styleParams) }))
+      .map((b) => ({
+        ...b,
+        styleParams: parseStyleParams(b.styleParams),
+        loras: b.kind === 'style' ? parseLoras(b.loras) : [],
+      }))
   },
 )
 
@@ -167,6 +175,7 @@ export const getBundle = createServerFn({ method: 'GET' })
     return {
       ...bundle,
       styleParams: parseStyleParams(bundle.styleParams),
+      loras: parseLoras(bundle.loras),
       imageCount: count?.count ?? 0,
     }
   })
@@ -181,6 +190,7 @@ export const createBundle = createServerFn({ method: 'POST' })
       wildcardMode?: WildcardMode
       negative?: string
       styleParams?: StyleParams
+      loras?: Array<LoraEntry>
     }) => data,
   )
   .handler(async ({ data }) => {
@@ -197,6 +207,7 @@ export const createBundle = createServerFn({ method: 'POST' })
           data.styleParams !== undefined
             ? JSON.stringify(sanitizeStyleParams(data.styleParams))
             : null,
+        loras: JSON.stringify(sanitizeLoras(data.loras ?? [])),
       })
       .returning()
       .get()
@@ -223,6 +234,8 @@ export const createBundleFromImage = createServerFn({ method: 'POST' })
       content: string
       negative?: string
       styleParams?: StyleParams
+      /** Style: LoRAs (with their turned-on keywords) taken from the image */
+      loras?: Array<LoraEntry>
       imageId?: number
       imageData?: string
     }) => data,
@@ -251,6 +264,7 @@ export const createBundleFromImage = createServerFn({ method: 'POST' })
           styleParams: isStyle
             ? JSON.stringify(sanitizeStyleParams(data.styleParams ?? {}))
             : null,
+          loras: JSON.stringify(isStyle ? sanitizeLoras(data.loras ?? []) : []),
           thumbnailImageId: data.imageId ?? null,
         })
         .returning()
@@ -321,6 +335,7 @@ export const updateBundle = createServerFn({ method: 'POST' })
       wildcardMode?: WildcardMode
       negative?: string
       styleParams?: StyleParams
+      loras?: Array<LoraEntry>
     }) => data,
   )
   .handler(async ({ data }) => {
@@ -341,6 +356,8 @@ export const updateBundle = createServerFn({ method: 'POST' })
         sanitizeStyleParams(updates.styleParams),
       )
     }
+    if (updates.loras !== undefined)
+      setValues.loras = JSON.stringify(sanitizeLoras(updates.loras))
 
     db.update(promptBundles)
       .set(setValues)

@@ -375,11 +375,11 @@ check(
 check(
   !!(await until(
     async () =>
-      /설치됨 v1/.test(await card.locator('[data-comfy-nodes-state]').innerText()),
+      /설치됨 v2/.test(await card.locator('[data-comfy-nodes-state]').innerText()),
     8000,
-    'installed v1',
+    'installed v2',
   )),
-  'settings: 87 nodes "설치됨 v1" (fake /object_info has the nodes)',
+  'settings: 87 nodes "설치됨 v2" (fake /object_info has the nodes)',
 )
 // reinstall replaces the folder: a file not in the pack doesn't linger
 const NODES_DEST = path.join(COMFY_DIR, 'custom_nodes/ComfyUI-87studio')

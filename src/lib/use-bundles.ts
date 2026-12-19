@@ -29,6 +29,7 @@ export function useBundleDefs(): Record<string, BundleDef> {
         wildcardMode: normalizeMode(b.wildcardMode),
         negative: b.negative,
         styleParams: b.styleParams,
+        loras: b.loras,
       }
     }
     return map
@@ -44,6 +45,19 @@ export function usePromptStyle(generalPrompt: string) {
         ? detectPromptStyle(generalPrompt, Object.values(defs))
         : null,
     [generalPrompt, defs],
+  )
+}
+
+/**
+ * A style bundle with LoRAs is referenced in the general prompt (directly or
+ * as a wildcard option) — Params: no-87-LoRA-node warning.
+ */
+export function usePromptStyleHasLoras(generalPrompt: string): boolean {
+  const defs = useBundleDefs()
+  const style = usePromptStyle(generalPrompt)
+  return useMemo(
+    () => !!style && style.names.some((n) => (defs[n]?.loras?.length ?? 0) > 0),
+    [style, defs],
   )
 }
 

@@ -5,8 +5,10 @@
  */
 import type { NAIMetadata } from '@/lib/nai-metadata'
 import type { StyleParams } from '@/lib/style-bundles'
+import type { LoraEntry } from '@/lib/loras'
 import { naiMetadataToParams, naiMetadataToPrompts } from '@/lib/nai-import'
 import { sanitizeStyleParams } from '@/lib/style-bundles'
+import { sanitizeLoras } from '@/lib/loras'
 
 /** Setting groups offered as checkboxes (a style stores them per group) */
 export const SAVE_STYLE_SETTING_KEYS = [
@@ -32,16 +34,37 @@ export interface BundleDraftSource {
   negative: string
   /** Every setting the image carries (sanitized) */
   params: StyleParams
+  /**
+   * ComfyUI image: LoRAs it used that came from the project / scene / style
+   * bundles (character LoRAs left out), with their turned-on keywords
+   */
+  loras?: Array<LoraEntry>
+}
+
+/** `metadata.loras` without the character LoRAs */
+export function styleLorasFromMetadata(value: unknown): Array<LoraEntry> {
+  if (!Array.isArray(value)) return []
+  return sanitizeLoras(
+    value.filter(
+      (v) =>
+        v &&
+        typeof v === 'object' &&
+        (v as { from?: unknown }).from !== 'character',
+    ),
+  )
 }
 
 /** Metadata parsed from an uploaded NAI image (PNG tEXt / stealth alpha) */
 export function draftFromNaiMetadata(metadata: NAIMetadata): BundleDraftSource {
   const prompts = naiMetadataToPrompts(metadata)
   const { parameters } = naiMetadataToParams(metadata)
+  // 87 Studio ComfyUI image: LoRAs from its `87studio` chunk
+  const loras = styleLorasFromMetadata(metadata.studio87?.loras)
   return {
     prompt: prompts.generalPrompt,
     negative: prompts.negativePrompt,
     params: sanitizeStyleParams(parameters),
+    ...(loras.length > 0 && { loras }),
   }
 }
 
@@ -63,12 +86,14 @@ export function draftFromStoredMetadata(stored: unknown): BundleDraftSource {
     delete params.sampler
     delete params.scheduler
   }
+  const loras = styleLorasFromMetadata(meta?.loras)
   return {
     prompt:
       typeof prompts.generalPrompt === 'string' ? prompts.generalPrompt : '',
     negative:
       typeof prompts.negativePrompt === 'string' ? prompts.negativePrompt : '',
     params,
+    ...(loras.length > 0 && { loras }),
   }
 }
 

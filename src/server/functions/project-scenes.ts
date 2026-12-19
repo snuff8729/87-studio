@@ -11,9 +11,16 @@ import { deleteImageFiles } from '../services/image'
 import type { ScenePositionSpec } from '@/lib/character-positions'
 import type { OutfitEntry } from '@/lib/character-parts'
 import type { PresenceSetting } from '@/lib/scene-characters'
+import type { LoraEntry } from '@/lib/loras'
 import { parseAxisValues, stringifyOutfitEntries } from '@/lib/character-parts'
 import { encodePosition } from '@/lib/character-positions'
 import { parsePresenceSetting } from '@/lib/scene-characters'
+import {
+  applyBulkSceneLoras,
+  parseLoraOff,
+  parseLoras,
+  sanitizeLoras,
+} from '@/lib/loras'
 
 export const listProjectScenePacks = createServerFn({ method: 'GET' })
   .inputValidator((projectId: number) => projectId)
@@ -106,6 +113,78 @@ export const updateSceneParts = createServerFn({ method: 'POST' })
       .where(eq(projectScenes.id, data.sceneId))
       .run()
     return { success: true }
+  })
+
+/**
+ * Scene LoRAs and the project LoRAs turned off in this scene (`loraOff` =
+ * names). Omitted fields stay unchanged.
+ */
+export const updateSceneLoras = createServerFn({ method: 'POST' })
+  .inputValidator(
+    (data: {
+      sceneId: number
+      loras?: Array<LoraEntry>
+      loraOff?: Array<string>
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    db.update(projectScenes)
+      .set({
+        ...(data.loras !== undefined && {
+          loras: JSON.stringify(sanitizeLoras(data.loras)),
+        }),
+        ...(data.loraOff !== undefined && {
+          loraOff: JSON.stringify(parseLoraOff(JSON.stringify(data.loraOff))),
+        }),
+        updatedAt: new Date().toISOString(),
+      })
+      .where(eq(projectScenes.id, data.sceneId))
+      .run()
+    return { success: true }
+  })
+
+/**
+ * Selection mode "LoRAs…": add (same LoRA = replaced) / remove scene LoRAs and
+ * turn project LoRAs off/on for every given scene, in one transaction.
+ */
+export const bulkSetSceneLoras = createServerFn({ method: 'POST' })
+  .inputValidator(
+    (data: {
+      sceneIds: Array<number>
+      add?: Array<LoraEntry>
+      remove?: Array<string>
+      projectOff?: Array<{ name: string; off: boolean }>
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    if (data.sceneIds.length === 0) return { success: true, updated: 0 }
+    const now = new Date().toISOString()
+    db.transaction((tx) => {
+      const rows = tx
+        .select({
+          id: projectScenes.id,
+          loras: projectScenes.loras,
+          loraOff: projectScenes.loraOff,
+        })
+        .from(projectScenes)
+        .where(inArray(projectScenes.id, data.sceneIds))
+        .all()
+      for (const row of rows) {
+        const next = applyBulkSceneLoras(
+          { loras: parseLoras(row.loras), loraOff: parseLoraOff(row.loraOff) },
+          data,
+        )
+        tx.update(projectScenes)
+          .set({
+            loras: JSON.stringify(next.loras),
+            loraOff: JSON.stringify(next.loraOff),
+            updatedAt: now,
+          })
+          .where(eq(projectScenes.id, row.id))
+          .run()
+      }
+    })
+    return { success: true, updated: data.sceneIds.length }
   })
 
 /** Merge: given keys are set on every scene, other keys stay untouched. */
@@ -298,6 +377,8 @@ export const addProjectScene = createServerFn({ method: 'POST' })
           name: data.name,
           placeholders: source?.placeholders ?? '{}',
           axisValues: source?.axisValues ?? '{}',
+          loras: source?.loras ?? '[]',
+          loraOff: source?.loraOff ?? '[]',
           sortOrder: (maxSort?.max ?? -1) + 1,
         })
         .returning()
@@ -406,6 +487,8 @@ export const duplicateProjectScene = createServerFn({ method: 'POST' })
           name,
           placeholders: scene.placeholders,
           axisValues: scene.axisValues,
+          loras: scene.loras,
+          loraOff: scene.loraOff,
           sortOrder: (scene.sortOrder ?? 0) + 1,
         })
         .returning()
