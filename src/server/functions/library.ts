@@ -34,6 +34,7 @@ import type {
   ItemVariable,
   OutfitEntry,
 } from '@/lib/character-parts'
+import type { LoraEntry } from '@/lib/loras'
 import {
   canSetParent,
   parseAxisValues,
@@ -43,6 +44,7 @@ import {
   stringifyOutfitEntries,
 } from '@/lib/character-parts'
 import { nextCopyName } from '@/lib/scene-templates'
+import { sanitizeLoras } from '@/lib/loras'
 
 const log = createLogger('fn.library')
 
@@ -310,12 +312,20 @@ export const updateLibraryCharacter = createServerFn({ method: 'POST' })
       name?: string
       description?: string | null
       thumbnailImageId?: number | null
+      /** Character LoRAs (follow every linked slot / Quick character) */
+      loras?: Array<LoraEntry>
     }) => data,
   )
   .handler(async ({ data }) => {
-    const { id, ...updates } = data
+    const { id, loras, ...updates } = data
     db.update(libraryCharacters)
-      .set({ ...updates, updatedAt: now() })
+      .set({
+        ...updates,
+        ...(loras !== undefined
+          ? { loras: JSON.stringify(sanitizeLoras(loras)) }
+          : {}),
+        updatedAt: now(),
+      })
       .where(eq(libraryCharacters.id, id))
       .run()
     return { success: true }
@@ -361,6 +371,7 @@ export const duplicateLibraryCharacter = createServerFn({ method: 'POST' })
           projectId: src.projectId,
           thumbnailImageId: null,
           sortOrder: (src.sortOrder ?? 0) + 1,
+          loras: src.loras,
         })
         .returning()
         .get()
@@ -939,6 +950,7 @@ export const detachCharacterSlot = createServerFn({ method: 'POST' })
               sourceId: lib.id,
               thumbnailImageId: null,
               sortOrder: lib.sortOrder,
+              loras: lib.loras,
             })
             .returning()
             .get()

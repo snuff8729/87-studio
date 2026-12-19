@@ -1,8 +1,9 @@
-import { eq } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { db } from '../db'
 import {
   characterSceneOverrides,
   characters,
+  libraryCharacters,
   projectScenes,
   projects,
   promptBundles,
@@ -13,6 +14,7 @@ import type { AxisValues, OutfitEntry } from '@/lib/character-parts'
 import type { PositionSpec } from '@/lib/character-positions'
 import type { BundleDef, ParsedBundleRef, WildcardEntry } from '@/lib/wildcard'
 import type { StyleSlot } from '@/lib/style-bundles'
+import type { LoraEntry } from '@/lib/loras'
 import {
   appendStyleNegative,
   firstStyleIn,
@@ -44,6 +46,13 @@ import {
   wildcardMarker,
 } from '@/lib/wildcard'
 import { effectivePresence } from '@/lib/scene-characters'
+import {
+  parseLoraOff,
+  parseLoras,
+  sanitizeLoras,
+  stripStyleMarkers,
+  styleMarker,
+} from '@/lib/loras'
 
 const log = createLogger('prompt')
 
@@ -81,6 +90,11 @@ export interface ResolvedPrompts {
     libraryCharacterId?: number
     /** Outfit items that contributed at least one fragment (not hidden) */
     outfitItemIds?: Array<number>
+    /**
+     * Character LoRAs (library character's when linked, else the slot's);
+     * absent = none. Replace slots have none.
+     */
+    loras?: Array<LoraEntry>
   }>
   usedBundleIds?: Array<number>
   /**
@@ -93,13 +107,39 @@ export interface ResolvedPrompts {
    * picks the image's style from these (see `@/lib/style-bundles`).
    */
   styleSlots?: Array<StyleSlot>
+  /**
+   * Project / scene LoRAs (absent = none). Applied per image by the
+   * generation loop (ComfyUI only, see `applyLorasToImage`).
+   */
+  loras?: {
+    project: Array<LoraEntry>
+    /** Project LoRA names turned off in this scene */
+    projectOff: Array<string>
+    scene: Array<LoraEntry>
+  }
+  /**
+   * LoRAs of style bundles expanded with a `@{sl:<bundleId>}` marker
+   * (key = bundle id). Only markers left in the final text apply.
+   */
+  styleLoras?: Record<string, { bundle: string; loras: Array<LoraEntry> }>
 }
 
 /** Prompts with wildcard markers shown as `{a | b | c}` (previews, queue view) */
 export function previewResolvedPrompts<T extends ResolvedPrompts>(
   prompts: T,
 ): T {
-  const shown = previewWildcardPrompts(prompts)
+  const picked = previewWildcardPrompts(prompts)
+  // Style LoRA markers are not shown
+  const shown: T = {
+    ...picked,
+    generalPrompt: stripStyleMarkers(picked.generalPrompt),
+    negativePrompt: stripStyleMarkers(picked.negativePrompt),
+    characterPrompts: picked.characterPrompts.map((c) => ({
+      ...c,
+      prompt: stripStyleMarkers(c.prompt),
+      negative: stripStyleMarkers(c.negative),
+    })),
+  }
   // A static style's negative is appended to the final negative
   const first = prompts.styleSlots?.[0]
   if (first?.kind !== 'static') return shown
@@ -120,6 +160,7 @@ function loadBundleMap(): Map<string, BundleDef> {
       wildcardMode: promptBundles.wildcardMode,
       negative: promptBundles.negative,
       styleParams: promptBundles.styleParams,
+      loras: promptBundles.loras,
     })
     .from(promptBundles)
     .all()
@@ -134,6 +175,7 @@ function loadBundleMap(): Map<string, BundleDef> {
         wildcardMode: normalizeMode(r.wildcardMode),
         negative: r.negative,
         styleParams: parseStyleParams(r.styleParams),
+        loras: parseLoras(r.loras),
       },
     ]),
   )
@@ -149,6 +191,7 @@ class BundleResolver {
   readonly usedIds = new Set<number>()
   readonly wildcards: Array<WildcardEntry> = []
   readonly styleSlots: Array<StyleSlot> = []
+  readonly styleLoras: NonNullable<ResolvedPrompts['styleLoras']> = {}
 
   constructor(private readonly bundleMap: Map<string, BundleDef>) {}
 
@@ -158,13 +201,16 @@ class BundleResolver {
     ref: ParsedBundleRef,
     placeholders?: Record<string, string>,
     captureStyle = false,
+    markStyles = false,
   ): string {
     const { bundle } = ref
     this.usedIds.add(bundle.id)
     const before = new Set(this.usedIds)
     const all = parseWildcardOptions(bundle.content)
     const rawOptions = ref.fixed ? [all[ref.fixed.index]] : all
-    const options = rawOptions.map((o) => this.resolve(o, placeholders, false))
+    const options = rawOptions.map((o) =>
+      this.resolve(o, placeholders, false, false, markStyles),
+    )
     // The first style bundle in an option line is that option's style
     const optionStyles = rawOptions.map((o) => firstStyleIn(o, this.lookup))
     // Option bundles are not linked to images (only the wildcard bundle is)
@@ -192,13 +238,16 @@ class BundleResolver {
    * choice comes first so options can still hold slots. Slot values may hold
    * wildcard refs too (their text-bundle refs stay literal, as before; style
    * refs are inlined). `captureStyle` records style bundles (static and
-   * wildcard) in text order — only for the general prompt.
+   * wildcard) in text order — only for the general prompt. `markStyles`
+   * (positive prompts) puts a `@{sl:<id>}` marker before the content of a
+   * style bundle that has LoRAs and records them in `styleLoras`.
    */
   resolve(
     template: string,
     placeholders?: Record<string, string>,
     allowWildcard = true,
     captureStyle = false,
+    markStyles = false,
   ): string {
     const onRef = (ref: ParsedBundleRef) => {
       if (ref.bundle.kind !== 'wildcard') {
@@ -209,10 +258,18 @@ class BundleResolver {
             style: toStyleInfo(ref.bundle),
           })
         }
+        const loras = ref.bundle.loras ?? []
+        if (markStyles && ref.bundle.kind === 'style' && loras.length > 0) {
+          this.styleLoras[String(ref.bundle.id)] = {
+            bundle: ref.bundle.name,
+            loras,
+          }
+          return styleMarker(ref.bundle.id) + ref.bundle.content
+        }
         return ref.bundle.content
       }
       return allowWildcard
-        ? this.addWildcard(ref, placeholders, captureStyle)
+        ? this.addWildcard(ref, placeholders, captureStyle, markStyles)
         : ''
     }
     // Slot values holding bundle refs (wildcards / styles) are processed at
@@ -229,7 +286,12 @@ class BundleResolver {
         this.lookup,
         (ref) => {
           if (ref.bundle.kind === 'wildcard') {
-            return this.addWildcard(ref, placeholders, captureStyle)
+            return this.addWildcard(
+              ref,
+              placeholders,
+              captureStyle,
+              markStyles,
+            )
           }
           if (ref.bundle.kind === 'style') return onRef(ref)
           return ref.match ?? ''
@@ -257,12 +319,15 @@ class BundleResolver {
 
   record(): Pick<
     ResolvedPrompts,
-    'usedBundleIds' | 'wildcards' | 'styleSlots'
+    'usedBundleIds' | 'wildcards' | 'styleSlots' | 'styleLoras'
   > {
     return {
       usedBundleIds: [...this.usedIds],
       ...(this.wildcards.length > 0 && { wildcards: this.wildcards }),
       ...(this.styleSlots.length > 0 && { styleSlots: this.styleSlots }),
+      ...(Object.keys(this.styleLoras).length > 0 && {
+        styleLoras: this.styleLoras,
+      }),
     }
   }
 }
@@ -376,6 +441,7 @@ export function synthesizePrompts(
     scenePlaceholders,
     true,
     true,
+    true,
   )
 
   const negativePrompt = resolver.resolve(
@@ -421,6 +487,11 @@ export function synthesizePrompts(
   const presenceOf = (char: (typeof chars)[number]) =>
     effectivePresence(char.appearance, overrideRowMap.get(char.id)?.presence)
   const presentChars = chars.filter((c) => presenceOf(c) !== 'off')
+  const libraryLoras = loadLibraryLoras(
+    presentChars.flatMap((c) =>
+      c.libraryCharacterId != null ? [c.libraryCharacterId] : [],
+    ),
+  )
 
   const characterPrompts = presentChars.map((char) => {
     const charOverrides = overrideMap.get(char.id) || {}
@@ -439,6 +510,9 @@ export function synthesizePrompts(
         prompt: resolver.resolve(
           overrideRow?.replacePrompt ?? '',
           mergedPlaceholders,
+          true,
+          false,
+          true,
         ),
         negative: resolver.resolve(
           overrideRow?.replaceNegative ?? '',
@@ -465,17 +539,28 @@ export function synthesizePrompts(
       ],
     })
     const { composedPrompt, partsActive } = slotParts
+    const charLoras =
+      char.libraryCharacterId != null
+        ? (libraryLoras.get(char.libraryCharacterId) ?? [])
+        : parseLoras(char.loras)
 
     return {
       characterId: char.id,
       name: char.name,
-      prompt: resolver.resolve(composedPrompt, mergedPlaceholders),
+      prompt: resolver.resolve(
+        composedPrompt,
+        mergedPlaceholders,
+        true,
+        false,
+        true,
+      ),
       negative: resolver.resolve(char.charNegative, mergedPlaceholders),
       position: applyOverride(
         parsePositionSpec(char.position),
         positionOverrideMap.get(char.id),
       ),
       ...(partsActive && partsRecord(library, slotParts)),
+      ...(charLoras.length > 0 && { loras: charLoras }),
     }
   })
 
@@ -487,12 +572,54 @@ export function synthesizePrompts(
     bundleCount: resolver.usedIds.size,
   })
 
+  const projectLoras = loraLayers(
+    sanitizeLoras(parseParams(project.parameters).loras),
+    parseLoraOff(scene.loraOff),
+    parseLoras(scene.loras),
+  )
+
   return {
     generalPrompt,
     negativePrompt,
     characterPrompts,
     ...resolver.record(),
+    ...(projectLoras && { loras: projectLoras }),
   }
+}
+
+function parseParams(json: string | null | undefined): Record<string, unknown> {
+  try {
+    const v = JSON.parse(json || '{}') as unknown
+    return v && typeof v === 'object' && !Array.isArray(v)
+      ? (v as Record<string, unknown>)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+/** `ResolvedPrompts.loras`, or undefined when there is nothing to apply. */
+function loraLayers(
+  project: Array<LoraEntry>,
+  projectOff: Array<string>,
+  scene: Array<LoraEntry>,
+): ResolvedPrompts['loras'] {
+  if (project.length === 0 && scene.length === 0) return undefined
+  return { project, projectOff, scene }
+}
+
+/** Library character id → its LoRAs. */
+function loadLibraryLoras(ids: Array<number>): Map<number, Array<LoraEntry>> {
+  const out = new Map<number, Array<LoraEntry>>()
+  const unique = [...new Set(ids)]
+  if (unique.length === 0) return out
+  const rows = db
+    .select({ id: libraryCharacters.id, loras: libraryCharacters.loras })
+    .from(libraryCharacters)
+    .where(inArray(libraryCharacters.id, unique))
+    .all()
+  for (const r of rows) out.set(r.id, parseLoras(r.loras))
+  return out
 }
 
 /** Resolve bundles in raw prompts (for Quick Generate) */
@@ -506,11 +633,12 @@ export function resolveBundlesInRawPrompts(
     undefined,
     true,
     true,
+    true,
   )
   const negativePrompt = resolver.resolve(prompts.negativePrompt)
   const characterPrompts = prompts.characterPrompts.map((c) => ({
     ...c,
-    prompt: resolver.resolve(c.prompt),
+    prompt: resolver.resolve(c.prompt, undefined, true, false, true),
     negative: resolver.resolve(c.negative),
   }))
 
@@ -519,6 +647,7 @@ export function resolveBundlesInRawPrompts(
     negativePrompt,
     characterPrompts,
     ...resolver.record(),
+    ...(prompts.loras && { loras: prompts.loras }),
   }
 }
 
@@ -536,9 +665,13 @@ export interface QuickPromptInput {
     outfit?: Array<OutfitEntry>
     /** Local (character/item) axis values */
     axisValues?: AxisValues
+    /** Character LoRAs (used when not linked to a library character) */
+    loras?: Array<LoraEntry>
   }>
   /** Global axis values applied to every character */
   globalAxisValues?: AxisValues
+  /** Quick Generate project LoRAs (Params `parameters.loras`) */
+  loras?: Array<LoraEntry>
 }
 
 /**
@@ -547,6 +680,11 @@ export interface QuickPromptInput {
  */
 export function composeQuickPrompts(input: QuickPromptInput): ResolvedPrompts {
   const library = loadLibraryData(null)
+  const libraryLoras = loadLibraryLoras(
+    input.characters.flatMap((c) =>
+      c.libraryCharacterId != null ? [c.libraryCharacterId] : [],
+    ),
+  )
   const characterPrompts = input.characters.map((c, i) => {
     const slotParts = composeSlotParts(library, {
       charPrompt: c.prompt,
@@ -554,6 +692,10 @@ export function composeQuickPrompts(input: QuickPromptInput): ResolvedPrompts {
       defaultOutfit: c.outfit ?? [],
       axisLayers: [c.axisValues ?? {}, input.globalAxisValues ?? {}],
     })
+    // Linked (and still existing) library character → its LoRAs
+    const charLoras = slotParts.libChar
+      ? (libraryLoras.get(slotParts.libChar.id) ?? [])
+      : sanitizeLoras(c.loras)
     return {
       characterId: -(i + 1),
       name: c.name,
@@ -561,11 +703,13 @@ export function composeQuickPrompts(input: QuickPromptInput): ResolvedPrompts {
       negative: c.negative,
       position: c.position ?? AI_POSITION,
       ...(slotParts.partsActive && partsRecord(library, slotParts)),
+      ...(charLoras.length > 0 && { loras: charLoras }),
     }
   })
   return resolveBundlesInRawPrompts({
     generalPrompt: input.generalPrompt,
     negativePrompt: input.negativePrompt,
     characterPrompts,
+    loras: loraLayers(sanitizeLoras(input.loras), [], []),
   })
 }

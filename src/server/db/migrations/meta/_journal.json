@@ -176,6 +176,13 @@
       "when": 1797689371622,
       "tag": "0024_comfy_workflows",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1797701605515,
+      "tag": "0025_loras",
+      "breakpoints": true
     }
   ]
 }

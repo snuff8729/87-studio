@@ -6,6 +6,7 @@
  * generation_jobs.error_message like the existing NAI errors.
  */
 import type { ApiPrompt, ObjectInfo } from '@/lib/comfy-types'
+import { loraDisplayName } from '@/lib/loras'
 
 export type ComfyErrorKind =
   | 'connect'
@@ -35,6 +36,13 @@ export const MSG = {
   vanished:
     'ComfyUI 대기열에서 이 작업이 사라졌어요 (ComfyUI에서 지운 것 같아요)',
   interrupted: 'ComfyUI에서 실행이 중단됐어요',
+  loraMissing: (name: string) => `로라 '${name}'를 ComfyUI에서 찾을 수 없어요`,
+}
+
+/** 87 LoRA node `LoRA not found: <name>` → readable text (else null). */
+export function loraMissingText(exceptionMessage: string): string | null {
+  const m = /LoRA not found: (.+)/.exec(exceptionMessage)
+  return m ? MSG.loraMissing(loraDisplayName(m[1].trim())) : null
 }
 
 /** Stable client id for /prompt (one per 87 Studio server). */
@@ -248,7 +256,7 @@ function executionError(entry: HistoryEntry): string | null {
     typeof msg.exception_message === 'string'
       ? msg.exception_message.trim()
       : '실행 오류'
-  return `${head}: ${text}`
+  return loraMissingText(text) ?? `${head}: ${text}`
 }
 
 /**

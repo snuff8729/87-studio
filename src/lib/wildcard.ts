@@ -9,6 +9,7 @@
  * `ResolvedPrompts.wildcards`; the generation loop picks per image.
  */
 import type { StyleInfo, StyleParams } from '@/lib/style-bundles'
+import type { LoraEntry } from './loras'
 
 export type BundleKind = 'text' | 'wildcard' | 'style'
 export type WildcardMode = 'random' | 'sequential'
@@ -24,6 +25,8 @@ export interface BundleDef {
   /** Style bundles only */
   negative?: string
   styleParams?: StyleParams
+  /** Style bundles: LoRAs (applied on the ComfyUI engine) */
+  loras?: Array<LoraEntry>
 }
 
 /** One wildcard occurrence in a synthesized prompt set */

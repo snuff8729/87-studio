@@ -338,3 +338,47 @@ export function buildA1111Parameters(a: {
   if (a.workflowName) params.push(`Workflow: ${a.workflowName}`)
   return `${first}\nNegative prompt: ${a.negative}\n${params.join(', ')}`
 }
+
+/** Stored `project_scenes.lora_off` → names (invalid → []). */
+export function parseLoraOff(json: string | null | undefined): Array<string> {
+  if (!json) return []
+  try {
+    const v = JSON.parse(json) as unknown
+    if (!Array.isArray(v)) return []
+    return [
+      ...new Set(v.filter((x): x is string => typeof x === 'string' && x !== '')),
+    ]
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Bulk change of scene LoRAs (selection mode): `add` sets rows (an existing
+ * row of the same LoRA is replaced in place, new ones go to the end),
+ * `remove` drops rows by name, `projectOff` turns project LoRAs off/on.
+ */
+export function applyBulkSceneLoras(
+  scene: { loras: Array<LoraEntry>; loraOff: Array<string> },
+  change: {
+    add?: Array<LoraEntry>
+    remove?: Array<string>
+    projectOff?: Array<{ name: string; off: boolean }>
+  },
+): { loras: Array<LoraEntry>; loraOff: Array<string> } {
+  let loras = [...scene.loras]
+  for (const entry of sanitizeLoras(change.add ?? [])) {
+    const i = loras.findIndex((l) => l.name === entry.name)
+    if (i >= 0) loras[i] = entry
+    else loras.push(entry)
+  }
+  const remove = new Set(change.remove ?? [])
+  loras = loras.filter((l) => !remove.has(l.name))
+  const off = [...scene.loraOff]
+  for (const { name, off: on } of change.projectOff ?? []) {
+    const i = off.indexOf(name)
+    if (on && i < 0) off.push(name)
+    if (!on && i >= 0) off.splice(i, 1)
+  }
+  return { loras, loraOff: off }
+}

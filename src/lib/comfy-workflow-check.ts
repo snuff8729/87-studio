@@ -10,7 +10,7 @@
  * `objectInfo === null` = ComfyUI offline: only file checks run.
  */
 import { fingerprintGraph } from './comfy-fingerprint'
-import { INPUT_CLASS, INPUT_PINS, OUTPUT_CLASS } from './comfy-types'
+import { INPUT_CLASS, INPUT_PINS, LORA_CLASS, OUTPUT_CLASS } from './comfy-types'
 import type {
   ApiPrompt,
   ComfyControl,
@@ -199,6 +199,7 @@ export function checkWorkflow(
     issues,
     uncontrolledSeeds: 0,
     connectedPins: [],
+    hasLoraNode: false,
     ...rest,
   })
 
@@ -219,25 +220,30 @@ export function checkWorkflow(
   // otherwise use the saved graph.
   let inputs: number
   let outputs: number
+  let hasLoraNode: boolean
   if (parsed && fresh) {
-    inputs = Object.values(parsed.api).filter(
-      (n) => n.class_type === INPUT_CLASS,
-    ).length
+    const nodes = Object.values(parsed.api)
+    inputs = nodes.filter((n) => n.class_type === INPUT_CLASS).length
     outputs = outputNodeIds(parsed.api).length
+    hasLoraNode = nodes.some((n) => n.class_type === LORA_CLASS)
   } else {
     const types = graphNodeTypes(file)
     inputs = types.filter((t) => t === INPUT_CLASS).length
     outputs = types.filter((t) => t === OUTPUT_CLASS).length
+    hasLoraNode = types.includes(LORA_CLASS)
   }
   const no87 = no87Issues(inputs, outputs)
-  if (no87.length) return result('no87', no87)
+  if (no87.length) return result('no87', no87, { hasLoraNode })
 
-  if (!parsed) return result('needsSave', [{ code: 'notSaved' }])
-  if (!fresh) return result('needsSave', [{ code: 'staleSave' }])
+  if (!parsed)
+    return result('needsSave', [{ code: 'notSaved' }], { hasLoraNode })
+  if (!fresh)
+    return result('needsSave', [{ code: 'staleSave' }], { hasLoraNode })
 
   const inputNodeId = findInputNode(parsed.api)
   const rest = {
     extra: parsed,
+    hasLoraNode,
     uncontrolledSeeds: countUncontrolledSeeds(parsed, inputNodeId),
     connectedPins: inputNodeId ? connectedPins(parsed.api, inputNodeId) : [],
   }

@@ -6,6 +6,7 @@ import {
   formatNodeErrors,
   historyImages,
   inQueueAt,
+  loraMissingText,
   objectInfoAt,
   queuePromptAt,
   systemStatsAt,
@@ -232,6 +233,14 @@ describe('ComfyUI online', () => {
     ).catch((e) => e)
     expect(err.kind).toBe('execution')
     expect(err.message).toBe('노드 #12 KSampler: CUDA out of memory')
+  })
+  it('missing LoRA (87 LoRA node) → readable text', () => {
+    expect(
+      loraMissingText(
+        'LoRA not found: Moss\\MAnime\\Moss-画风-Blender3D渲染(nai5其八）V2.safetensors',
+      ),
+    ).toBe("로라 'Moss-画风-Blender3D渲染(nai5其八）V2'를 ComfyUI에서 찾을 수 없어요")
+    expect(loraMissingText('CUDA out of memory')).toBeNull()
   })
   it('timeout → interrupt + timeout error', async () => {
     posted.length = 0

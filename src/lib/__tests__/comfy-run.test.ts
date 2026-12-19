@@ -415,3 +415,45 @@ describe('comfyNumericValues', () => {
     expect(comfyNumericValues({ scale: Number.NaN }).cfg).toBe(5)
   })
 })
+
+describe('buildRunPrompt — 87 LoRA nodes', () => {
+  const withLoras = (): ComfySnapshot => {
+    const s = snap()
+    s.api['90'] = { class_type: 'Studio87Lora', inputs: { model: ['4', 0], loras: 'test' } }
+    s.api['91'] = { class_type: 'Studio87Lora', inputs: { model: ['90', 0], loras: '' } }
+    s.api['92'] = { class_type: 'Studio87Lora', inputs: { model: ['91', 0], loras: ['50', 0] } }
+    return s
+  }
+  it('every LoRA node gets the same JSON list; links untouched', () => {
+    const list = [
+      { name: 'Moss\\MAnime\\Moss-画风-Blender3D渲染(nai5其八）V2.safetensors', strength: 0.8 },
+      { name: 'speed.safetensors', strength: 1 },
+    ]
+    const { prompt } = buildRunPrompt(withLoras(), values({ loras: list }), 0, seq(0.5))
+    expect(prompt['90'].inputs.loras).toBe(JSON.stringify(list))
+    expect(prompt['91'].inputs.loras).toBe(JSON.stringify(list))
+    expect(prompt['92'].inputs.loras).toEqual(['50', 0])
+  })
+  it('no loras → "[]"', () => {
+    const { prompt } = buildRunPrompt(withLoras(), values(), 0, seq(0.5))
+    expect(prompt['90'].inputs.loras).toBe('[]')
+    expect(prompt['91'].inputs.loras).toBe('[]')
+  })
+})
+
+describe('buildComfyImageMeta — loras', () => {
+  const base = {
+    snap: { workflowId: 1, name: 'w', path: 'w.json' },
+    promptId: 'p',
+    values: values(),
+    sentPrompts: { prompt: '', negative: '', characters: [] },
+    controlValues: {},
+    prompts: { generalPrompt: '', negativePrompt: '', characterPrompts: [] },
+  }
+  it('records applied loras; none → no field', () => {
+    const loras = [{ name: 'a.safetensors', strength: 0.5, triggers: ['x'], from: 'scene' as const }]
+    expect(buildComfyImageMeta({ ...base, loras }).loras).toEqual(loras)
+    expect('loras' in buildComfyImageMeta({ ...base, loras: [] })).toBe(false)
+    expect('loras' in buildComfyImageMeta(base)).toBe(false)
+  })
+})

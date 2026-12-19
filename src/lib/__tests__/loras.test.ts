@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
+  applyBulkSceneLoras,
   applyLorasToImage,
   buildA1111Parameters,
   collectStyleMarkers,
   loraDisplayName,
   loraFolder,
   mergeLoras,
+  parseLoraOff,
   parseLoras,
   prependTriggers,
   sanitizeLoras,
@@ -223,5 +225,28 @@ describe('buildA1111Parameters', () => {
     expect(
       buildA1111Parameters({ prompt: 'p', negative: '', width: 1, height: 2, loras: [] }),
     ).toBe('p\nNegative prompt: \nSize: 1x2')
+  })
+})
+
+describe('applyBulkSceneLoras / parseLoraOff', () => {
+  it('adds, replaces in place, removes, toggles project LoRAs', () => {
+    const r = applyBulkSceneLoras(
+      { loras: [L('a', 0.5), L('b', 1)], loraOff: ['p1'] },
+      {
+        add: [L('b', 0.3, ['t']), L('c', 0.7)],
+        remove: ['a'],
+        projectOff: [
+          { name: 'p1', off: false },
+          { name: 'p2', off: true },
+          { name: 'p2', off: true },
+        ],
+      },
+    )
+    expect(r).toEqual({ loras: [L('b', 0.3, ['t']), L('c', 0.7)], loraOff: ['p2'] })
+  })
+  it('parseLoraOff', () => {
+    expect(parseLoraOff('["a","a",1,""]')).toEqual(['a'])
+    expect(parseLoraOff('{')).toEqual([])
+    expect(parseLoraOff(null)).toEqual([])
   })
 })

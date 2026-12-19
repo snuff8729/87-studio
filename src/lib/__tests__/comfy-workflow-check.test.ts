@@ -242,3 +242,22 @@ describe('describeIssues', () => {
     expect(lines[5]).toBe('외 3개')
   })
 })
+
+describe('checkWorkflow — hasLoraNode', () => {
+  it('false without a 87 LoRA node', () => {
+    expect(checkWorkflow(saved(), objectInfo).hasLoraNode).toBe(false)
+    expect(checkWorkflow(load('Moss Anime.json'), objectInfo).hasLoraNode).toBe(false)
+  })
+  it('true with a 87 LoRA node in the runnable copy; status unaffected', () => {
+    const f = saved()
+    f.extra.studio87.api['99'] = {
+      class_type: 'Studio87Lora',
+      inputs: { model: ['4', 0], loras: '' },
+    }
+    const r = checkWorkflow(f, objectInfo)
+    expect(r.hasLoraNode).toBe(true)
+    expect(r.status).toBe('ok')
+    expect(r.issues).toEqual([])
+    expect(checkWorkflow(f, null).hasLoraNode).toBe(true)
+  })
+})

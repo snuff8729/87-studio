@@ -99,6 +99,8 @@ export interface WorkflowCheck {
   /** seed/noise_seed "control after generate" widgets not fed by the 87 seed pin */
   uncontrolledSeeds: number
   connectedPins: Array<InputPin>
+  /** The workflow has a 87 LoRA node (`Studio87Lora`); no effect on status */
+  hasLoraNode: boolean
 }
 
 /** Copy of a workflow taken at queue time (`resolved_parameters.comfy`). */
@@ -140,4 +142,6 @@ export interface Studio87Values {
   cfgRescale?: number
   sampler?: string
   scheduler?: string
+  /** 87 LoRA nodes' list (`Studio87Lora.loras`); undefined = empty list */
+  loras?: Array<{ name: string; strength: number }>
 }
