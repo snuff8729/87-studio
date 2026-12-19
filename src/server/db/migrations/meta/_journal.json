@@ -169,6 +169,13 @@
       "when": 1793541330015,
       "tag": "0023_style_bundles",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1797689371622,
+      "tag": "0024_comfy_workflows",
+      "breakpoints": true
     }
   ]
 }

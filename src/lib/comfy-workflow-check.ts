@@ -125,7 +125,7 @@ function no87Issues(inputs: number, outputs: number): Array<WorkflowIssue> {
 }
 
 /** COMBO list of an object_info input spec, or null when not a list. */
-function comboList(spec: unknown): Array<unknown> | null {
+export function comboList(spec: unknown): Array<unknown> | null {
   if (!Array.isArray(spec)) return null
   if (Array.isArray(spec[0])) return spec[0]
   if (spec[0] === 'COMBO' && isObj(spec[1]) && Array.isArray(spec[1].options))
