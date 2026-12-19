@@ -18,8 +18,12 @@ import {
 import { createLogger } from './logger'
 import { recordImageAxisValues, recordImageLibraryLinks } from './parts'
 import { generateComfyImages } from './comfy-generate'
-import { getComfySamplerLists } from './comfy-client'
-import { isComfyParams, refreshComfySnapshot } from './comfy-snapshot'
+import { ComfyError, getComfySamplerLists } from './comfy-client'
+import {
+  describeNotReady,
+  isComfyParams,
+  refreshComfySnapshot,
+} from './comfy-snapshot'
 import type { ReferenceData } from './nai'
 import type { ResolvedPrompts } from './prompt'
 import type { ResolvedPositions } from '@/lib/character-positions'
@@ -500,7 +504,9 @@ export async function resumeQueue(): Promise<{
         resolvedParameters = r.json
         refreshed = r.changed
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
+        const message = describeNotReady(
+          error instanceof Error ? error.message : String(error),
+        )
         log.warn('queue.resume.comfyNotReady', 'Workflow not ready on retry', {
           jobId,
           error: message,
@@ -848,7 +854,7 @@ async function processJob(jobId: number) {
           styled.applied.includes('sampler')
         )
           comfySamplers = await getComfySamplerLists().catch(() => null)
-        await runComfyImage({
+        const done = await runComfyImage({
           job,
           index: i,
           snap: resolvedParameters.comfy,
@@ -862,6 +868,10 @@ async function processJob(jobId: number) {
         })
         // the next NAI request still waits the delay (it only protects NAI)
         delayBeforeNext = true
+        // interrupted by cancel/pause: nothing saved, completedCount unchanged.
+        // Redo this index; the checks at the loop top return (pending /
+        // cancelled), or the run starts again if the state was cleared meanwhile.
+        if (!done) i -= 1
         continue
       }
       // Character positions are resolved per image (random differs each time)
@@ -1011,7 +1021,8 @@ const str = (v: unknown): string | undefined =>
 /**
  * One ComfyUI run (one progress step) inside processJob's loop: build the
  * 87 input values from the per-image values, run the workflow and store
- * every returned image like a NAI image.
+ * every returned image like a NAI image. Returns false when the run was
+ * interrupted (cancel/pause): nothing saved, no progress.
  */
 async function runComfyImage(args: {
   job: typeof generationJobs.$inferSelect
@@ -1024,7 +1035,7 @@ async function runComfyImage(args: {
   wildcardPicks: Array<WildcardPick & { id: number }>
   samplers: ComfySamplerLists
   startedAt: number
-}) {
+}): Promise<boolean> {
   const { job, index: i, snap, prompts, parameters: p } = args
   const jobId = job.id
   if (!snap?.api) throw new Error('ComfyUI 워크플로 사본이 없어요')
@@ -1068,8 +1079,23 @@ async function runComfyImage(args: {
     scheduler,
   }
 
-  // In-flight runs are not interrupted on cancel/pause (existing policy)
-  const result = await generateComfyImages(snap, values, i, () => false)
+  // Cancel (job/batch) or pause interrupts the ComfyUI run (spec §2.6, a
+  // deviation from the NAI rule of waiting for the in-flight request)
+  let result: Awaited<ReturnType<typeof generateComfyImages>>
+  try {
+    result = await generateComfyImages(snap, values, i, () =>
+      shouldInterrupt(jobId),
+    )
+  } catch (error) {
+    if (error instanceof ComfyError && error.kind === 'cancelled') {
+      log.info('job.interrupted', 'ComfyUI run interrupted', {
+        jobId,
+        index: i + 1,
+      })
+      return false
+    }
+    throw error
+  }
   const duration = Date.now() - args.startedAt
   log.info('job.progress', 'ComfyUI run finished', {
     jobId,
@@ -1098,14 +1124,17 @@ async function runComfyImage(args: {
     }),
   )
 
+  // Progress is per run: if saving fails part-way, the job fails with
+  // completedCount unchanged and Retry/Resume re-runs the whole run, so the
+  // images saved before the failure stay as (possible) duplicates.
   for (let n = 0; n < result.images.length; n++) {
-    // file names are {jobId}_{seed}_{ms}: keep them distinct within a run
-    if (n > 0) await new Promise((resolve) => setTimeout(resolve, 2))
+    // index suffix: images of one run share seed and may share the ms
     const { filePath, thumbnailPath } = saveImage(
       job.projectId,
       jobId,
       values.seed,
       result.images[n],
+      n,
     )
     await generateThumbnail(filePath, thumbnailPath)
     const inserted = db
@@ -1145,4 +1174,23 @@ async function runComfyImage(args: {
     .set({ completedCount: i + 1, updatedAt: new Date().toISOString() })
     .where(eq(generationJobs.id, jobId))
     .run()
+  return true
+}
+
+/** Polled (~1 s) while a ComfyUI run is in flight: paused, or job/batch cancelled. */
+function shouldInterrupt(jobId: number): boolean {
+  if (queueStopped === 'paused') return true
+  const row = db
+    .select({
+      status: generationJobs.status,
+      batchStatus: generationBatches.status,
+    })
+    .from(generationJobs)
+    .leftJoin(
+      generationBatches,
+      eq(generationJobs.batchId, generationBatches.id),
+    )
+    .where(eq(generationJobs.id, jobId))
+    .get()
+  return row?.status === 'cancelled' || row?.batchStatus === 'cancelled'
 }

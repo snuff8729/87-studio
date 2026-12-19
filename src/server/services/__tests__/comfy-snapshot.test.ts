@@ -7,7 +7,7 @@ vi.mock('../comfy-workflows', () => ({
   checkRegistered,
 }))
 
-const { attachComfySnapshot, refreshComfySnapshot } =
+const { attachComfySnapshot, describeNotReady, refreshComfySnapshot } =
   await import('../comfy-snapshot')
 
 const snap = (over: Partial<ComfySnapshot> = {}): ComfySnapshot => ({
@@ -170,5 +170,28 @@ describe('refreshComfySnapshot', () => {
         }),
       ),
     ).rejects.toThrow(/^COMFY_WORKFLOW_NOT_READY:\[\{"code":"missingNode"/)
+  })
+})
+
+describe('describeNotReady', () => {
+  it('turns the error into a Korean reason line', () => {
+    expect(
+      describeNotReady(
+        'COMFY_WORKFLOW_NOT_READY:' +
+          JSON.stringify([
+            { code: 'staleSave' },
+            { code: 'missingNode', nodeId: '12', nodeType: 'Foo' },
+          ]),
+      ),
+    ).toBe(
+      '워크플로를 실행할 수 없어요: ComfyUI에서 열어 저장해 주세요, ComfyUI에 없는 노드: Foo (노드 #12)',
+    )
+  })
+
+  it('other messages pass through; broken JSON → generic line', () => {
+    expect(describeNotReady('boom')).toBe('boom')
+    expect(describeNotReady('COMFY_WORKFLOW_NOT_READY:{x')).toBe(
+      '워크플로를 실행할 수 없어요',
+    )
   })
 })

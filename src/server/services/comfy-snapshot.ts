@@ -5,6 +5,7 @@
  */
 import { checkRegistered } from './comfy-workflows'
 import type { ComfySnapshot, WorkflowIssue } from '@/lib/comfy-types'
+import { describeIssues } from '@/lib/comfy-workflow-check'
 
 /** Error prefix the client parses (`COMFY_WORKFLOW_NOT_READY:<issues JSON>`). */
 export const COMFY_NOT_READY = 'COMFY_WORKFLOW_NOT_READY'
@@ -71,4 +72,24 @@ export async function refreshComfySnapshot(
   const changed = JSON.stringify(old ?? null) !== JSON.stringify(snapshot)
   if (!changed) return { json: resolvedParametersJson, changed: false }
   return { json: JSON.stringify({ ...parsed, comfy: snapshot }), changed }
+}
+
+/**
+ * Readable Korean reason for a `COMFY_WORKFLOW_NOT_READY:` error (queue
+ * banner). Other messages are returned as they are.
+ */
+export function describeNotReady(message: string): string {
+  const prefix = `${COMFY_NOT_READY}:`
+  if (!message.startsWith(prefix)) return message
+  let issues: Array<WorkflowIssue> = []
+  try {
+    const parsed: unknown = JSON.parse(message.slice(prefix.length))
+    if (Array.isArray(parsed)) issues = parsed as Array<WorkflowIssue>
+  } catch {
+    // keep the empty list
+  }
+  const lines = describeIssues(issues)
+  return lines.length
+    ? `워크플로를 실행할 수 없어요: ${lines.join(', ')}`
+    : '워크플로를 실행할 수 없어요'
 }

@@ -247,3 +247,34 @@ export function checkWorkflow(
       : 'ok'
   return result(status, [...missing, ...bad], rest)
 }
+
+/** One Korean line per issue (spec §2.3 wording); save issues collapse to one. */
+function issueLine(i: WorkflowIssue): string {
+  switch (i.code) {
+    case 'noInput':
+      return '87 입력 노드 없음'
+    case 'multipleInputs':
+      return '87 입력 노드가 2개 이상'
+    case 'noOutput':
+      return '87 출력 노드 없음'
+    case 'notSaved':
+    case 'staleSave':
+      return 'ComfyUI에서 열어 저장해 주세요'
+    case 'missingNode':
+      return `ComfyUI에 없는 노드: ${i.nodeType ?? '?'} (노드 #${i.nodeId ?? '?'})`
+    case 'badValue':
+      return `없는 값: ${i.nodeType ?? '?'} #${i.nodeId ?? '?'} ${i.input ?? '?'} = ${i.value ?? ''}`
+    case 'missingFile':
+      return '파일 없음'
+  }
+}
+
+/** Human-readable issue lines: duplicates removed, at most `max` + "외 N개". */
+export function describeIssues(
+  issues: ReadonlyArray<WorkflowIssue>,
+  max = 5,
+): Array<string> {
+  const lines = [...new Set(issues.map(issueLine))]
+  if (lines.length <= max) return lines
+  return [...lines.slice(0, max), `외 ${lines.length - max}개`]
+}

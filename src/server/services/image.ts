@@ -26,9 +26,14 @@ export function saveImage(
   jobId: number,
   seed: number,
   imageData: Uint8Array,
+  /** ComfyUI: index within one run (several images share seed + ms) */
+  suffix?: number,
 ): { filePath: string; thumbnailPath: string } {
   const timestamp = Date.now()
-  const filename = `${jobId}_${seed}_${timestamp}.png`
+  const filename =
+    suffix === undefined
+      ? `${jobId}_${seed}_${timestamp}.png`
+      : `${jobId}_${seed}_${timestamp}_${suffix}.png`
 
   const subdir = projectId != null ? String(projectId) : 'quick'
   const filePath = join(IMAGES_DIR, subdir, filename)

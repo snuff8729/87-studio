@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   checkWorkflow,
   connectedPins,
+  describeIssues,
   findInputNode,
   outputNodeIds,
 } from '../comfy-workflow-check'
@@ -186,5 +187,52 @@ describe('api helpers', () => {
     expect(connectedPins(api(), '1')).toContain('combined_prompt')
     expect(connectedPins(api(), '1')).not.toContain('prompt')
     expect(connectedPins(api(), '10')).toEqual([])
+  })
+})
+
+describe('describeIssues', () => {
+  it('Korean lines per spec §2.3', () => {
+    expect(
+      describeIssues([
+        { code: 'noInput' },
+        { code: 'noOutput' },
+        { code: 'missingNode', nodeId: '12', nodeType: 'Foo' },
+        {
+          code: 'badValue',
+          nodeId: '7',
+          nodeType: 'LoraLoader',
+          input: 'lora_name',
+          value: 'foo.safetensors',
+        },
+        { code: 'missingFile' },
+      ]),
+    ).toEqual([
+      '87 입력 노드 없음',
+      '87 출력 노드 없음',
+      'ComfyUI에 없는 노드: Foo (노드 #12)',
+      '없는 값: LoraLoader #7 lora_name = foo.safetensors',
+      '파일 없음',
+    ])
+  })
+
+  it('save issues collapse to one line; multiple inputs', () => {
+    expect(
+      describeIssues([
+        { code: 'notSaved' },
+        { code: 'staleSave' },
+        { code: 'multipleInputs' },
+      ]),
+    ).toEqual(['ComfyUI에서 열어 저장해 주세요', '87 입력 노드가 2개 이상'])
+  })
+
+  it('at most 5 lines + "외 N개"', () => {
+    const issues = Array.from({ length: 8 }, (_, i) => ({
+      code: 'missingNode' as const,
+      nodeId: String(i),
+      nodeType: `N${i}`,
+    }))
+    const lines = describeIssues(issues)
+    expect(lines).toHaveLength(6)
+    expect(lines[5]).toBe('외 3개')
   })
 })
