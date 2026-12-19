@@ -139,7 +139,9 @@ class Studio87Lora:
     (name = path relative to the ComfyUI loras folder, as in LoraLoader)."""
 
     def __init__(self):
-        self.cache = {}  # full path -> loaded LoRA state dict
+        # (full path, mtime) -> loaded LoRA state dict; only the LoRAs of the
+        # last run are kept, and a replaced file (new mtime) is loaded again
+        self.cache = {}
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -160,19 +162,28 @@ class Studio87Lora:
     DESCRIPTION = "Applies the LoRAs sent by 87 Studio (one strength for model and clip)."
 
     def run(self, model, loras, clip=None):
+        used = {}
         for name, strength in _lora_list(loras):
             if strength == 0:
                 continue
             path = folder_paths.get_full_path("loras", name)
             if path is None:
                 raise FileNotFoundError(f"LoRA not found: {name}")
-            lora = self.cache.get(path)
+            try:
+                key = (path, os.path.getmtime(path))
+            except OSError:
+                raise FileNotFoundError(f"LoRA not found: {name}")
+            lora = used.get(key)
+            if lora is None:
+                lora = self.cache.get(key)
             if lora is None:
                 lora = comfy.utils.load_torch_file(path, safe_load=True)
-                self.cache[path] = lora
+            used[key] = lora
             model, clip = comfy.sd.load_lora_for_models(
                 model, clip, lora, strength, strength if clip is not None else 0
             )
+        # evict LoRAs this run did not use (and older versions of replaced files)
+        self.cache = used
         return (model, clip)
 
 

@@ -9,12 +9,13 @@ export function useDebouncedSave(delay = 800) {
   const fnRef = useRef<(() => unknown) | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
-  const flush = useCallback(() => {
+  /** Runs the pending save now; returns its result (await it before rereading). */
+  const flush = useCallback((): unknown => {
     if (timerRef.current) clearTimeout(timerRef.current)
     timerRef.current = undefined
     const fn = fnRef.current
     fnRef.current = null
-    fn?.()
+    return fn?.()
   }, [])
 
   const schedule = useCallback(
@@ -34,7 +35,12 @@ export function useDebouncedSave(delay = 800) {
 
   const isPending = useCallback(() => fnRef.current !== null, [])
 
-  useEffect(() => flush, [flush])
+  useEffect(
+    () => () => {
+      void flush()
+    },
+    [flush],
+  )
 
   // Tab close / background: don't lose a pending edit
   useEffect(() => {

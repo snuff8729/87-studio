@@ -50,6 +50,15 @@ describe('buildQuickPromptInput', () => {
     })
     expect(out.globalAxisValues).toEqual({ '1': 2 })
   })
+  it('sends own LoRAs even when linked (server decides)', () => {
+    const loras = [{ name: 'a.safetensors', strength: 1, triggers: [] }]
+    const out = buildQuickPromptInput({
+      generalPrompt: 'g',
+      negativePrompt: 'ng',
+      characters: [{ ...base, libraryCharacterId: 5, loras }],
+    })
+    expect(out.characters[0]).toMatchObject({ libraryCharacterId: 5, loras })
+  })
 })
 
 describe('setAxisValue', () => {

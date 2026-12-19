@@ -192,6 +192,14 @@ function importedPosition(metadata: NAIMetadata, index: number): PositionSpec {
   return normalizePositionSpec({ mode: 'fixed', x: center.x, y: center.y })
 }
 
+function studio87Name(metadata: NAIMetadata, i: number): string | undefined {
+  const p = metadata.studio87?.prompts as
+    | { characterPrompts?: Array<{ name?: unknown } | null> }
+    | undefined
+  const name = p?.characterPrompts?.[i]?.name
+  return typeof name === 'string' && name ? name : undefined
+}
+
 export function naiMetadataToPrompts(metadata: NAIMetadata): NaiImportPrompts {
   const captions = metadata.v4_prompt?.caption?.char_captions ?? []
   const negCaptions = metadata.v4_negative_prompt?.caption?.char_captions ?? []
@@ -200,7 +208,8 @@ export function naiMetadataToPrompts(metadata: NAIMetadata): NaiImportPrompts {
       metadata.v4_prompt?.caption?.base_caption || metadata.prompt || '',
     negativePrompt: metadata.negativePrompt ?? '',
     characters: captions.map((cc, i) => ({
-      name: `Character ${i + 1}`,
+      // 87 Studio ComfyUI image: the names from its `87studio` chunk
+      name: studio87Name(metadata, i) ?? `Character ${i + 1}`,
       prompt: cc.char_caption,
       negative: negCaptions[i]?.char_caption ?? '',
       position: importedPosition(metadata, i),

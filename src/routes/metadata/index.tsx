@@ -445,12 +445,8 @@ function Studio87Info({
   info: NonNullable<NAIMetadata['studio87']>
 }) {
   const { t } = useTranslation()
-  const prompts = (info.prompts ?? {}) as Record<string, unknown>
-  const general =
-    typeof prompts.generalPrompt === 'string' ? prompts.generalPrompt : ''
-  const chars = Array.isArray(prompts.characterPrompts)
-    ? (prompts.characterPrompts as Array<Record<string, unknown>>)
-    : []
+  // its prompts are already the Prompt / Characters tabs' source
+  // (`applyStudio87Prompts`), so only engine, workflow and LoRAs here
   const comfy = (info.comfy ?? {}) as Record<string, unknown>
   const workflow =
     typeof comfy.workflowName === 'string' ? comfy.workflowName : ''
@@ -468,19 +464,6 @@ function Studio87Info({
           </span>
         )}
       </div>
-      {general && (
-        <PromptBlock label={t('metadata.positive')} text={general} />
-      )}
-      {chars.map((c, i) =>
-        typeof c.prompt === 'string' && c.prompt ? (
-          <PromptBlock
-            key={i}
-            label={`${t('loras.info.characterPrompts')} · ${typeof c.name === 'string' && c.name ? c.name : i + 1}`}
-            text={c.prompt}
-            maxHeight="max-h-40"
-          />
-        ) : null,
-      )}
       <AppliedLorasList loras={loras} />
     </div>
   )

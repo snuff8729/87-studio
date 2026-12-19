@@ -11,7 +11,9 @@ import {
   parseLoras,
   prependTriggers,
   sanitizeLoras,
+  stripPickMarkers,
   stripStyleMarkers,
+  stripWildcardOptionMarkers,
 } from '../loras'
 import type { LoraEntry } from '../loras'
 
@@ -69,6 +71,19 @@ describe('style markers', () => {
     expect(stripStyleMarkers('@{sl:1}, b')).toBe('b')
     expect(stripStyleMarkers('a, @{sl:1}')).toBe('a')
     expect(stripStyleMarkers('no markers, , here')).toBe('no markers, , here')
+  })
+  it('strips markers from stored wildcard picks and options', () => {
+    expect(
+      stripPickMarkers([
+        { bundle: 'w', mode: 'random', option: '@{sl:2}soft, pastel', index: 1 },
+      ]),
+    ).toEqual([{ bundle: 'w', mode: 'random', option: 'soft, pastel', index: 1 }])
+    expect(
+      stripWildcardOptionMarkers([
+        { id: 1, options: ['a', '@{sl:2}b, c', 'x, @{sl:3}'] },
+      ]),
+    ).toEqual([{ id: 1, options: ['a', 'b, c', 'x'] }])
+    expect(stripWildcardOptionMarkers(undefined)).toBeUndefined()
   })
 })
 

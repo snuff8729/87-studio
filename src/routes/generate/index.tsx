@@ -1,4 +1,5 @@
 import { Link, createFileRoute, useRouter } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -44,7 +45,8 @@ import { ImageViewer } from '@/components/quick-generate/image-viewer'
 import { HistoryStrip } from '@/components/quick-generate/history-strip'
 import { ImportMetadataDialog } from '@/components/quick-generate/import-metadata-dialog'
 import { useTranslation } from '@/lib/i18n'
-import { usePromptStyle } from '@/lib/use-bundles'
+import { usePromptStyle, usePromptStyleHasLoras } from '@/lib/use-bundles'
+import { getLibrary } from '@/server/functions/library'
 import { duplicateName, moveItem, nextCharacterName } from '@/lib/characters'
 import { parseMetadataFromFile } from '@/lib/nai-metadata'
 import { mergeImportedParameters } from '@/lib/nai-import'
@@ -136,10 +138,29 @@ function QuickGeneratePage() {
   // ── State ──
   const [state, setState] = useState<QuickGenerateState>(loadState)
   const promptStyle = usePromptStyle(state.generalPrompt)
-  // Character LoRAs (no-87-LoRA-node warning in Params)
-  const quickHasOtherLoras = state.characters.some(
-    (c) => (c.libraryCharacterId ?? null) === null && (c.loras ?? []).length > 0,
+  // Character / style-bundle LoRAs (no-87-LoRA-node warning in Params)
+  const anyLinked = state.characters.some(
+    (c) => (c.libraryCharacterId ?? null) !== null,
   )
+  const { data: library } = useQuery({
+    queryKey: ['library', null],
+    queryFn: () => getLibrary({ data: { projectId: null } }),
+    enabled: anyLinked,
+  })
+  const styleHasLoras = usePromptStyleHasLoras(state.generalPrompt)
+  const quickHasOtherLoras =
+    styleHasLoras ||
+    state.characters.some((c) => {
+      const libId = c.libraryCharacterId ?? null
+      const libChar =
+        libId !== null
+          ? library?.characters.find((x) => x.id === libId)
+          : undefined
+      // a deleted library character → own LoRAs apply again
+      if (libId !== null && (!library || libChar))
+        return (libChar?.loras?.length ?? 0) > 0
+      return (c.loras ?? []).length > 0
+    })
   const [generating, setGenerating] = useState(false)
   const [mobilePane, setMobilePane] = useState<MobilePane>('edit')
 

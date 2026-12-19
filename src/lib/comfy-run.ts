@@ -104,6 +104,12 @@ export function comfyNumericValues(p: Record<string, unknown>): {
   }
 }
 
+/** The runnable prompt has a 87 LoRA node (no node → LoRAs are not applied). */
+export function apiHasLoraNode(api: ApiPrompt | undefined | null): boolean {
+  if (!api) return false
+  return Object.values(api).some((n) => n?.class_type === LORA_CLASS)
+}
+
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v))
 }

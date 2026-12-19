@@ -17,15 +17,20 @@
 //      iTXt `parameters` (`<lora:…>`) + `87studio` read from the file
 //   3. Quick Generate: sequential wildcard of two style bundles with
 //      different LoRAs × 2 → each image gets only its option's LoRA + keyword
+//      (no @{sl:N} marker in metadata wildcards / options)
 //   4. engine NovelAI → 1 image: no keywords / markers in the prompt, no
 //      metadata.loras / image_loras, LoRA sections show "ComfyUI 엔진에서만
 //      적용돼요"
 //   5. workflow without the 87 LoRA node → amber warning, Generate allowed
+//      (also from library character / style bundle LoRAs only); generating
+//      with it sends no keywords and records no LoRAs (metadata, image_loras, PNG)
 //   6. image detail LoRA list + source badges, gallery `?lora=` count + chip,
 //      Save as bundle LoRA checklist (no character LoRA)
+//      + ＋ Filter → 로라 (search, pick → ?lora=)
 //   7. scene template editor: LoRA added → applied to the project → the new
 //      project scene carries it
-//   8. screenshots 390: /loras, scene LoRA section (+ 1440 shots)
+//   8. screenshots 390: /loras, scene LoRA section, open sections + image grid
+//      scroll above the footer (+ 1440 shots)
 //
 // Re-runnable on the same data: names carry no run tag, the LoRA state of the
 // smoke project / library character / bundles is reset first (DB writes).
@@ -887,6 +892,35 @@ check(
   (await page.locator('[data-filter-chip="lora"]').innerText()).includes(HANZI_DISPLAY),
   'gallery: LoRA chip with the display name',
 )
+// ＋ Filter → 로라: search + pick → ?lora=
+await open('/gallery')
+await page.locator('[data-gallery-grid]').waitFor({ timeout: 10000 })
+await page.locator('[data-add-filter]').click()
+await page.locator('[data-filter-option="lora"]').click()
+const loraFilterDlg = page.locator('[data-lora-filter-dialog]')
+await loraFilterDlg.waitFor({ timeout: 8000 })
+await loraFilterDlg.locator('input').fill('crosscore')
+await sleep(300)
+const crossOpt = loraFilterDlg.locator(`[data-lora-filter-option=${av(CROSS)}]`)
+check(
+  (await crossOpt.count()) === 1 &&
+    (await loraFilterDlg.locator(`[data-lora-filter-option=${av(BIBI)}]`).count()) === 0,
+  '＋ Filter → 로라: search narrows the LoRA list',
+)
+await shot('gallery-lora-filter-1440')
+await crossOpt.click()
+await until(
+  () => new URL(page.url()).searchParams.get('lora') === CROSS,
+  6000,
+  'lora filter in the URL',
+)
+await sleep(800)
+check(
+  new URL(page.url()).searchParams.get('lora') === CROSS &&
+    (await page.locator('[data-gallery-grid] a[href^="/gallery/"]').count()) ===
+      q1('select count(*) c from image_loras where lora_name = ?', CROSS).c,
+  '＋ Filter → 로라: picking sets ?lora= and filters the grid',
+)
 
 // ── 5. workflow without the 87 LoRA node → warning, Generate allowed ──
 await open(`/workspace/${projectId}?scene=${sceneA.id}`)
@@ -904,6 +938,50 @@ check(
   'Params: Generate still allowed',
 )
 await shot('params-no-lora-node-1440')
+// generating with it: no keywords, no LoRAs recorded (like before LoRAs)
+{
+  await setCounts([1, 0])
+  const g = await generateAndWait('no LoRA node scene A')
+  const img = g.batch ? imagesOfBatch(g.batch.id)[0] : null
+  const meta = json(img?.metadata) ?? {}
+  const body = g.bodies.find((x) => x.promptId === meta.comfy?.promptId)?.body?.prompt
+  const input = body?.['1']?.inputs ?? {}
+  const sentChars = json(input.characters) ?? []
+  check(
+    !!img &&
+      input.prompt === 'blender render, 2girls, cafe' &&
+      !sentChars.some((c) => /bibi25d/.test(c.prompt ?? '')),
+    `no 87 LoRA node: no keywords sent ("${input.prompt}")`,
+  )
+  const png = img ? pngTexts(logicalToDisk(img.file_path)) : {}
+  check(
+    (meta.loras ?? []).length === 0 &&
+      imageLoraRows(img?.id ?? -1).length === 0 &&
+      !(png.parameters ?? '').includes('<lora:') &&
+      !JSON.stringify(meta).includes('@{sl:'),
+    'no 87 LoRA node: no metadata.loras, no image_loras, no <lora:…> in the PNG',
+  )
+}
+// the warning also counts library character + style bundle LoRAs
+{
+  const saved = q1('select parameters from projects where id = ?', projectId).parameters
+  const savedScene = q1('select loras from project_scenes where id = ?', sceneA.id).loras
+  const p = json(saved)
+  delete p.loras
+  run('update projects set parameters = ? where id = ?', JSON.stringify(p), projectId)
+  run(`update project_scenes set loras = '[]' where id = ?`, sceneA.id)
+  await open(`/workspace/${projectId}?scene=${sceneA.id}`)
+  await tabs.nth(3).click()
+  check(
+    !!(await until(async () => (await noNode.count()) === 1, 8000, 'warning from other LoRAs')),
+    'Params: no-node warning also for library character / style bundle LoRAs only',
+  )
+  run('update projects set parameters = ? where id = ?', saved, projectId)
+  run('update project_scenes set loras = ? where id = ?', savedScene, sceneA.id)
+  await open(`/workspace/${projectId}?scene=${sceneA.id}`)
+  await tabs.nth(3).click()
+  await page.getByTestId('engine-seg').waitFor({ timeout: 10000 })
+}
 
 // ── 4. engine NovelAI → no LoRAs, no keywords ──
 await page.getByTestId('engine-seg').locator('[data-segment="nai"]').click()
@@ -1003,6 +1081,16 @@ await quickBtn.waitFor({ timeout: 15000 })
     per[0]?.m.loras?.[0]?.bundle === 'ls-blender' && per[1]?.m.loras?.[0]?.bundle === 'ls-cross',
     'quick wildcard: metadata.loras name the picked style bundle',
   )
+  check(
+    per.length === 2 &&
+      per.every(
+        (p) =>
+          (p.m.wildcards ?? []).length === 1 &&
+          !JSON.stringify(p.m).includes('@{sl:'),
+      ) &&
+      per[0].m.wildcards[0].option === 'blender render',
+    `quick wildcard: no @{sl:N} marker in metadata wildcards / options ("${per[0]?.m.wildcards?.[0]?.option}")`,
+  )
 }
 
 // ── 7. scene template LoRA → applied project scene ──
@@ -1066,7 +1154,7 @@ await mScene.waitFor({ timeout: 10000 })
 const mToggle = mScene.locator('> button[aria-expanded]')
 if ((await mToggle.getAttribute('aria-expanded')) === 'false') await mToggle.click()
 // at 390 the open scene sections (cast, parts, placeholders, LoRAs) are
-// taller than the result panel: bring the LoRA section into view
+// taller than the result panel: they scroll together with the image grid
 await mScene.evaluate((el) => el.scrollIntoView({ block: 'start' }))
 await sleep(300)
 check(
@@ -1074,6 +1162,31 @@ check(
   '390: scene LoRA section shows the scene LoRA',
 )
 await shot('scene-section-390', m)
+{
+  const r = await m.evaluate(() => {
+    const s = [...document.querySelectorAll('[data-scene-scroll]')].find(
+      (el) => el.getClientRects().length > 0,
+    )
+    if (!s) return null
+    s.scrollTop = s.scrollHeight
+    const box = s.getBoundingClientRect()
+    const last = s.lastElementChild?.getBoundingClientRect()
+    const footer = [...document.querySelectorAll('[data-onboarding="generation-controls"]')]
+      .map((el) => el.getBoundingClientRect())
+      .find((b) => b.height > 0)
+    return {
+      scrolls: getComputedStyle(s).overflowY === 'auto' && s.scrollHeight > s.clientHeight,
+      lastInside: !!last && last.bottom <= box.bottom + 1,
+      aboveFooter: !footer || box.bottom <= footer.top + 1,
+    }
+  })
+  await sleep(300)
+  check(
+    !!r && r.scrolls && r.lastInside && r.aboveFooter,
+    `390: open scene sections + image grid scroll above the footer (${JSON.stringify(r)})`,
+  )
+  await shot('scene-scrolled-390', m)
+}
 
 await browser.close()
 db.close()

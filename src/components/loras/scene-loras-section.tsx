@@ -97,7 +97,7 @@ export function SceneLorasSection({
     <section
       className={cn(
         'flex shrink-0 flex-col border-b',
-        open && 'max-h-[min(40%,26rem)]',
+        open && 'md:max-h-[min(40%,26rem)]',
       )}
       data-scene-loras
     >

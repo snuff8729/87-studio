@@ -265,6 +265,38 @@ describe('naiMetadataToParams', () => {
     ])
   })
 
+  it('87 Studio ComfyUI image: prompts and names from the 87studio chunk', () => {
+    const prompts = naiMetadataToPrompts({
+      prompt: 'sd text',
+      studio87: {
+        prompts: {
+          generalPrompt: 'g',
+          negativePrompt: 'n',
+          characterPrompts: [{ name: 'Alice', prompt: 'a', negative: 'an' }],
+        },
+      },
+      v4_prompt: {
+        caption: {
+          base_caption: 'g',
+          char_captions: [{ char_caption: 'a', centers: [{ x: 0.5, y: 0.5 }] }],
+        },
+        use_coords: false,
+      },
+      v4_negative_prompt: {
+        caption: {
+          base_caption: 'n',
+          char_captions: [{ char_caption: 'an', centers: [{ x: 0.5, y: 0.5 }] }],
+        },
+      },
+      negativePrompt: 'n',
+    })
+    expect(prompts.characters[0]).toMatchObject({
+      name: 'Alice',
+      prompt: 'a',
+      negative: 'an',
+    })
+  })
+
   it('imports caption centers as Fixed positions only when use_coords is true', async () => {
     const md = await parseNAIMetadata(
       naiPng('NovelAI Diffusion V4.5 4BDE2A90', {

@@ -41,7 +41,8 @@ describe('addPngTextChunks', () => {
     expect(list.every((c) => c.crcOk)).toBe(true)
     const meta = await parseNAIMetadata(out)
     expect(meta?.studio87).toEqual(info)
-    expect(meta?.prompt).toBe('소녀, 1girl <lora:x:0.8>')
+    // the 87studio prompts win over the A1111 text (no <lora:…>)
+    expect(meta?.prompt).toBe('소녀, 1girl')
   })
 
   it('returns non-PNG input unchanged', () => {

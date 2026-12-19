@@ -4,6 +4,7 @@ import {
   useNavigate,
   useRouter,
 } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -97,7 +98,8 @@ import {
   toastComfyNotReady,
   useComfyGenerateBlock,
 } from '@/components/comfy/comfy-generate'
-import { usePromptStyle } from '@/lib/use-bundles'
+import { usePromptStyle, usePromptStyleHasLoras } from '@/lib/use-bundles'
+import { getLibrary } from '@/server/functions/library'
 import { ScenePackDialog } from '@/components/workspace/scene-pack-dialog'
 import { ImportDialog } from '@/components/workspace/import-dialog'
 import { GenerationProgress } from '@/components/workspace/generation-progress'
@@ -498,15 +500,28 @@ function WorkspacePage() {
     () => sanitizeLoras(params.loras),
     [params.loras],
   )
-  // Scene / character LoRAs exist (Params: no-87-LoRA-node warning)
+  // Same query as the Chars tab (library character LoRAs for linked slots)
+  const { data: library } = useQuery({
+    queryKey: ['library', projectId],
+    queryFn: () => getLibrary({ data: { projectId } }),
+  })
+  const styleHasLoras = usePromptStyleHasLoras(generalPrompt)
+  // Scene / character / style-bundle LoRAs exist (Params: no-87-LoRA-node warning)
   const hasOtherLoras = useMemo(
     () =>
+      styleHasLoras ||
       allScenes.some((s) => parseLoras(s.loras).length > 0) ||
-      data.characters.some(
-        (c) =>
-          c.libraryCharacterId == null && parseLoras(c.loras).length > 0,
-      ),
-    [allScenes, data.characters],
+      data.characters.some((c) => {
+        const libChar =
+          c.libraryCharacterId != null
+            ? library?.characters.find((x) => x.id === c.libraryCharacterId)
+            : undefined
+        // a deleted library character → the slot's own LoRAs apply again
+        if (c.libraryCharacterId != null && (!library || libChar))
+          return (libChar?.loras?.length ?? 0) > 0
+        return parseLoras(c.loras).length > 0
+      }),
+    [styleHasLoras, allScenes, data.characters, library],
   )
 
   // ── Character overrides (for the selected scene's placeholder editor) ──

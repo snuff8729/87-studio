@@ -147,6 +147,23 @@ export function stripStyleMarkers(text: string): string {
   return replaceMarkers(text, () => '')
 }
 
+/** Stored wildcard picks without style markers in `option` (image metadata). */
+export function stripPickMarkers<T extends { option: string }>(
+  picks: Array<T>,
+): Array<T> {
+  return picks.map((p) => ({ ...p, option: stripStyleMarkers(p.option) }))
+}
+
+/** Wildcard entries without style markers in their options (image metadata). */
+export function stripWildcardOptionMarkers<
+  T extends { options: Array<string> },
+>(wildcards: Array<T> | undefined): Array<T> | undefined {
+  return wildcards?.map((w) => ({
+    ...w,
+    options: w.options.map(stripStyleMarkers),
+  }))
+}
+
 // ─── Triggers ──────────────────────────────────────────────────────────────
 
 const tokenKey = (s: string) => s.trim().toLowerCase()

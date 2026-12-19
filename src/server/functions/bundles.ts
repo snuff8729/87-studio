@@ -77,11 +77,16 @@ export const listBundleNames = createServerFn({ method: 'GET' }).handler(
         wildcardMode: promptBundles.wildcardMode,
         negative: promptBundles.negative,
         styleParams: promptBundles.styleParams,
+        loras: promptBundles.loras,
       })
       .from(promptBundles)
       .orderBy(asc(promptBundles.name))
       .all()
-      .map((b) => ({ ...b, styleParams: parseStyleParams(b.styleParams) }))
+      .map((b) => ({
+        ...b,
+        styleParams: parseStyleParams(b.styleParams),
+        loras: b.kind === 'style' ? parseLoras(b.loras) : [],
+      }))
   },
 )
 

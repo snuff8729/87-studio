@@ -131,6 +131,9 @@ r = {}
 r["empty"] = list(n.run("M", "")) == ["M", None]
 r["bad_json"] = list(n.run("M", "{oops", clip="C")) == ["M", "C"]
 r["zero_skipped"] = list(n.run("M", json.dumps([{"name": "nope.safetensors", "strength": 0}]))) == ["M", None]
+n.cache = {("stale.safetensors", 0): "x"}
+n.run("M", "[]")
+r["cache_evicted"] = n.cache == {}
 try:
     n.run("M", json.dumps([{"name": "studio87-missing.safetensors", "strength": 0.8}]))
     r["missing"] = "no error"
@@ -139,13 +142,14 @@ except FileNotFoundError as e:
 print("RESULT " + json.dumps(r))
 `
   const { spawnSync } = await import('node:child_process')
-  const res = spawnSync(py, ['-I', '-c', code], { cwd: path.join(ROOT, 'ComfyUI'), encoding: 'utf8', timeout: 180000 })
+  const res = spawnSync(py, ['-I', '-B', '-c', code], { cwd: path.join(ROOT, 'ComfyUI'), encoding: 'utf8', timeout: 180000 })
   const line = (res.stdout ?? '').split(/\r?\n/).find((l) => l.startsWith('RESULT '))
   if (!line) return check(false, `direct run failed: ${(res.stderr ?? '').slice(-800)}`)
   const r = JSON.parse(line.slice(7))
   check(r.empty === true, 'run(loras="") passes model through, clip None')
   check(r.bad_json === true, 'run(invalid JSON) passes model + clip through')
   check(r.zero_skipped === true, 'strength 0 is skipped (no lookup)')
+  check(r.cache_evicted === true, 'LoRAs not used by the last run are evicted from the cache')
   check(r.missing === 'LoRA not found: studio87-missing.safetensors', `missing LoRA error = ${r.missing}`)
 }
 

@@ -54,9 +54,9 @@ export function buildQuickPromptInput(state: {
         outfit: c.outfit ?? [],
         axisValues: c.axisValues ?? {},
       }),
-      // Linked characters use the library character's LoRAs (server side)
-      ...((c.libraryCharacterId ?? null) === null &&
-        (c.loras ?? []).length > 0 && { loras: c.loras }),
+      // Always sent: the server uses the linked library character's LoRAs
+      // while it exists, these when it was deleted (or not linked)
+      ...((c.loras ?? []).length > 0 && { loras: c.loras }),
     })),
     ...(quickLoras.length > 0 && { loras: quickLoras }),
     // Global axes only matter when a character uses parts

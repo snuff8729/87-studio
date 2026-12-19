@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  apiHasLoraNode,
   buildCharacterList,
   buildComfyImageMeta,
   buildRunPrompt,
@@ -438,6 +439,11 @@ describe('buildRunPrompt — 87 LoRA nodes', () => {
     const { prompt } = buildRunPrompt(withLoras(), values(), 0, seq(0.5))
     expect(prompt['90'].inputs.loras).toBe('[]')
     expect(prompt['91'].inputs.loras).toBe('[]')
+  })
+  it('apiHasLoraNode', () => {
+    expect(apiHasLoraNode(withLoras().api)).toBe(true)
+    expect(apiHasLoraNode(snap().api)).toBe(false)
+    expect(apiHasLoraNode(undefined)).toBe(false)
   })
 })
 

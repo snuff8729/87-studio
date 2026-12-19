@@ -167,8 +167,9 @@ export function LoraDetail({ name }: { name: string }) {
   }
 
   async function reread() {
-    saver.flush()
     setRereading(true)
+    // the pending keyword edit must be saved before the reread merges with it
+    await saver.flush()
     try {
       const r = await rereadLoraMeta({ data: { name } })
       setTriggers(r.triggers)

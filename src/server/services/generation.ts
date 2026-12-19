@@ -33,6 +33,7 @@ import type { WildcardPick } from '@/lib/wildcard'
 import type { ComfySnapshot, Studio87Values } from '@/lib/comfy-types'
 import type { AppliedLora } from '@/lib/loras'
 import {
+  apiHasLoraNode,
   buildCharacterList,
   buildComfyImageMeta,
   comfyNumericValues,
@@ -43,7 +44,9 @@ import { refreshedPendingParams } from '@/lib/comfy-sync'
 import {
   applyLorasToImage,
   buildA1111Parameters,
+  stripPickMarkers,
   stripStyleMarkers,
+  stripWildcardOptionMarkers,
 } from '@/lib/loras'
 import { addPngTextChunks } from '@/lib/png-text'
 import {
@@ -776,6 +779,16 @@ async function processJob(jobId: number) {
 
     const jobPrompts: ResolvedPrompts = JSON.parse(job.resolvedPrompts)
     const resolvedParameters = JSON.parse(job.resolvedParameters)
+    // LoRAs (and their keywords) only when the workflow has a 87 LoRA node;
+    // without one the job runs like before LoRAs existed (markers removed)
+    const applyLoras =
+      isComfy && apiHasLoraNode(resolvedParameters.comfy?.api)
+    if (isComfy && !applyLoras && jobHasLoras(jobPrompts)) {
+      log.warn('job.noLoraNode', 'Workflow has no 87 LoRA node; LoRAs skipped', {
+        jobId,
+        workflow: resolvedParameters.comfy?.name,
+      })
+    }
     const totalCount = job.totalCount ?? 1
 
     // Prepare reference data (once per job, reused for all images)
@@ -894,10 +907,11 @@ async function processJob(jobId: number) {
           }
         : pickedPrompts
       // LoRAs: ComfyUI gets keywords + the merged list; NAI only loses the
-      // style markers (old jobs have no LoRA fields → nothing to apply)
+      // style markers (old jobs have no LoRA fields → nothing to apply); a
+      // workflow without a 87 LoRA node is treated like NAI here
       const { prompts: resolvedPrompts, loras: appliedLoras } = applyImageLoras(
         styledPrompts,
-        isComfy,
+        applyLoras,
       )
       const {
         styleFollow,
@@ -993,7 +1007,7 @@ async function processJob(jobId: number) {
             prompts: resolvedPrompts,
             parameters: savedParameters,
             ...(wildcardPicks.length > 0 && {
-              wildcards: toStoredPicks(wildcardPicks),
+              wildcards: stripPickMarkers(toStoredPicks(wildcardPicks)),
             }),
             ...(imageStyle && {
               style: { bundle: imageStyle.name, applied: styled.applied },
@@ -1194,7 +1208,7 @@ async function runComfyImage(args: {
     controlValues: result.controlValues,
     prompts,
     positions,
-    wildcards: toStoredPicks(args.wildcardPicks),
+    wildcards: stripPickMarkers(toStoredPicks(args.wildcardPicks)),
     style: args.style ? { bundle: args.style.name, applied } : undefined,
     loras: args.loras,
   })
@@ -1302,6 +1316,16 @@ function joinPrompts(base: string, chars: Array<string>): string {
     .join(', ')
 }
 
+/** The job has any LoRA rows (project, scene, characters, style bundles). */
+function jobHasLoras(p: ResolvedPrompts): boolean {
+  return (
+    (p.loras?.project?.length ?? 0) > 0 ||
+    (p.loras?.scene?.length ?? 0) > 0 ||
+    p.characterPrompts.some((c) => (c.loras?.length ?? 0) > 0) ||
+    Object.values(p.styleLoras ?? {}).some((s) => s.loras.length > 0)
+  )
+}
+
 /**
  * Per-image LoRAs (after the wildcard pick): keywords/markers applied to the
  * texts, negatives cleared of markers, LoRA config fields dropped from the
@@ -1328,6 +1352,10 @@ function applyImageLoras(
   return {
     prompts: {
       ...rest,
+      // options of picked style bundles carry `@{sl:N}` markers
+      ...(rest.wildcards && {
+        wildcards: stripWildcardOptionMarkers(rest.wildcards),
+      }),
       generalPrompt: applied.general,
       negativePrompt: stripStyleMarkers(prompts.negativePrompt),
       characterPrompts: prompts.characterPrompts.map((c, k) => {
