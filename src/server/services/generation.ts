@@ -30,7 +30,11 @@ import type { ResolvedPositions } from '@/lib/character-positions'
 import type { StyleFollowKey, StyleInfo } from '@/lib/style-bundles'
 import type { WildcardPick } from '@/lib/wildcard'
 import type { ComfySnapshot, Studio87Values } from '@/lib/comfy-types'
-import { buildCharacterList, buildComfyImageMeta } from '@/lib/comfy-run'
+import {
+  buildCharacterList,
+  buildComfyImageMeta,
+  comfyNumericValues,
+} from '@/lib/comfy-run'
 import { naiSamplerToComfy, naiSchedulerToComfy } from '@/lib/comfy-samplers'
 import {
   AI_POSITION,
@@ -1070,11 +1074,8 @@ async function runComfyImage(args: {
     negative: prompts.negativePrompt,
     characters: buildCharacterList(prompts.characterPrompts, positions),
     seed: num(p.seed) ?? Math.floor(Math.random() * 2 ** 32),
-    width: num(p.width) ?? 832,
-    height: num(p.height) ?? 1216,
-    steps: num(p.steps),
-    cfg: num(p.scale),
-    cfgRescale: num(p.cfgRescale),
+    // unset → the defaults the Params form shows (what you see is sent)
+    ...comfyNumericValues(p),
     sampler,
     scheduler,
   }

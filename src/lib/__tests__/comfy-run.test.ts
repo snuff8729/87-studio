@@ -5,6 +5,7 @@ import {
   buildCharacterList,
   buildComfyImageMeta,
   buildRunPrompt,
+  comfyNumericValues,
   sentPromptsOf,
 } from '../comfy-run'
 import type { ComfySnapshot, Studio87Values } from '../comfy-types'
@@ -306,5 +307,37 @@ describe('buildComfyImageMeta', () => {
     expect(meta.characterPositions).toEqual(positions)
     expect(meta.wildcards).toEqual(wildcards)
     expect(meta.style).toEqual(style)
+  })
+})
+
+describe('comfyNumericValues', () => {
+  it('unset values fall back to the Params form defaults', () => {
+    expect(comfyNumericValues({})).toEqual({
+      width: 832,
+      height: 1216,
+      steps: 28,
+      cfg: 5,
+      cfgRescale: 0,
+    })
+  })
+
+  it('uses set values (scale → cfg), ignores non-numbers', () => {
+    expect(
+      comfyNumericValues({
+        width: 1024,
+        height: 1024,
+        steps: 22,
+        scale: 6.5,
+        cfgRescale: 0.2,
+      }),
+    ).toEqual({
+      width: 1024,
+      height: 1024,
+      steps: 22,
+      cfg: 6.5,
+      cfgRescale: 0.2,
+    })
+    expect(comfyNumericValues({ steps: '30' }).steps).toBe(28)
+    expect(comfyNumericValues({ scale: Number.NaN }).cfg).toBe(5)
   })
 })

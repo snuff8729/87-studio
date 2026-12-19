@@ -50,6 +50,40 @@ export function sentPromptsOf(values: Studio87Values): ComfySentPrompts {
   }
 }
 
+/**
+ * Size/steps/cfg/cfgRescale the Params form shows when the project has no
+ * value; a ComfyUI run sends the same so what the user sees is what is sent.
+ * Sampler/scheduler have no default (unset = keep the workflow's widget).
+ */
+export const COMFY_PARAM_DEFAULTS = {
+  width: 832,
+  height: 1216,
+  steps: 28,
+  cfg: 5,
+  cfgRescale: 0,
+} as const
+
+const finiteNum = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) ? v : undefined
+
+/** Numeric 87 input values from job parameters, falling back to the form defaults. */
+export function comfyNumericValues(p: Record<string, unknown>): {
+  width: number
+  height: number
+  steps: number
+  cfg: number
+  cfgRescale: number
+} {
+  const d = COMFY_PARAM_DEFAULTS
+  return {
+    width: finiteNum(p.width) ?? d.width,
+    height: finiteNum(p.height) ?? d.height,
+    steps: finiteNum(p.steps) ?? d.steps,
+    cfg: finiteNum(p.scale) ?? d.cfg,
+    cfgRescale: finiteNum(p.cfgRescale) ?? d.cfgRescale,
+  }
+}
+
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v))
 }

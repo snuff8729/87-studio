@@ -3,6 +3,8 @@
 import { tanstackConfig } from '@tanstack/eslint-config'
 
 export default [
+  // ComfyUI browser extension (loaded by ComfyUI, not app code)
+  { ignores: ['comfy-nodes/**/web/*.js'] },
   ...tanstackConfig,
   {
     rules: {
