@@ -42,6 +42,7 @@ export const prepareDownload = createServerFn({ method: 'POST' })
       libraryCharacterId?: number
       outfitItemId?: number
       outfitPresetId?: number
+      loraName?: string
     }) => data,
   )
   .handler(async ({ data }) => {
@@ -83,6 +84,11 @@ export const prepareDownload = createServerFn({ method: 'POST' })
       if (data.outfitPresetId) {
         conditions.push(
           sql`${generatedImages.id} IN (SELECT image_id FROM image_library_links WHERE kind = 'preset' AND ref_id = ${data.outfitPresetId})`,
+        )
+      }
+      if (data.loraName) {
+        conditions.push(
+          sql`${generatedImages.id} IN (SELECT image_id FROM image_loras WHERE lora_name = ${data.loraName})`,
         )
       }
       if (data.tagIds && data.tagIds.length > 0) {

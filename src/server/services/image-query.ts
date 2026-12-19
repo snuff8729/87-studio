@@ -35,6 +35,8 @@ export interface ImageFilters {
   outfitItemId?: number
   /** Images generated with an outfit equal to this preset */
   outfitPresetId?: number
+  /** Images generated with this LoRA (`image_loras.lora_name`, gallery `?lora=`) */
+  loraName?: string
 }
 
 export function axisConditions(axes: ImageFilters['axes']): Array<SQL> {
@@ -91,6 +93,11 @@ export function buildImageConditions(data: ImageFilters) {
   if (data.outfitPresetId) {
     conditions.push(
       sql`${generatedImages.id} IN (SELECT image_id FROM image_library_links WHERE kind = 'preset' AND ref_id = ${data.outfitPresetId})`,
+    )
+  }
+  if (data.loraName) {
+    conditions.push(
+      sql`${generatedImages.id} IN (SELECT image_id FROM image_loras WHERE lora_name = ${data.loraName})`,
     )
   }
   // Prompt tag: cheap LIKE pre-filter first, then the exact token match
