@@ -934,6 +934,15 @@ const en = {
     fullGallery: 'Full gallery',
   },
   params: {
+    engine: 'Engine',
+    workflow: 'Workflow',
+    selectWorkflow: 'Choose a workflow',
+    noWorkflows: 'No ComfyUI workflows registered yet.',
+    openSettings: 'Register one in Settings',
+    comfyUnused: 'Not used by this workflow',
+    workflowValue: 'Workflow value',
+    comfyNoSamplers:
+      'Connect to ComfyUI once to load the sampler and scheduler lists.',
     model: 'Model',
     modelHelp: 'AI model used for image generation',
     resolution: 'Resolution',
@@ -1672,6 +1681,21 @@ const en = {
     },
     refreshed: 'Retried with the latest workflow',
     notReady: 'The workflow can’t run',
+    blocked: {
+      noWorkflow: 'Choose a ComfyUI workflow in Params',
+      unregistered: 'The selected workflow was unregistered',
+      notReady: 'Workflow not ready: {{reason}}',
+    },
+    refsDisabled: 'Not available with ComfyUI',
+    refsDisabledNote:
+      'Reference images (Vibe Transfer, Precise Reference) are NovelAI features and can’t be used with ComfyUI.',
+    charsPositionNote:
+      'With ComfyUI, positions are passed in the character list. They are ignored if the workflow doesn’t use them.',
+    detail: {
+      info: 'Generation info',
+      controlValues: 'Values ComfyUI used',
+      node: 'Node #{{id}} {{input}}',
+    },
   },
 } as const
 

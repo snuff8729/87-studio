@@ -1,7 +1,10 @@
-import type { ReactNode } from 'react'
+import { Link } from '@tanstack/react-router'
+import { useQueryClient } from '@tanstack/react-query'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { Alert02Icon } from '@hugeicons/core-free-icons'
+import type { ReactNode } from 'react'
 import type { PromptStyleInfo, StyleFollowKey } from '@/lib/style-bundles'
+import type { InputPin } from '@/lib/comfy-types'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
@@ -32,6 +35,16 @@ import {
 } from '@/lib/nai-models'
 import { normalizeStyleFollow, styleItemValue } from '@/lib/style-bundles'
 import { DEFAULT_FILENAME_TEMPLATE } from '@/server/services/download'
+import { Segmented } from '@/components/common/segmented'
+import {
+  COMFY_WORKFLOWS_KEY,
+  useComfySamplers,
+} from '@/components/comfy/use-comfy'
+import {
+  IssueList,
+  WorkflowStatusBadge,
+} from '@/components/comfy/workflow-status-badge'
+import { useSelectedWorkflow } from '@/components/comfy/comfy-generate'
 
 // --- Resolution presets ---
 export const RESOLUTION_PRESETS = [
@@ -153,6 +166,40 @@ function ToggleRow({
   )
 }
 
+/** ComfyUI: an item whose 87 input pin isn't wired in the workflow (spec §2.4). Value is kept. */
+function UnusedInWorkflow({
+  unused,
+  name,
+  children,
+}: {
+  unused: boolean
+  name: string
+  children: ReactNode
+}) {
+  const { t } = useTranslation()
+  if (!unused) return <>{children}</>
+  return (
+    <div
+      data-testid="param-unused"
+      data-param={name}
+      title={t('params.comfyUnused')}
+    >
+      <div className="opacity-50">{children}</div>
+      <p className="mt-1 text-[11px] text-muted-foreground">
+        {t('params.comfyUnused')}
+      </p>
+    </div>
+  )
+}
+
+/** Select value for "keep the workflow's own value" (comfySampler/Scheduler unset) */
+const WORKFLOW_VALUE = '__workflow__'
+
+const STATUS_DOT: Record<string, string> = {
+  ok: 'bg-emerald-400',
+  missingFile: 'bg-destructive',
+}
+
 // --- Shared form ---
 export interface ParameterFormProps {
   localParams: Record<string, unknown>
@@ -264,167 +311,297 @@ export function ParameterForm({ localParams, set, style }: ParameterFormProps) {
   const sRescale = styleItem('cfgRescale')
   const sSampler = styleItem('sampler')
 
+  // --- Engine (spec §2.4): ComfyUI values are stored apart from NAI ones ---
+  const qc = useQueryClient()
+  const comfy = localParams.engine === 'comfyui'
+  const sel = useSelectedWorkflow(localParams)
+  const samplerLists = useComfySamplers(comfy).data
+  const connected = comfy ? sel.workflow?.connectedPins : undefined
+  /** every given pin is unwired in the selected workflow */
+  const unused = (...pins: Array<InputPin>) =>
+    !!connected && pins.every((p) => !connected.includes(p))
+  const comfySampler =
+    typeof localParams.comfySampler === 'string'
+      ? localParams.comfySampler
+      : WORKFLOW_VALUE
+  const comfyScheduler =
+    typeof localParams.comfyScheduler === 'string'
+      ? localParams.comfyScheduler
+      : WORKFLOW_VALUE
+  const comfyOptions = (list: Array<string> | undefined, current: string) => {
+    const items = [...(list ?? [])]
+    if (current !== WORKFLOW_VALUE && !items.includes(current))
+      items.unshift(current)
+    return items
+  }
+
   return (
     <div className="space-y-4">
-      {/* Model */}
+      {/* Engine */}
       <section className="space-y-1.5">
-        <ParamLabel name="model" label={t('params.model')} />
-        <Select
-          value={String(localParams.model ?? DEFAULT_NAI_MODEL)}
-          onValueChange={(v) => set('model', v)}
-        >
-          <SelectTrigger className="h-8 text-sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {NAI_MODELS.map((m) => (
-              <SelectItem key={m.id} value={m.id}>
-                {m.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <Label className="text-sm">{t('params.engine')}</Label>
+        <div data-testid="engine-seg" data-value={comfy ? 'comfyui' : 'nai'}>
+          <Segmented
+            value={comfy ? 'comfyui' : 'nai'}
+            options={[
+              { value: 'nai', label: 'NovelAI' },
+              { value: 'comfyui', label: 'ComfyUI' },
+            ]}
+            // NovelAI = no key (existing projects stay byte-identical)
+            onChange={(v) => set('engine', v === 'comfyui' ? v : undefined)}
+            label={t('params.engine')}
+            className="w-full"
+          />
+        </div>
       </section>
+
+      {comfy ? (
+        /* Workflow */
+        <section className="space-y-1.5" data-comfy-workflow-section>
+          <Label className="text-sm">{t('params.workflow')}</Label>
+          {sel.workflows && sel.workflows.length === 0 ? (
+            <p
+              className="rounded-md border border-dashed px-3 py-2.5 text-xs text-muted-foreground"
+              data-comfy-no-workflows
+            >
+              {t('params.noWorkflows')}{' '}
+              <Link
+                to="/settings"
+                search={{ imageDetail: undefined }}
+                hash="settings-comfyui"
+                className="text-primary underline-offset-4 hover:underline"
+              >
+                {t('params.openSettings')}
+              </Link>
+            </p>
+          ) : (
+            <Select
+              value={sel.id != null ? String(sel.id) : ''}
+              onValueChange={(v) => set('comfyWorkflowId', Number(v))}
+              onOpenChange={(open) => {
+                // re-check when the Select opens (spec §2.3)
+                if (open)
+                  void qc.invalidateQueries({ queryKey: COMFY_WORKFLOWS_KEY })
+              }}
+              disabled={!sel.workflows}
+            >
+              <SelectTrigger
+                className="h-8 w-full text-sm"
+                data-testid="comfy-workflow-select"
+              >
+                <SelectValue placeholder={t('params.selectWorkflow')} />
+              </SelectTrigger>
+              <SelectContent>
+                {sel.workflows?.map((w) => (
+                  <SelectItem
+                    key={w.id}
+                    value={String(w.id)}
+                    data-workflow-id={w.id}
+                  >
+                    <span
+                      className={cn(
+                        'size-1.5 shrink-0 rounded-full',
+                        w.status === 'ok' && w.offline
+                          ? 'bg-muted-foreground/60'
+                          : (STATUS_DOT[w.status] ?? 'bg-amber-400'),
+                      )}
+                      aria-hidden
+                    />
+                    <span className="truncate">{w.name}</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          {sel.id != null && sel.workflows && !sel.workflow && (
+            <p className="text-xs text-amber-400" data-comfy-unregistered>
+              {t('comfy.blocked.unregistered')}
+            </p>
+          )}
+          {sel.workflow && (
+            <WorkflowStatusBadge
+              status={sel.workflow.status}
+              offline={sel.workflow.offline}
+              issues={sel.workflow.issues}
+              className="w-full"
+              data-comfy-selected-status
+            />
+          )}
+          {sel.workflow &&
+            sel.workflow.status !== 'ok' &&
+            sel.workflow.issues.length > 1 && (
+              <IssueList issues={sel.workflow.issues} />
+            )}
+        </section>
+      ) : (
+        /* Model */
+        <section className="space-y-1.5">
+          <ParamLabel name="model" label={t('params.model')} />
+          <Select
+            value={String(localParams.model ?? DEFAULT_NAI_MODEL)}
+            onValueChange={(v) => set('model', v)}
+          >
+            <SelectTrigger className="h-8 text-sm">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {NAI_MODELS.map((m) => (
+                <SelectItem key={m.id} value={m.id}>
+                  {m.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </section>
+      )}
 
       <hr className="border-border" />
 
       {/* Resolution */}
-      <section className="space-y-2.5">
-        <ParamLabel
-          name="resolution"
-          label={t('params.resolution')}
-          value={sRes?.following ? sRes.valueText : `${w} × ${h}`}
-          trailing={sRes?.trailing}
-        />
-        <div
-          className={cn(
-            'space-y-2.5 transition-opacity',
-            sRes?.following && 'pointer-events-none opacity-50',
+      <UnusedInWorkflow unused={unused('width', 'height')} name="resolution">
+        <section className="space-y-2.5">
+          <ParamLabel
+            name="resolution"
+            label={t('params.resolution')}
+            value={sRes?.following ? sRes.valueText : `${w} × ${h}`}
+            trailing={sRes?.trailing}
+          />
+          <div
+            className={cn(
+              'space-y-2.5 transition-opacity',
+              sRes?.following && 'pointer-events-none opacity-50',
+            )}
+            aria-disabled={sRes?.following || undefined}
+          >
+            <div className="flex flex-wrap gap-1.5">
+              {RESOLUTION_PRESETS.map((p) => (
+                <button
+                  key={p.key}
+                  type="button"
+                  disabled={randomRes || sRes?.following}
+                  onClick={() => {
+                    set('width', p.w)
+                    set('height', p.h)
+                  }}
+                  className={cn(
+                    'px-2.5 py-1 rounded-md text-xs font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none',
+                    activePreset?.key === p.key
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-secondary/60 text-secondary-foreground hover:bg-secondary',
+                  )}
+                >
+                  {t(`params.${p.key}` as any)}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label className="text-xs text-muted-foreground">
+                  {t('params.width')}
+                </Label>
+                <Input
+                  type="number"
+                  min={64}
+                  max={1856}
+                  step={64}
+                  value={String(w)}
+                  disabled={randomRes || sRes?.following}
+                  onChange={(e) => set('width', Number(e.target.value))}
+                  className="h-8 text-sm tabular-nums"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs text-muted-foreground">
+                  {t('params.height')}
+                </Label>
+                <Input
+                  type="number"
+                  min={64}
+                  max={2624}
+                  step={64}
+                  value={String(h)}
+                  disabled={randomRes || sRes?.following}
+                  onChange={(e) => set('height', Number(e.target.value))}
+                  className="h-8 text-sm tabular-nums"
+                />
+              </div>
+            </div>
+          </div>
+          <ToggleRow
+            id="random-resolution"
+            name="randomResolution"
+            label={t('params.randomResolution')}
+            checked={randomRes}
+            onChange={(v) => set('randomResolution', v)}
+          />
+          {randomRes && (
+            <p className="text-xs text-muted-foreground">
+              {t('params.randomResolutionNote')}
+            </p>
           )}
-          aria-disabled={sRes?.following || undefined}
-        >
-          <div className="flex flex-wrap gap-1.5">
-            {RESOLUTION_PRESETS.map((p) => (
-              <button
-                key={p.key}
-                type="button"
-                disabled={randomRes || sRes?.following}
-                onClick={() => {
-                  set('width', p.w)
-                  set('height', p.h)
-                }}
-                className={cn(
-                  'px-2.5 py-1 rounded-md text-xs font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none',
-                  activePreset?.key === p.key
-                    ? 'bg-primary text-primary-foreground'
-                    : 'bg-secondary/60 text-secondary-foreground hover:bg-secondary',
-                )}
-              >
-                {t(`params.${p.key}` as any)}
-              </button>
-            ))}
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">
-                {t('params.width')}
-              </Label>
-              <Input
-                type="number"
-                min={64}
-                max={1856}
-                step={64}
-                value={String(w)}
-                disabled={randomRes || sRes?.following}
-                onChange={(e) => set('width', Number(e.target.value))}
-                className="h-8 text-sm tabular-nums"
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">
-                {t('params.height')}
-              </Label>
-              <Input
-                type="number"
-                min={64}
-                max={2624}
-                step={64}
-                value={String(h)}
-                disabled={randomRes || sRes?.following}
-                onChange={(e) => set('height', Number(e.target.value))}
-                className="h-8 text-sm tabular-nums"
-              />
-            </div>
-          </div>
-        </div>
-        <ToggleRow
-          id="random-resolution"
-          name="randomResolution"
-          label={t('params.randomResolution')}
-          checked={randomRes}
-          onChange={(v) => set('randomResolution', v)}
-        />
-        {randomRes && (
-          <p className="text-xs text-muted-foreground">
-            {t('params.randomResolutionNote')}
-          </p>
-        )}
-      </section>
+        </section>
+      </UnusedInWorkflow>
 
       <hr className="border-border" />
 
       {/* Quality */}
       <section className="space-y-3">
-        <div className="space-y-2">
-          <ParamLabel
-            name="steps"
-            label={t('params.steps')}
-            value={sSteps?.following ? sSteps.valueText : steps}
-            trailing={sSteps?.trailing}
-          />
-          <Slider
-            disabled={sSteps?.following}
-            min={1}
-            max={50}
-            step={1}
-            value={[steps]}
-            onValueChange={([v]) => set('steps', v)}
-          />
-        </div>
-        <div className="space-y-2">
-          <ParamLabel
-            name="scale"
-            label={t('params.scale')}
-            value={sScale?.following ? sScale.valueText : scale}
-            trailing={sScale?.trailing}
-          />
-          <Slider
-            disabled={sScale?.following}
-            min={0}
-            max={20}
-            step={0.1}
-            value={[scale]}
-            onValueChange={([v]) => set('scale', Math.round(v * 10) / 10)}
-          />
-        </div>
-        <div className="space-y-2">
-          <ParamLabel
-            name="cfgRescale"
-            label={t('params.cfgRescale')}
-            value={sRescale?.following ? sRescale.valueText : cfgRescale}
-            trailing={sRescale?.trailing}
-          />
-          <Slider
-            disabled={sRescale?.following}
-            min={0}
-            max={1}
-            step={0.01}
-            value={[cfgRescale]}
-            onValueChange={([v]) =>
-              set('cfgRescale', Math.round(v * 100) / 100)
-            }
-          />
-        </div>
+        <UnusedInWorkflow unused={unused('steps')} name="steps">
+          <div className="space-y-2">
+            <ParamLabel
+              name="steps"
+              label={t('params.steps')}
+              value={sSteps?.following ? sSteps.valueText : steps}
+              trailing={sSteps?.trailing}
+            />
+            <Slider
+              disabled={sSteps?.following}
+              min={1}
+              max={50}
+              step={1}
+              value={[steps]}
+              onValueChange={([v]) => set('steps', v)}
+            />
+          </div>
+        </UnusedInWorkflow>
+        <UnusedInWorkflow unused={unused('cfg')} name="scale">
+          <div className="space-y-2">
+            <ParamLabel
+              name="scale"
+              label={t('params.scale')}
+              value={sScale?.following ? sScale.valueText : scale}
+              trailing={sScale?.trailing}
+            />
+            <Slider
+              disabled={sScale?.following}
+              min={0}
+              max={20}
+              step={0.1}
+              value={[scale]}
+              onValueChange={([v]) => set('scale', Math.round(v * 10) / 10)}
+            />
+          </div>
+        </UnusedInWorkflow>
+        <UnusedInWorkflow unused={unused('cfg_rescale')} name="cfgRescale">
+          <div className="space-y-2">
+            <ParamLabel
+              name="cfgRescale"
+              label={t('params.cfgRescale')}
+              value={sRescale?.following ? sRescale.valueText : cfgRescale}
+              trailing={sRescale?.trailing}
+            />
+            <Slider
+              disabled={sRescale?.following}
+              min={0}
+              max={1}
+              step={0.01}
+              value={[cfgRescale]}
+              onValueChange={([v]) =>
+                set('cfgRescale', Math.round(v * 100) / 100)
+              }
+            />
+          </div>
+        </UnusedInWorkflow>
       </section>
 
       <hr className="border-border" />
@@ -450,68 +627,148 @@ export function ParameterForm({ localParams, set, style }: ParameterFormProps) {
             </span>
           </div>
         )}
-        <div className="space-y-1.5">
-          <ParamLabel name="sampler" label={t('params.sampler')} />
-          <Select
-            disabled={sSampler?.following}
-            value={String(localParams.sampler ?? 'k_euler_ancestral')}
-            onValueChange={(v) => set('sampler', v)}
-          >
-            <SelectTrigger className="h-8 text-sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {SAMPLER_OPTIONS.map((o) => (
-                <SelectItem key={o.value} value={o.value}>
-                  {o.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-1.5">
-          <ParamLabel name="scheduler" label={t('params.scheduler')} />
-          <Select
-            disabled={sSampler?.following}
-            value={String(localParams.scheduler ?? 'karras')}
-            onValueChange={(v) => set('scheduler', v)}
-          >
-            <SelectTrigger className="h-8 text-sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {SCHEDULER_OPTIONS.map((o) => (
-                <SelectItem key={o.value} value={o.value}>
-                  {o.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="col-span-2 space-y-1.5">
-          <ParamLabel name="ucPreset" label={t('params.ucPreset')} />
-          <Select
-            value={String(localParams.ucPreset ?? 0)}
-            onValueChange={(v) => set('ucPreset', Number(v))}
-          >
-            <SelectTrigger className="h-8 text-sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="0">Heavy</SelectItem>
-              <SelectItem value="1">Light</SelectItem>
-              <SelectItem value="2">Furry</SelectItem>
-              <SelectItem value="3">Human Focus</SelectItem>
-              <SelectItem value="4">None</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
+        {comfy ? (
+          <>
+            {/* ComfyUI KSampler names, stored apart (comfySampler/Scheduler) */}
+            <UnusedInWorkflow unused={unused('sampler')} name="sampler">
+              <div className="min-w-0 space-y-1.5">
+                <ParamLabel name="sampler" label={t('params.sampler')} />
+                <Select
+                  disabled={sSampler?.following || !samplerLists}
+                  value={comfySampler}
+                  onValueChange={(v) =>
+                    set('comfySampler', v === WORKFLOW_VALUE ? undefined : v)
+                  }
+                >
+                  <SelectTrigger
+                    className="h-8 w-full text-sm"
+                    data-comfy-sampler
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={WORKFLOW_VALUE}>
+                      {t('params.workflowValue')}
+                    </SelectItem>
+                    {comfyOptions(samplerLists?.samplers, comfySampler).map(
+                      (o) => (
+                        <SelectItem key={o} value={o}>
+                          {o}
+                        </SelectItem>
+                      ),
+                    )}
+                  </SelectContent>
+                </Select>
+              </div>
+            </UnusedInWorkflow>
+            <UnusedInWorkflow unused={unused('scheduler')} name="scheduler">
+              <div className="min-w-0 space-y-1.5">
+                <ParamLabel name="scheduler" label={t('params.scheduler')} />
+                <Select
+                  disabled={sSampler?.following || !samplerLists}
+                  value={comfyScheduler}
+                  onValueChange={(v) =>
+                    set('comfyScheduler', v === WORKFLOW_VALUE ? undefined : v)
+                  }
+                >
+                  <SelectTrigger
+                    className="h-8 w-full text-sm"
+                    data-comfy-scheduler
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={WORKFLOW_VALUE}>
+                      {t('params.workflowValue')}
+                    </SelectItem>
+                    {comfyOptions(samplerLists?.schedulers, comfyScheduler).map(
+                      (o) => (
+                        <SelectItem key={o} value={o}>
+                          {o}
+                        </SelectItem>
+                      ),
+                    )}
+                  </SelectContent>
+                </Select>
+              </div>
+            </UnusedInWorkflow>
+            {!samplerLists && (
+              <p
+                className="col-span-2 text-xs text-muted-foreground"
+                data-comfy-no-samplers
+              >
+                {t('params.comfyNoSamplers')}
+              </p>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="space-y-1.5">
+              <ParamLabel name="sampler" label={t('params.sampler')} />
+              <Select
+                disabled={sSampler?.following}
+                value={String(localParams.sampler ?? 'k_euler_ancestral')}
+                onValueChange={(v) => set('sampler', v)}
+              >
+                <SelectTrigger className="h-8 text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {SAMPLER_OPTIONS.map((o) => (
+                    <SelectItem key={o.value} value={o.value}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <ParamLabel name="scheduler" label={t('params.scheduler')} />
+              <Select
+                disabled={sSampler?.following}
+                value={String(localParams.scheduler ?? 'karras')}
+                onValueChange={(v) => set('scheduler', v)}
+              >
+                <SelectTrigger className="h-8 text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {SCHEDULER_OPTIONS.map((o) => (
+                    <SelectItem key={o.value} value={o.value}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </>
+        )}
+        {!comfy && (
+          <div className="col-span-2 space-y-1.5">
+            <ParamLabel name="ucPreset" label={t('params.ucPreset')} />
+            <Select
+              value={String(localParams.ucPreset ?? 0)}
+              onValueChange={(v) => set('ucPreset', Number(v))}
+            >
+              <SelectTrigger className="h-8 text-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="0">Heavy</SelectItem>
+                <SelectItem value="1">Light</SelectItem>
+                <SelectItem value="2">Furry</SelectItem>
+                <SelectItem value="3">Human Focus</SelectItem>
+                <SelectItem value="4">None</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        )}
       </section>
 
       <hr className="border-border" />
 
-      {/* Generation options */}
-      {(showSmea || showVarPlus || showDecrisp) && (
+      {/* Generation options (NovelAI only) */}
+      {!comfy && (showSmea || showVarPlus || showDecrisp) && (
         <>
           <section className="space-y-2">
             {showSmea && (
@@ -565,42 +822,44 @@ export function ParameterForm({ localParams, set, style }: ParameterFormProps) {
       )}
 
       {/* Seed */}
-      <section className="space-y-2">
-        <div className="flex items-center gap-2">
-          <Checkbox
-            id="seed-fixed"
-            checked={localParams.seed != null}
-            onCheckedChange={(checked) => {
-              if (checked) {
-                set('seed', 0)
-              } else {
-                set('seed', undefined)
-              }
-            }}
-          />
-          <ParamLabel name="seed" label={t('params.seedFixed')} />
-        </div>
-        {localParams.seed != null ? (
-          <Input
-            type="number"
-            min={0}
-            max={4294967295}
-            value={String(localParams.seed || 0)}
-            onChange={(e) => {
-              const v = Math.max(
-                0,
-                Math.min(4294967295, Math.floor(Number(e.target.value) || 0)),
-              )
-              set('seed', v)
-            }}
-            className="h-8 text-sm tabular-nums"
-          />
-        ) : (
-          <p className="text-xs text-muted-foreground">
-            {t('params.seedRandom')}
-          </p>
-        )}
-      </section>
+      <UnusedInWorkflow unused={unused('seed')} name="seed">
+        <section className="space-y-2">
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="seed-fixed"
+              checked={localParams.seed != null}
+              onCheckedChange={(checked) => {
+                if (checked) {
+                  set('seed', 0)
+                } else {
+                  set('seed', undefined)
+                }
+              }}
+            />
+            <ParamLabel name="seed" label={t('params.seedFixed')} />
+          </div>
+          {localParams.seed != null ? (
+            <Input
+              type="number"
+              min={0}
+              max={4294967295}
+              value={String(localParams.seed || 0)}
+              onChange={(e) => {
+                const v = Math.max(
+                  0,
+                  Math.min(4294967295, Math.floor(Number(e.target.value) || 0)),
+                )
+                set('seed', v)
+              }}
+              className="h-8 text-sm tabular-nums"
+            />
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {t('params.seedRandom')}
+            </p>
+          )}
+        </section>
+      </UnusedInWorkflow>
 
       <hr className="border-border" />
 

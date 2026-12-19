@@ -937,6 +937,15 @@ const ko: DeepStringify<typeof en> = {
     fullGallery: '전체 갤러리',
   },
   params: {
+    engine: '엔진',
+    workflow: '워크플로',
+    selectWorkflow: '워크플로 선택',
+    noWorkflows: '등록된 ComfyUI 워크플로가 없어요.',
+    openSettings: '설정에서 워크플로를 등록하세요',
+    comfyUnused: '이 워크플로에선 안 쓰임',
+    workflowValue: '워크플로 값',
+    comfyNoSamplers:
+      'ComfyUI에 한 번 연결하면 샘플러·스케줄러 목록을 받아와요.',
     model: '모델',
     modelHelp: '이미지 생성에 사용할 AI 모델',
     resolution: '해상도',
@@ -1671,6 +1680,21 @@ const ko: DeepStringify<typeof en> = {
     },
     refreshed: '최신 워크플로로 다시 시도했어요',
     notReady: '워크플로를 실행할 수 없어요',
+    blocked: {
+      noWorkflow: 'Params에서 ComfyUI 워크플로를 골라 주세요',
+      unregistered: '선택한 워크플로의 등록이 해제됐어요',
+      notReady: '워크플로를 실행할 수 없어요: {{reason}}',
+    },
+    refsDisabled: 'ComfyUI에선 쓸 수 없어요',
+    refsDisabledNote:
+      '참조 이미지(Vibe Transfer, Precise Reference)는 NovelAI 기능이라 ComfyUI에선 쓸 수 없어요.',
+    charsPositionNote:
+      'ComfyUI에서는 위치가 캐릭터 목록으로 전달돼요. 워크플로가 쓰지 않으면 무시돼요.',
+    detail: {
+      info: '생성 정보',
+      controlValues: 'ComfyUI가 쓴 값',
+      node: '노드 #{{id}} {{input}}',
+    },
   },
 }
 

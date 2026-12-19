@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { Link } from '@tanstack/react-router'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { NextIcon, PauseIcon, PlayIcon } from '@hugeicons/core-free-icons'
@@ -9,6 +10,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { useTranslation } from '@/lib/i18n'
+import { toastIfRefreshed } from '@/components/comfy/comfy-generate'
 import { fetchQueueSummary, listQueueBatches } from '@/server/functions/queue'
 import {
   dismissGenerationError,
@@ -155,7 +157,11 @@ export function GenerationProgress() {
     await pauseGeneration()
   }
   async function handleResume() {
-    await resumeGeneration()
+    const r = await resumeGeneration()
+    // ComfyUI: a resumed job may run with the latest saved workflow, or
+    // stay stopped when the workflow still isn't ready
+    if (r.error) toast.error(r.error)
+    else toastIfRefreshed(r, t)
   }
   async function handleDismissError() {
     await dismissGenerationError()

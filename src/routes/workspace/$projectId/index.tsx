@@ -38,7 +38,6 @@ import type { BulkCastChange } from '@/components/workspace/bulk-characters-dial
 import { extractPlaceholders } from '@/lib/placeholder'
 import { useStableArray } from '@/lib/utils'
 import { useTranslation } from '@/lib/i18n'
-import { positionCanvas } from '@/lib/character-positions'
 import { DEFAULT_NAI_MODEL } from '@/lib/nai-models'
 import {
   getRecentImages,
@@ -88,6 +87,14 @@ import {
   useReferenceImages,
 } from '@/components/workspace/reference-panel'
 import { ParameterForm } from '@/components/workspace/parameter-popover'
+import {
+  GenerateBlockedReason,
+  RefsDisabledNote,
+  editorPositions,
+  isComfyEngine,
+  toastComfyNotReady,
+  useComfyGenerateBlock,
+} from '@/components/comfy/comfy-generate'
 import { usePromptStyle } from '@/lib/use-bundles'
 import { ScenePackDialog } from '@/components/workspace/scene-pack-dialog'
 import { ImportDialog } from '@/components/workspace/import-dialog'
@@ -1083,7 +1090,7 @@ function WorkspacePage() {
     [projectId, router, allSceneIds, collapsedPacks, toggleCollapsedPack, t],
   )
 
-  const positionCanvasConfig = positionCanvas(params)
+  const positionCanvasConfig = editorPositions(params)
   const bulkPositions = useMemo(
     () =>
       positionCanvasConfig && data.characters.length > 0
@@ -1349,7 +1356,8 @@ function WorkspacePage() {
     }
 
     const apiKey = await getSetting({ data: 'nai_api_key' })
-    if (!apiKey) {
+    // ComfyUI jobs don't use the NovelAI key
+    if (!apiKey && !isComfyEngine(paramsRef.current)) {
       toast.error(t('generation.apiKeyNotSet'), {
         action: {
           label: t('nav.settings'),
@@ -1380,8 +1388,9 @@ function WorkspacePage() {
       toast.success(t('generation.generationStarted', { count: batchTotal }))
       window.dispatchEvent(new CustomEvent('queue-updated'))
       window.dispatchEvent(new CustomEvent('onboarding:generation-started'))
-    } catch {
-      toast.error(t('generation.generationFailed'))
+    } catch (err) {
+      if (!toastComfyNotReady(err, t))
+        toast.error(t('generation.generationFailed'))
       setGenerating(false)
     }
   }
@@ -1390,7 +1399,10 @@ function WorkspacePage() {
   const { cooldown, trigger: handleGenerateClick } =
     useGenerateCooldown(handleGenerate)
 
-  const canGenerate = summary.images > 0
+  // ComfyUI: no workflow / workflow not ready → disabled + reason (spec §2.4)
+  const comfyBlocked = useComfyGenerateBlock(params)
+  const comfy = isComfyEngine(params)
+  const canGenerate = summary.images > 0 && !comfyBlocked
   useGenerateShortcut(handleGenerateClick, canGenerate && !cooldown)
 
   // ── Tab badges ──
@@ -1563,7 +1575,7 @@ function WorkspacePage() {
               }
               generalPlaceholderKeys={stableGeneralKeys}
               characterPlaceholderKeys={characterPlaceholderKeys}
-              positions={positionCanvas(params)}
+              positions={editorPositions(params)}
               getPrompts={getPrompts}
               onPlaceholdersChange={handlePlaceholdersChange}
               onRenameScene={handleRenameScene}
@@ -1676,8 +1688,9 @@ function WorkspacePage() {
                 <CharactersPanel
                   projectId={projectId}
                   characters={data.characters}
-                  positions={positionCanvas(params)}
+                  positions={editorPositions(params)}
                   appearsIn={appearsIn}
+                  engine={comfy ? 'comfyui' : 'nai'}
                 />
               ),
             },
@@ -1685,7 +1698,10 @@ function WorkspacePage() {
               id: 'refs',
               label: t('editor.tabReferences'),
               badge: enabledRefCount,
-              content: (
+              inactive: comfy ? t('comfy.refsDisabled') : undefined,
+              content: comfy ? (
+                <RefsDisabledNote />
+              ) : (
                 <ReferencePanel
                   projectId={projectId}
                   className="border-t-0 p-0"
@@ -1715,6 +1731,7 @@ function WorkspacePage() {
           footer={
             <div className="flex flex-col gap-2">
               <GenerationProgress />
+              <GenerateBlockedReason reason={comfyBlocked} />
               <div
                 className="flex items-center gap-2"
                 data-onboarding="generation-controls"

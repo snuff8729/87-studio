@@ -47,6 +47,12 @@ export type EditorTab = {
   fill?: boolean
   /** `data-onboarding` anchor on the tab trigger. */
   onboarding?: string
+  /**
+   * The tab can't be used right now (e.g. Refs with ComfyUI): the trigger
+   * is dimmed with this text as its hint and no badge. Still selectable so
+   * the content can explain why.
+   */
+  inactive?: string
 }
 
 export type MobilePane = 'edit' | 'result' | 'history'

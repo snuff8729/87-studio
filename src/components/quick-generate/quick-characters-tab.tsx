@@ -52,6 +52,7 @@ export function QuickCharactersTab({
   updateCharacter,
   setGlobalAxis,
   positions,
+  engine,
 }: {
   state: QuickGenerateState
   addCharacter: () => string
@@ -62,6 +63,8 @@ export function QuickCharactersTab({
   updateCharacter: (id: string, patch: PartsPatch) => void
   setGlobalAxis: (axisId: number, valueId: number) => void
   positions: { aspect: number } | false
+  /** Generation engine (ComfyUI shows a note above Position) */
+  engine?: 'nai' | 'comfyui'
 }) {
   const { t } = useTranslation()
   const { characters } = state
@@ -139,6 +142,7 @@ export function QuickCharactersTab({
       <CharactersEditor
         characters={items}
         positions={positions}
+        engine={engine}
         onAdd={addCharacter}
         onUpdate={updateCharacter}
         onDuplicate={duplicateCharacter}

@@ -25,6 +25,14 @@ import { Button } from '@/components/ui/button'
 import { NumberStepper } from '@/components/ui/number-stepper'
 import { ParameterForm } from '@/components/workspace/parameter-popover'
 import {
+  GenerateBlockedReason,
+  RefsDisabledNote,
+  editorPositions,
+  isComfyEngine,
+  toastComfyNotReady,
+  useComfyGenerateBlock,
+} from '@/components/comfy/comfy-generate'
+import {
   ReferencePanel,
   useReferenceImages,
 } from '@/components/workspace/reference-panel'
@@ -40,7 +48,7 @@ import { usePromptStyle } from '@/lib/use-bundles'
 import { duplicateName, moveItem, nextCharacterName } from '@/lib/characters'
 import { parseMetadataFromFile } from '@/lib/nai-metadata'
 import { mergeImportedParameters } from '@/lib/nai-import'
-import { parsePositionSpec, positionCanvas } from '@/lib/character-positions'
+import { parsePositionSpec } from '@/lib/character-positions'
 import { DEFAULT_NAI_MODEL } from '@/lib/nai-models'
 import {
   createQuickGenerationJob,
@@ -334,18 +342,23 @@ function QuickGeneratePage() {
       toast.success(t('generation.generationStarted', { count: state.count }))
       window.dispatchEvent(new CustomEvent('queue-updated'))
       startPolling()
-    } catch {
-      toast.error(t('generation.generationFailed'))
+    } catch (err) {
+      if (!toastComfyNotReady(err, t))
+        toast.error(t('generation.generationFailed'))
       setGenerating(false)
     }
   }
+
+  // ComfyUI: no workflow / workflow not ready → disabled + reason (spec §2.4)
+  const comfyBlocked = useComfyGenerateBlock(state.parameters)
+  const comfy = isComfyEngine(state.parameters)
 
   // Button and Ctrl/Cmd+Enter share one 1s cooldown
   const { cooldown, trigger: handleGenerateClick } =
     useGenerateCooldown(handleGenerate)
   useGenerateShortcut(
     handleGenerateClick,
-    !!state.generalPrompt.trim() && !cooldown,
+    !!state.generalPrompt.trim() && !cooldown && !comfyBlocked,
   )
 
   function addCharacter(): string {
@@ -584,7 +597,8 @@ function QuickGeneratePage() {
                 removeCharacter={removeCharacter}
                 updateCharacter={updateCharacter}
                 setGlobalAxis={setGlobalAxis}
-                positions={positionCanvas(state.parameters)}
+                positions={editorPositions(state.parameters)}
+                engine={comfy ? 'comfyui' : 'nai'}
               />
             ),
           },
@@ -592,7 +606,10 @@ function QuickGeneratePage() {
             id: 'refs',
             label: t('editor.tabReferences'),
             badge: enabledRefCount,
-            content: (
+            inactive: comfy ? t('comfy.refsDisabled') : undefined,
+            content: comfy ? (
+              <RefsDisabledNote />
+            ) : (
               <ReferencePanel
                 projectId={null}
                 className="p-0 border-t-0"
@@ -629,6 +646,7 @@ function QuickGeneratePage() {
         footer={
           <div className="flex flex-col gap-2">
             <GenerationProgress />
+            <GenerateBlockedReason reason={comfyBlocked} />
             <div className="flex items-center gap-2">
               <NumberStepper
                 value={state.count}
@@ -641,7 +659,9 @@ function QuickGeneratePage() {
               />
               <QuickGenerateButton
                 count={state.count}
-                disabled={!state.generalPrompt.trim() || cooldown}
+                disabled={
+                  !state.generalPrompt.trim() || cooldown || !!comfyBlocked
+                }
                 onGenerate={handleGenerateClick}
               />
             </div>

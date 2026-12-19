@@ -1,5 +1,6 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useCallback, useState } from 'react'
+import { toast } from 'sonner'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   DndContext,
@@ -39,6 +40,10 @@ import {
   usePageHeader,
 } from '@/components/layout/breadcrumb-context'
 import { useTranslation } from '@/lib/i18n'
+import {
+  toastComfyNotReady,
+  toastIfRefreshed,
+} from '@/components/comfy/comfy-generate'
 import { HeaderButton } from '@/components/layout/header-button'
 import { listImages } from '@/server/functions/gallery'
 import {
@@ -937,9 +942,14 @@ function QueuePage() {
 
   const retryBatchMutation = useMutation({
     mutationFn: (batchId: number) => retryBatch({ data: batchId }),
-    onSuccess: () => {
+    onSuccess: (result) => {
+      toastIfRefreshed(result, t)
       queryClient.invalidateQueries({ queryKey: ['queue-batches'] })
       queryClient.invalidateQueries({ queryKey: ['recent-batches'] })
+    },
+    // ComfyUI workflow not ready: nothing was queued, say why
+    onError: (err) => {
+      toastComfyNotReady(err, t)
     },
   })
 
@@ -960,8 +970,11 @@ function QueuePage() {
 
   const resumeMutation = useMutation({
     mutationFn: () => resumeGeneration(),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ['queue-summary'] }),
+    onSuccess: (result) => {
+      if (result.error) toast.error(result.error)
+      else toastIfRefreshed(result, t)
+      return queryClient.invalidateQueries({ queryKey: ['queue-summary'] })
+    },
   })
 
   // The running batch is shown in the "now generating" card, the rest below

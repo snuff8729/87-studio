@@ -59,10 +59,13 @@ export function CharactersPanel({
   characters,
   positions,
   appearsIn,
+  engine,
 }: {
   projectId: number
   characters: Array<ProjectCharacter>
   positions: { aspect: number } | false
+  /** Generation engine (ComfyUI shows a note above Position) */
+  engine?: 'nai' | 'comfyui'
   /** Scenes each "Only selected scenes" character appears in */
   appearsIn?: Record<number, number>
 }) {
@@ -341,6 +344,7 @@ export function CharactersPanel({
         return slot && slotHasParts(slot) ? <PartsPromptHint /> : null
       }}
       positions={positions}
+      engine={engine}
     />
   )
 }
