@@ -77,6 +77,8 @@ interface CharactersEditorProps<TId extends string | number> {
   renderPromptHint?: (character: CharacterItem<TId>) => React.ReactNode
   /** Show the position row (false for V3 models); aspect = width / height of the canvas */
   positions?: { aspect: number } | false
+  /** Generation engine: ComfyUI shows a note above Position (spec §2.4) */
+  engine?: 'nai' | 'comfyui'
 }
 
 export function CharactersEditor<TId extends string | number>({
@@ -93,6 +95,7 @@ export function CharactersEditor<TId extends string | number>({
   renderAppearance,
   renderPromptHint,
   positions,
+  engine,
 }: CharactersEditorProps<TId>) {
   const { t } = useTranslation()
   const [selectedId, setSelectedId] = useState<TId | null>(
@@ -304,6 +307,7 @@ export function CharactersEditor<TId extends string | number>({
           appearanceSlot={renderAppearance?.(selected)}
           promptHint={renderPromptHint?.(selected)}
           positions={positions}
+          engine={engine}
           index={selectedIndex + 1}
         />
       )}
@@ -333,6 +337,7 @@ function CharacterBody<TId extends string | number>({
   appearanceSlot,
   promptHint,
   positions,
+  engine,
   index,
 }: {
   partsSlot?: React.ReactNode
@@ -344,6 +349,7 @@ function CharacterBody<TId extends string | number>({
   onNameBlur?: () => void
   slots?: boolean
   positions?: { aspect: number } | false
+  engine?: 'nai' | 'comfyui'
   index: number
 }) {
   const { t } = useTranslation()
@@ -385,6 +391,11 @@ function CharacterBody<TId extends string | number>({
 
       {appearanceSlot}
 
+      {positions && engine === 'comfyui' && (
+        <p className="text-xs text-muted-foreground" data-comfy-position-note>
+          {t('comfy.charsPositionNote')}
+        </p>
+      )}
       {positions && (
         <CharacterPositionField
           name={name}

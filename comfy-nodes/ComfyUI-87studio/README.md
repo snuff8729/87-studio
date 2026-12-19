@@ -1,0 +1,42 @@
+# ComfyUI-87studio
+
+ComfyUI nodes that let **87 Studio** run your ComfyUI workflows.
+
+87 Studio installs (copies) this folder into `ComfyUI/custom_nodes/ComfyUI-87studio`
+from Settings › ComfyUI. Restart ComfyUI after installing or updating.
+
+## Nodes (category `87 Studio`)
+
+**87 Studio Input** (`Studio87Input`) — values sent by 87 Studio. The widgets
+hold test values used when you run the workflow directly in ComfyUI; 87 Studio
+overwrites them for every image.
+
+| Output (fixed order) | Type | Content |
+|---|---|---|
+| prompt | STRING | general prompt (no characters) |
+| negative | STRING | negative prompt |
+| combined_prompt | STRING | prompt + each character prompt, joined with `, ` |
+| combined_negative | STRING | negative + each character negative |
+| characters | STRING | JSON `[{ "name", "prompt", "negative", "position": {x, y} \| null }]` |
+| seed / width / height / steps | INT | |
+| cfg / cfg_rescale | FLOAT | |
+| sampler / scheduler | KSampler combos | connect straight to KSampler |
+
+A workflow needs exactly one input node.
+
+**87 Studio Output** (`Studio87Output`) — connect the final `IMAGE`. Images are
+written to ComfyUI's temp folder (`87studio_*.png`, cleared when ComfyUI
+restarts) and returned to 87 Studio. Other Save/Preview nodes are ignored by
+87 Studio. At least one output node is needed.
+
+## Save hook (web extension)
+
+When a workflow containing the input node is saved (Ctrl+S, menu Save, Save As),
+the extension stores `extra.studio87` in the workflow file:
+`{ id, path, api, fingerprint, version, controls }` — the runnable form
+(`graphToPrompt().output`), a fingerprint of the graph (`web/studio87-fingerprint.js`,
+test vectors in `web/fingerprint.vectors.json`) and the "control after generate"
+widgets. Workflows saved before this pack was installed (or with the extension
+disabled) must be opened and saved again in ComfyUI before 87 Studio can run them.
+
+No dependencies beyond ComfyUI itself.

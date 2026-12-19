@@ -50,6 +50,16 @@ describe('draftFromStoredMetadata', () => {
     })
     expect(draftFromStoredMetadata(null).prompt).toBe('')
   })
+
+  it('leaves out sampler/scheduler of ComfyUI images (ComfyUI names)', () => {
+    const d = draftFromStoredMetadata({
+      engine: 'comfyui',
+      parameters: { sampler: 'euler', scheduler: 'karras', steps: 20 },
+    })
+    expect(d.params.sampler).toBeUndefined()
+    expect(d.params.scheduler).toBeUndefined()
+    expect(d.params.steps).toBe(20)
+  })
 })
 
 describe('draftFromNaiMetadata', () => {

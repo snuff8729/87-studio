@@ -17,9 +17,27 @@ import {
 } from './reference'
 import { createLogger } from './logger'
 import { recordImageAxisValues, recordImageLibraryLinks } from './parts'
+import { generateComfyImages } from './comfy-generate'
+import { ComfyError, getComfySamplerLists } from './comfy-client'
+import {
+  describeNotReady,
+  isComfyParams,
+  refreshComfySnapshot,
+} from './comfy-snapshot'
 import type { ReferenceData } from './nai'
 import type { ResolvedPrompts } from './prompt'
 import type { ResolvedPositions } from '@/lib/character-positions'
+import type { StyleFollowKey, StyleInfo } from '@/lib/style-bundles'
+import type { WildcardPick } from '@/lib/wildcard'
+import type { ComfySnapshot, Studio87Values } from '@/lib/comfy-types'
+import {
+  buildCharacterList,
+  buildComfyImageMeta,
+  comfyNumericValues,
+  recordedSeed,
+} from '@/lib/comfy-run'
+import { naiSamplerToComfy, naiSchedulerToComfy } from '@/lib/comfy-samplers'
+import { refreshedPendingParams } from '@/lib/comfy-sync'
 import {
   AI_POSITION,
   resolveCharacterPositions,
@@ -462,16 +480,60 @@ export function pauseQueue() {
   persistQueueStopped()
 }
 
-export function resumeQueue() {
+/**
+ * Resume the queue. For an error-stopped ComfyUI job the workflow snapshot is
+ * first refreshed from the latest saved file (spec §2.6 Retry); when the
+ * workflow is not ready the queue stays stopped and the job's error message
+ * is replaced with the new reason.
+ */
+export async function resumeQueue(): Promise<{
+  resumed: boolean
+  refreshed: boolean
+  error?: string
+}> {
   log.info('queue.resume', 'Queue resume requested', {
     previousState: queueStopped,
     stoppedJobId,
   })
+  let refreshed = false
+  let replaced: { old?: ComfySnapshot; snapshot?: ComfySnapshot } = {}
   if (queueStopped === 'error' && stoppedJobId != null) {
+    const jobId = stoppedJobId
+    const stopped = db
+      .select({ resolvedParameters: generationJobs.resolvedParameters })
+      .from(generationJobs)
+      .where(eq(generationJobs.id, jobId))
+      .get()
+    let resolvedParameters = stopped?.resolvedParameters
+    if (resolvedParameters && isComfyJson(resolvedParameters)) {
+      try {
+        const r = await refreshComfySnapshot(resolvedParameters)
+        resolvedParameters = r.json
+        refreshed = r.changed
+        replaced = r
+      } catch (error) {
+        const message = describeNotReady(
+          error instanceof Error ? error.message : String(error),
+        )
+        log.warn('queue.resume.comfyNotReady', 'Workflow not ready on retry', {
+          jobId,
+          error: message,
+        })
+        db.update(generationJobs)
+          .set({ errorMessage: message, updatedAt: new Date().toISOString() })
+          .where(eq(generationJobs.id, jobId))
+          .run()
+        return { resumed: false, refreshed: false, error: message }
+      }
+      // the stop state may have changed while the workflow was checked
+      if (queueStopped !== 'error' || stoppedJobId !== jobId)
+        return { resumed: false, refreshed: false }
+    }
     db.update(generationJobs)
       .set({
         status: 'pending',
         errorMessage: null,
+        ...(refreshed && resolvedParameters && { resolvedParameters }),
         updatedAt: new Date().toISOString(),
       })
       .where(eq(generationJobs.id, stoppedJobId))
@@ -483,11 +545,64 @@ export function resumeQueue() {
       .where(eq(generationJobs.id, stoppedJobId))
       .get()
     if (job?.batchId) updateBatchStatusFromJobs(job.batchId)
+    if (refreshed && replaced.old && replaced.snapshot)
+      propagateComfySnapshot(replaced.old, replaced.snapshot)
   }
   queueStopped = null
   stoppedJobId = null
   persistQueueStopped()
   if (!processing) processQueue()
+  return { resumed: true, refreshed }
+}
+
+/**
+ * Retry/Resume refreshed a snapshot (spec §2.6): pending jobs queued from the
+ * same save (same uid + same old api, e.g. the other scenes of one Generate)
+ * get the new snapshot too, so they don't fail again with the fixed error.
+ * Running/completed/cancelled/failed jobs are left alone. Returns the count.
+ */
+export function propagateComfySnapshot(
+  old: ComfySnapshot,
+  next: ComfySnapshot,
+): number {
+  const pending = db
+    .select({
+      id: generationJobs.id,
+      resolvedParameters: generationJobs.resolvedParameters,
+    })
+    .from(generationJobs)
+    .where(eq(generationJobs.status, 'pending'))
+    .all()
+  let count = 0
+  const now = new Date().toISOString()
+  for (const job of pending) {
+    const json = refreshedPendingParams(job.resolvedParameters, old, next)
+    if (json == null) continue
+    db.update(generationJobs)
+      .set({ resolvedParameters: json, updatedAt: now })
+      .where(
+        and(
+          eq(generationJobs.id, job.id),
+          eq(generationJobs.status, 'pending'),
+        ),
+      )
+      .run()
+    count++
+  }
+  if (count > 0)
+    log.info('comfy.snapshotPropagated', 'Pending jobs moved to the new save', {
+      uid: next.uid,
+      count,
+    })
+  return count
+}
+
+function isComfyJson(json: string): boolean {
+  try {
+    return isComfyParams(JSON.parse(json))
+  } catch {
+    return false
+  }
 }
 
 export function dismissError() {
@@ -605,6 +720,9 @@ async function processJob(jobId: number) {
       totalCount: job.totalCount ?? 1,
     })
 
+    // ComfyUI jobs skip the API key, references and the NAI delay
+    const isComfy = isComfyJson(job.resolvedParameters)
+
     // Get API key
     const apiKeyRow = db
       .select()
@@ -612,7 +730,7 @@ async function processJob(jobId: number) {
       .where(eq(settings.key, 'nai_api_key'))
       .get()
     const apiKey = apiKeyRow?.value || (NAI_MOCK ? 'mock' : '')
-    if (!apiKey) {
+    if (!apiKey && !isComfy) {
       log.error('job.noApiKey', 'No API key configured', { jobId })
       db.update(generationJobs)
         .set({
@@ -655,14 +773,16 @@ async function processJob(jobId: number) {
     // Prepare reference data (once per job, reused for all images)
     const refProjectId = job.projectId ?? null
     const refModel: string = resolvedParameters.model ?? DEFAULT_NAI_MODEL
-    const referenceMode = resolveReferenceMode(
-      resolvedParameters.referenceMode ?? 'none',
-      refModel,
-      {
-        vibe: getEnabledReferences(refProjectId, 'vibe').length,
-        precise: getEnabledReferences(refProjectId, 'precise').length,
-      },
-    )
+    const referenceMode = isComfy
+      ? 'none'
+      : resolveReferenceMode(
+          resolvedParameters.referenceMode ?? 'none',
+          refModel,
+          {
+            vibe: getEnabledReferences(refProjectId, 'vibe').length,
+            precise: getEnabledReferences(refProjectId, 'precise').length,
+          },
+        )
     let referenceData: ReferenceData | undefined
     if (referenceMode === 'vibe') {
       const vibeResult = await prepareVibeData(refProjectId, apiKey, refModel)
@@ -673,11 +793,13 @@ async function processJob(jobId: number) {
     }
 
     const startIndex = job.completedCount ?? 0
+    // ComfyUI KSampler lists for mapping style sampler names (loaded once)
+    let comfySamplers: ComfySamplerLists | undefined
 
     for (let i = startIndex; i < totalCount; i++) {
       // Delay before every request except the first after the queue was idle
       // (applies across jobs too; optionally jittered 0.5x - 1.5x)
-      if (delayBeforeNext && delay > 0) {
+      if (delayBeforeNext && delay > 0 && !isComfy) {
         const waitMs = jitterDelay(delay, jitter)
         log.debug('job.delay', 'Waiting between generations', {
           jobId,
@@ -776,6 +898,34 @@ async function processJob(jobId: number) {
         : styled.parameters
       // Saved metadata keeps the actual width/height, not the random flag
       const { randomResolution: _random, ...savedParameters } = imageParameters
+      if (isComfy) {
+        // only needed to map a followed style sampler to ComfyUI names
+        if (
+          comfySamplers === undefined &&
+          imageStyle &&
+          styled.applied.includes('sampler')
+        )
+          comfySamplers = await getComfySamplerLists().catch(() => null)
+        const done = await runComfyImage({
+          job,
+          index: i,
+          snap: resolvedParameters.comfy,
+          prompts: resolvedPrompts,
+          parameters: imageParameters,
+          style: imageStyle,
+          styleApplied: styled.applied,
+          wildcardPicks,
+          samplers: comfySamplers ?? null,
+          startedAt: imageStart,
+        })
+        // the next NAI request still waits the delay (it only protects NAI)
+        delayBeforeNext = true
+        // interrupted by cancel/pause: nothing saved, completedCount unchanged.
+        // Redo this index; the checks at the loop top return (pending /
+        // cancelled), or the run starts again if the state was cleared meanwhile.
+        if (!done) i -= 1
+        continue
+      }
       // Character positions are resolved per image (random differs each time)
       const positions = resolveImagePositions(resolvedPrompts, imageParameters)
       const { imageData, seed } = await generateImage(
@@ -909,4 +1059,193 @@ async function processJob(jobId: number) {
     stoppedJobId = jobId
     persistQueueStopped()
   }
+}
+
+// ─── ComfyUI run ──────────────────────────────────────────────────────────
+
+type ComfySamplerLists = Awaited<ReturnType<typeof getComfySamplerLists>>
+
+const num = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) ? v : undefined
+const str = (v: unknown): string | undefined =>
+  typeof v === 'string' && v ? v : undefined
+
+/**
+ * One ComfyUI run (one progress step) inside processJob's loop: build the
+ * 87 input values from the per-image values, run the workflow and store
+ * every returned image like a NAI image. Returns false when the run was
+ * interrupted (cancel/pause): nothing saved, no progress.
+ */
+async function runComfyImage(args: {
+  job: typeof generationJobs.$inferSelect
+  index: number
+  snap: ComfySnapshot | undefined
+  prompts: ResolvedPrompts
+  parameters: Record<string, unknown>
+  style: StyleInfo | null
+  styleApplied: Array<StyleFollowKey>
+  wildcardPicks: Array<WildcardPick & { id: number }>
+  samplers: ComfySamplerLists
+  startedAt: number
+}): Promise<boolean> {
+  const { job, index: i, snap, prompts, parameters: p } = args
+  const jobId = job.id
+  if (!snap?.api) throw new Error('ComfyUI 워크플로 사본이 없어요')
+
+  // Style sampler/scheduler (NAI names) → ComfyUI names; unmapped → project value
+  let sampler = str(p.comfySampler)
+  let scheduler = str(p.comfyScheduler)
+  let applied = args.styleApplied
+  if (args.style && applied.includes('sampler')) {
+    const sp = args.style.params
+    const s = sp.sampler
+      ? naiSamplerToComfy(sp.sampler, args.samplers?.samplers ?? [])
+      : undefined
+    const sc = sp.scheduler
+      ? naiSchedulerToComfy(sp.scheduler, args.samplers?.schedulers ?? [])
+      : undefined
+    if (s) sampler = s
+    if (sc) scheduler = sc
+    if (!s && !sc) applied = applied.filter((k) => k !== 'sampler')
+  }
+
+  // Positions go to the character list (no model check: ComfyUI has no V3 rule)
+  const positions =
+    prompts.characterPrompts.length > 0
+      ? resolveCharacterPositions(
+          prompts.characterPrompts.map((c) => c.position ?? AI_POSITION),
+        )
+      : undefined
+
+  const values: Studio87Values = {
+    prompt: prompts.generalPrompt,
+    negative: prompts.negativePrompt,
+    characters: buildCharacterList(prompts.characterPrompts, positions),
+    seed: num(p.seed) ?? Math.floor(Math.random() * 2 ** 32),
+    // unset → the defaults the Params form shows (what you see is sent)
+    ...comfyNumericValues(p),
+    sampler,
+    scheduler,
+  }
+
+  // Cancel (job/batch) or pause interrupts the ComfyUI run (spec §2.6, a
+  // deviation from the NAI rule of waiting for the in-flight request)
+  let result: Awaited<ReturnType<typeof generateComfyImages>>
+  try {
+    result = await generateComfyImages(snap, values, i, () =>
+      shouldInterrupt(jobId),
+    )
+  } catch (error) {
+    if (error instanceof ComfyError && error.kind === 'cancelled') {
+      log.info('job.interrupted', 'ComfyUI run interrupted', {
+        jobId,
+        index: i + 1,
+      })
+      return false
+    }
+    throw error
+  }
+  const duration = Date.now() - args.startedAt
+  // 87 seed pin not wired → the sampler's own seed is the one to record
+  const { seed } = recordedSeed(
+    snap.connectedPins,
+    values.seed,
+    result.controlValues,
+  )
+  log.info('job.progress', 'ComfyUI run finished', {
+    jobId,
+    index: i + 1,
+    seed,
+    promptId: result.promptId,
+    images: result.images.length,
+    durationMs: duration,
+  })
+  if (sessionTiming) {
+    sessionTiming.totalGenerationMs += duration
+    sessionTiming.completedImages += 1
+  }
+
+  const metadata = JSON.stringify(
+    buildComfyImageMeta({
+      snap,
+      promptId: result.promptId,
+      values,
+      sentPrompts: result.sentPrompts,
+      controlValues: result.controlValues,
+      prompts,
+      positions,
+      wildcards: toStoredPicks(args.wildcardPicks),
+      style: args.style ? { bundle: args.style.name, applied } : undefined,
+    }),
+  )
+
+  // Progress is per run: if saving fails part-way, the job fails with
+  // completedCount unchanged and Retry/Resume re-runs the whole run, so the
+  // images saved before the failure stay as (possible) duplicates.
+  for (let n = 0; n < result.images.length; n++) {
+    // index suffix: images of one run share seed and may share the ms
+    const { filePath, thumbnailPath } = saveImage(
+      job.projectId,
+      jobId,
+      seed,
+      result.images[n],
+      n,
+    )
+    await generateThumbnail(filePath, thumbnailPath)
+    const inserted = db
+      .insert(generatedImages)
+      .values({
+        jobId,
+        projectId: job.projectId,
+        projectSceneId: job.projectSceneId,
+        sourceSceneId: job.sourceSceneId,
+        filePath,
+        thumbnailPath,
+        seed,
+        metadata,
+      })
+      .returning()
+      .get()
+    for (const bundleId of prompts.usedBundleIds ?? []) {
+      db.insert(imageBundles)
+        .values({ imageId: inserted.id, bundleId })
+        .onConflictDoNothing()
+        .run()
+    }
+    try {
+      recordImageAxisValues(inserted.id, prompts)
+      recordImageLibraryLinks(inserted.id, prompts)
+    } catch (error) {
+      log.warn('job.axisValues', 'Failed to record image axis values', {
+        jobId,
+        imageId: inserted.id,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  // one run = one progress step
+  db.update(generationJobs)
+    .set({ completedCount: i + 1, updatedAt: new Date().toISOString() })
+    .where(eq(generationJobs.id, jobId))
+    .run()
+  return true
+}
+
+/** Polled (~1 s) while a ComfyUI run is in flight: paused, or job/batch cancelled. */
+function shouldInterrupt(jobId: number): boolean {
+  if (queueStopped === 'paused') return true
+  const row = db
+    .select({
+      status: generationJobs.status,
+      batchStatus: generationBatches.status,
+    })
+    .from(generationJobs)
+    .leftJoin(
+      generationBatches,
+      eq(generationJobs.batchId, generationBatches.id),
+    )
+    .where(eq(generationJobs.id, jobId))
+    .get()
+  return row?.status === 'cancelled' || row?.batchStatus === 'cancelled'
 }

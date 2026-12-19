@@ -56,12 +56,19 @@ export function draftFromStoredMetadata(stored: unknown): BundleDraftSource {
     }
   }
   const prompts = meta?.prompts ?? {}
+  const params = sanitizeStyleParams(meta?.parameters)
+  // ComfyUI images store ComfyUI sampler/scheduler names, which don't fit a
+  // NovelAI style bundle (spec 2.7)
+  if (meta?.engine === 'comfyui') {
+    delete params.sampler
+    delete params.scheduler
+  }
   return {
     prompt:
       typeof prompts.generalPrompt === 'string' ? prompts.generalPrompt : '',
     negative:
       typeof prompts.negativePrompt === 'string' ? prompts.negativePrompt : '',
-    params: sanitizeStyleParams(meta?.parameters),
+    params,
   }
 }
 

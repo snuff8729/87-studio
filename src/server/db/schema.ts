@@ -664,3 +664,14 @@ export const tagRemoteCache = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.tag, table.kind] })],
 )
+
+// ─── ComfyUI workflows (registered by uid = extra.studio87.id) ─────────────
+export const comfyWorkflows = sqliteTable('comfy_workflows', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  uid: text('uid').notNull().unique(),
+  /** last seen path, relative to <comfy_dir>/user/default/workflows, `/` separators */
+  path: text('path').notNull(),
+  name: text('name').notNull(),
+  createdAt: text('created_at').default(sql`(datetime('now'))`),
+  updatedAt: text('updated_at').default(sql`(datetime('now'))`),
+})

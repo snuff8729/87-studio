@@ -183,6 +183,7 @@ src/
 │   │   ├── tag-gallery-content.tsx  # 태그 갤러리 콘텐츠
 │   │   ├── tag-gallery-dialog.tsx   # 태그 갤러리 다이얼로그 (container 지정 시 Radix 다이얼로그 내부에 렌더)
 │   │   └── use-tag-gallery.tsx      # useTagGallery() 훅 + appendTag (모든 프롬프트 입력의 태그 버튼 공용)
+│   ├── comfy/                 # ComfyUI 엔진 UI: comfy-settings-card(설정 카드), folder-browser-dialog(서버 폴더 찾아보기), workflow-browser-dialog(워크플로 등록), workflow-status-badge, comfy-generate(Generate 차단 이유·토스트·Refs 안내), use-comfy(쿼리 훅)
 │   ├── queue/                 # 큐 컴포넌트
 │   │   └── queue-status-widget.tsx  # 큐 상태 위젯
 │   └── workspace/             # 워크스페이스 컴포넌트
@@ -218,9 +219,9 @@ src/
 │       └── tournament-dialog.tsx  # 이상형 월드컵 (토너먼트)
 ├── server/
 │   ├── db/
-│   │   ├── schema.ts          # Drizzle 스키마 정의 (32개 테이블)
+│   │   ├── schema.ts          # Drizzle 스키마 정의 (33개 테이블)
 │   │   ├── index.ts           # DB 연결 (better-sqlite3)
-│   │   └── migrations/        # drizzle-kit 마이그레이션 파일 (0000~0023)
+│   │   └── migrations/        # drizzle-kit 마이그레이션 파일 (0000~0024)
 │   ├── services/
 │   │   ├── prompt.ts          # 프롬프트 합성 로직
 │   │   ├── nai.ts             # NAI API 클라이언트 (모델 선택 지원)
@@ -228,6 +229,7 @@ src/
 │   │   ├── image.ts           # 이미지 저장, 썸네일 생성, 스토리지 관리
 │   │   ├── download.ts        # 다운로드 ZIP 생성, 파일명 템플릿
 │   │   ├── reference.ts       # 참조 이미지 처리 (Vibe 인코딩, Precise 리사이즈/레터박싱)
+│   │   ├── comfy-*.ts         # ComfyUI 엔진: comfy-files(폴더·트리·읽기, fs만), comfy-http(HTTP·오류 문구, DB 없음), comfy-client(설정 URL·object_info 캐시·샘플러 목록), comfy-workflows(등록·검사·id 추적), comfy-nodes(노드 묶음 설치·상태), comfy-snapshot(Generate/Retry 사본), comfy-generate(1회 실행)
 │   │   └── logger.ts          # 구조화된 JSON 로깅 (로테이션)
 │   └── functions/             # Server Functions (21개)
 │       ├── settings.ts        # API 키, 딜레이 설정
@@ -259,6 +261,7 @@ src/
 │   ├── scene-templates.ts     # 씬 템플릿 다이얼로그 순수 로직 (복제 이름, 이동, 키 추천/이름 변경, 레이아웃 파싱)
 │   ├── bundle.ts              # @{bundle:name} 참조 추출/치환 유틸
 │   ├── style-bundles.ts       # 그림체 번들 순수 로직 (pickImageStyle, applyStyleToParams, appendStyleNegative, jitterDelay, detectPromptStyle, StyleParams; 테스트)
+│   ├── comfy-*.ts             # ComfyUI 순수 로직 (comfy-types, comfy-workflow-check, comfy-sync, comfy-run, comfy-samplers, comfy-fingerprint, comfy-issue-text; 테스트) + nai-to-sd.ts(NAI → SD 문법)
 │   ├── wildcard.ts            # 와일드카드 번들 순수 로직 (참조·모드·고정 옵션 파싱, 이미지별 선택, 마커 치환, 미리보기; 테스트)
 │   ├── use-bundles.ts         # 번들 데이터 React Query 훅
 │   ├── utils.ts               # 일반 유틸리티 (cn 등)
@@ -310,6 +313,12 @@ scripts/smoke/parts.mjs        # 캐릭터 파츠 스모크 (중첩 부위·조�
 scripts/smoke/queue.mjs        # 생성 큐 스모크 (NAI_MOCK 서버 전용, 실제 쓰기: 배치 생성·진행 카드·일시정지·드래그 재정렬·취소·실패/재시도·결과 이미지 검증, DB 읽기전용 교차검증)
 scripts/smoke/style-bundles.mjs # 그림체 번들 스모크 (NAI_MOCK 서버 전용, 실제 쓰기; 번들로 저장(갤러리/메타데이터 업로드·중복 이름·Text 종류·설정 일부 해제)·편집·Params 따르기·생성 검증·와일드카드 그림체+Seed Fix·Quick·흔들기, 1440/390)
 scripts/smoke/wildcard.mjs     # 와일드카드 번들 스모크 (NAI_MOCK 서버 전용, 실제 쓰기: 번들 에디터(스위치·모드·개수·배지·Add bundle)·워크스페이스 순차 4장·Quick :random/:seq/고정 옵션/번들 참조 줄·갤러리 promptTag, DB 읽기전용 교차검증)
+scripts/smoke/fake-comfy.mjs   # 가짜 ComfyUI 서버 (`--port 8199 [--fail-validation] [--fail-exec] [--history-delay ms] [--images n] [--log file]`; /system_stats·/object_info(픽스처)·/prompt(본문을 jsonl에 기록, COMBO 값 검증)·/history·/view(sharp PNG)·/interrupt; `GET /queue`(아직 안 끝난 프롬프트); `POST /__control`로 down·실패·지연·장수 토글 + 진행 중 프롬프트에 `interruptExternal`(ComfyUI에서 중단) / `vanish`(대기열에서 삭제), `GET /__state`)
+scripts/smoke/comfy.mjs        # ComfyUI 엔진 스모크 (NAI_MOCK 서버 + fake-comfy 전용, 새 seed 필요, 실제 쓰기; `FAKE_COMFY`, `COMFY_FIXTURE_DIR`(픽스처 복사 위치): 설정·노드 설치·등록·배지, 워크스페이스 2씬×2·Quick, 시드/본문/metadata 교차검증, 2장 실행, 연결 끊김·node_errors·재저장 Retry·준비 안 됨 Retry, 없는 값 경고(등록·배지·Params, Generate 허용) → 2씬 중 1씬 검증 실패 → 고친 저장본 → 재시도 시 대기 씬까지 새 사본, ComfyUI에서 중단/삭제 문구 + 재시도, 재설치 시 옛 파일 제거, extra_pnginfo, 실행 중 일시정지/취소 interrupt, 이름 변경/삭제/복원, 1440/390)
+scripts/smoke/fixtures/comfy/  # 가짜 ComfyUI 폴더 (`ComfyUI/main.py`, `custom_nodes/`, `user/default/workflows/{정상,87없음,저장필요,없는값}.json` — 정상 = 확장이 저장한 실제 파일)
+scripts/comfy-test-instance.mjs # 실제 ComfyUI 테스트 인스턴스 `start|stop|restart|status` (포트 8189, `--cpu`, 임시 user/custom_nodes/output/temp/input, 기본은 87 노드만 로드; 8188 거부, PID로만 종료)
+scripts/comfy-nodes-check.mjs  # 노드 묶음 검사 (fingerprint 벡터 + 8189 인스턴스 실행 검사, `--ui`면 저장 훅까지)
+comfy-nodes/ComfyUI-87studio/  # ComfyUI 노드 묶음 (Studio87Input/Studio87Output + web/ 저장 훅·fingerprint, 버전 1)
 scripts/demo/                  # 데모 데이터: seed.mjs(가짜 데이터 생성, `--out demo*` 지정 가능), start-demo.bat(빌드 결과를 ./demo 데이터로 :3001에 NAI_MOCK=1로 실행). `npm run demo`, `npm run demo:seed`
 LICENSE                        # GPL-3.0
 THIRD_PARTY_NOTICES.md         # NAIA2.0 (DNT-LAB, GPL-3.0) 출처·커밋 SHA·변환 내용
@@ -710,7 +719,7 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 - **ZIP 형식**으로 이미지 데이터 반환 (fflate로 압축 해제)
 - ZIP 압축 해제 후 이미지 파일 추출하여 `data/images/{projectId}/`에 저장
 
-## DB 스키마 (Drizzle ORM) — 32개 테이블 (캐릭터 파츠 6개는 "캐릭터 파츠" 절 참고)
+## DB 스키마 (Drizzle ORM) — 33개 테이블 (캐릭터 파츠 6개는 "캐릭터 파츠" 절 참고)
 
 ### projects
 
@@ -976,11 +985,21 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 | created_at             | text                                |                                                |
 | updated_at             | text                                |                                                |
 
+### comfy_workflows (마이그레이션 0024)
+
+| 컬럼       | 타입                        | 설명                                                   |
+| ---------- | --------------------------- | ------------------------------------------------------ |
+| id         | integer (PK, autoincrement) | 프로젝트/Quick parameters의 `comfyWorkflowId`          |
+| uid        | text (NOT NULL, UNIQUE)     | 워크플로 번호표 (`extra.studio87.id`)                   |
+| path       | text                        | 마지막으로 본 경로 (워크플로 폴더 기준, `/` 구분)        |
+| name       | text                        | 표시 이름 (`.json` 제외, 하위 폴더는 `폴더 / 이름`)     |
+| created_at / updated_at | text           |                                                        |
+
 ### settings (앱 설정 저장용)
 
 | 컬럼       | 타입            | 설명                                            |
 | ---------- | --------------- | ----------------------------------------------- |
-| key        | text (PK)       | 설정 키 (예: 'nai_api_key', 'generation_delay', 'generation_delay_jitter') |
+| key        | text (PK)       | 설정 키 (예: 'nai_api_key', 'generation_delay', 'generation_delay_jitter', 'comfy_dir', 'comfy_url', 'comfy_samplers_cache') |
 | value      | text (NOT NULL) | 설정 값                                         |
 | updated_at | text            |                                                 |
 
@@ -1010,6 +1029,27 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
   - 기본값은 **해제 = 파일 보존**. 서버 함수 `deleteProjectScene({ id, deleteFiles })` / `bulkDeleteProjectScenes({ ids, deleteFiles })`의 `deleteFiles` 기본값은 `false`
   - 보존된 파일은 DB에 없는 고아 파일이 되며 설정 › 스토리지의 고아 파일 정리로 나중에 삭제 가능 (다이얼로그 힌트에 안내)
   - 단일 이미지 삭제(갤러리/상세)는 기존대로 파일도 삭제
+
+## ComfyUI 엔진
+
+- 스펙: `docs/superpowers/specs/2026-12-19-comfyui-engine-design.md` (gitignored, 작업 폴더에만). 생성 흐름(프로젝트·씬·캐릭터·번들·큐·갤러리)은 그대로, 엔진만 사용자가 등록한 ComfyUI 워크플로로 바꾼다. 엔진이 NAI(또는 `engine` 없음)이면 기존 동작 그대로
+- **노드 묶음** `comfy-nodes/ComfyUI-87studio/` (버전 `STUDIO87_NODES_VERSION = 1` = Python `__version__`): `Studio87Input`(카테고리 `87 Studio`, 위젯 `prompt, negative, characters, seed, width, height, steps, cfg, cfg_rescale, sampler, scheduler` = 테스트 값, 출력 핀 13개 고정 순서 `prompt, negative, combined_prompt, combined_negative, characters, seed, width, height, steps, cfg, cfg_rescale, sampler, scheduler`), `Studio87Output`(OUTPUT_NODE, temp 폴더에 `87studio_` PNG, ui `studio87_images`(+ 미리보기용 `images`)). 화면 확장 `web/studio87.js`가 `ComfyWorkflow.prototype.save`를 감싸 저장(Ctrl+S·메뉴·다른 이름으로·자동 저장)마다 `extra.studio87 = {id, path, api(graphToPrompt().output), fingerprint, version, controls}`를 같은 파일에 기록(87 입력 노드가 루트·서브그래프 정의 어디에도 없으면 graphToPrompt 없이 바로 통과, 아무것도 안 바꿈). `Studio87Output` PNG는 ComfyUI 기본 압축(compress_level 4). fingerprint 규칙은 `web/studio87-fingerprint.js`(87-studio `src/lib/comfy-fingerprint.ts`가 재사용, 테스트 벡터 `fingerprint.vectors.json`)
+- **설정 › ComfyUI** (`comfy-settings-card.tsx`): 폴더(`comfy_dir`, main.py 폴더 또는 그 위 폴더 → 정규화, 서버 폴더 찾아보기), 주소(`comfy_url`, 기본 `http://127.0.0.1:8188`, 연결 점 + 버전), 87 노드(설치 = `custom_nodes/ComfyUI-87studio/` 폴더만 지운 뒤 앱 내장 폴더를 복사(옛 파일 안 남음) — 87-studio가 ComfyUI 폴더에 쓰는 유일한 경우; 상태 설치 안 됨/설치됨 vN/업데이트 있음/로드 안 됨), 워크플로 목록(상태 배지·⋯ 등록 해제 — 파일은 그대로) + ＋ 등록(워크플로 폴더 트리, 87 노드 있음/없음/이미 등록됨/복사본 칩, 문제가 있으면 이유 + "그래도 등록"(없는 값만 있으면 경고 토스트와 함께 바로 등록); `extra.studio87`이 없는 파일은 번호표가 없어 등록 불가 — "ComfyUI에서 열어 저장해 주세요", 87 노드가 아예 없으면 그 이유 목록)
+- **동기화**: 워크플로는 경로가 아니라 `uid`(번호표)로 추적 — 마지막 경로에 같은 uid가 있으면 그 파일, 없으면 워크플로 폴더 전체에서 같은 uid(최신 수정 파일)를 찾아 경로·이름 갱신(이름 변경/이동/복원 자동 반영), 없으면 "파일 없음". 같은 uid가 두 파일이면 다른 쪽은 "복사본(번호표 중복)". 검사(`checkWorkflow`): 87 노드 없음 > 저장 필요(`extra.studio87` 없음 / fingerprint 불일치) > ComfyUI에 없는 노드 > 정상. 없는 COMBO 값(`badValue`)은 **경고만**(상태는 정상 + issues, `hasWarnings`; 노란 "경고: 없는 값…" 배지·목록 + "생성은 할 수 있어요" 안내, 설정 목록·Params·등록 토스트) — ComfyUI가 VALIDATE_INPUTS 노드(LoadImage `pasted/…` 등)의 목록 검사를 건너뛰므로 막지 않고 실행 시 `/prompt` 검증에 맡김; ComfyUI 연결 안 됨이면 파일 기반 검사만(정상 + offline). 확인 시점 = 설정·Params·워크플로 Select 열 때, Generate/Retry 때 (폴더 감시 없음)
+- **Params**(워크스페이스·Quick 공용 `ParameterForm`): 맨 위 엔진 Segmented(`engine`, NovelAI 선택 = 키 삭제), ComfyUI면 모델 대신 워크플로 Select(`comfyWorkflowId`) + 상태, 87 입력에서 연결 안 된 핀의 항목은 흐림 "이 워크플로에선 안 쓰임", Sampler/Scheduler는 ComfyUI KSampler 목록(`comfySampler`/`comfyScheduler`, 첫 항목 "워크플로 값" = 보내지 않음), UC 프리셋·SMEA/DYN·VAR+·DECRISP 숨김, Refs 탭 흐림 + 안내, Chars 탭 위치 안내 한 줄. 워크플로가 정상이 아니면 Generate 비활성 + 이유 한 줄(연결만 안 된 경우는 허용 → 큐 오류 배너)
+- **생성 경로**: Generate 시 `attachComfySnapshot`이 재검사 후 `resolved_parameters.comfy`(`{workflowId, uid, name, path, api, inputNodeId, outputNodeIds, connectedPins, controls, workflow}`; `workflow` = 저장 그래프에서 `extra.studio87`을 뺀 것(`pngWorkflow`) → `/prompt`의 `extra_data.extra_pnginfo.workflow`로 ComfyUI Run처럼 전송)에 사본 저장 — 이후 ComfyUI 수정은 대기 중 작업에 영향 없음. 비정상이면 `COMFY_WORKFLOW_NOT_READY:<issues JSON>` → 토스트 "워크플로를 실행할 수 없어요". Retry(배너 재시도·retryBatch·retryJob)는 `refreshComfySnapshot`으로 최신 저장본 사본으로 갱신(바뀌면 토스트 "최신 워크플로로 다시 시도했어요"; 같은 uid + 같은 옛 api 사본을 가진 **대기(pending) 작업도 함께** 새 사본으로 — `propagateComfySnapshot`/`refreshedPendingParams`(comfy-sync.ts), 진행 중·완료·취소 작업은 그대로), 비정상이면 실패 유지 + 배너에 읽을 수 있는 이유. `processJob`(generation.ts)은 와일드카드·그림체·Rnd Res 등 이미지별 값을 같이 계산한 뒤 `runComfyImage`로 분기: 87 입력 값 설정(프롬프트·캐릭터는 `naiToSd`로 NAI → SD 문법 변환, 크기·steps·cfg·cfg_rescale이 비어 있으면 Params 표시 기본값 832×1216·28·5·0을 보냄(`comfyNumericValues`), sampler/scheduler는 정했을 때만), `controls`(control after generate)는 실행마다 적용(randomize 새 값, increment/decrement = 저장값 ± 이미지 인덱스), `/prompt` → `/history` 1초 폴링(30분 타임아웃, 10회마다 `GET /queue`에 없고 history도 없으면 "ComfyUI 대기열에서 이 작업이 사라졌어요 (ComfyUI에서 지운 것 같아요)", ComfyUI에서 중단(`execution_interrupted`)은 "ComfyUI에서 실행이 중단됐어요" — 우리 취소/일시정지는 실패 아님) → 87 출력 노드 이미지 `/view` → 기존 저장 경로(실행 1회에 여러 장이면 모두 저장, 파일명 `…_<n>.png`, 진행은 실행 1회 = 1). ComfyUI 작업 앞에서는 딜레이 없음, API 키 검사·참조 이미지 없음. 일시정지/취소 시 진행 중 ComfyUI 실행은 `/interrupt`로 즉시 중단(이미지 버림, 실패 아님 — NAI는 기존처럼 완료 대기)
+- 오류 문구(큐 배너): "ComfyUI에 연결할 수 없어요 (주소)", "ComfyUI에서 실행이 중단됐어요", "ComfyUI 대기열에서 이 작업이 사라졌어요 (…)", node_errors → "노드 #7 LoraLoader: lora_name 'x' 없음"(첫 3개), 실행 오류 → "노드 #12 KSampler: 메시지", "87 Studio 출력 노드에서 이미지가 나오지 않았어요", "30분 안에 끝나지 않아 중단했어요"
+- **이미지 metadata**: `engine: 'comfyui'`, `comfy: {workflowId, workflowName, workflowPath, promptId, sentPrompts(변환 후), controlValues}`, `prompts`(87 문법), `parameters`(실제 쓰인 값, ComfyUI sampler 이름; 87 입력에서 연결 안 된 핀의 값은 뺌. 87 시드 핀이 연결 안 됐으면 `recordedSeed`가 controls의 첫 seed/noise_seed 값을 `parameters.seed`·`generated_images.seed`·파일명에 기록, 그것도 없으면 seed 생략), `characterPositions` 등. 이미지 상세 "ComfyUI · 워크플로 이름" + "ComfyUI가 쓴 값". 번들로 저장 시 sampler/scheduler 제외
+- 캐릭터 목록 JSON(`characters` 핀): 씬에 등장하는 캐릭터만 Chars 순서 `[{name, prompt, negative, position: {x,y}|null}]`, 위치는 이미지마다 `resolveCharacterPositions`(전원 AI면 null, V3 규칙 없음)
+- 테스트: 순수 로직 `src/lib/__tests__/comfy-*.test.ts`, `nai-to-sd.test.ts` (픽스처 `src/lib/__tests__/fixtures/comfy/`), 서버 `src/server/services/__tests__/comfy-{workflows,http,snapshot}.test.ts`
+- **스모크** (실제 ComfyUI 없이): `fake-comfy.mjs` + `comfy.mjs`
+  ```bash
+  runtime/node/node.exe scripts/demo/seed.mjs --out demo-mock
+  NAI_MOCK=1 NAI_MOCK_DELAY_MS=1500 STUDIO_DATA_DIR=$PWD/demo-mock/data runtime/node/node.exe node_modules/vite/bin/vite.js dev --port 3100 --strictPort
+  runtime/node/node.exe scripts/smoke/fake-comfy.mjs --port 8199
+  PW_CORE=<playwright-core> runtime/node/node.exe scripts/smoke/comfy.mjs http://127.0.0.1:3100 demo-mock/data/studio.db
+  ```
+- **실제 ComfyUI 확인**은 테스트 인스턴스만(`node scripts/comfy-test-instance.mjs start`, 8189, 임시 폴더, `--cpu`). 사용자의 ComfyUI(8188)에는 `POST /prompt` 금지(GET만), 사용자 ComfyUI 폴더는 바꾸지 않는다. 종료는 PID로만
 
 ## NAI Mock 모드 (유료 API 없이 큐 테스트)
 

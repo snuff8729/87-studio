@@ -168,10 +168,16 @@ export function ImageGenerationInfo({
   const [loading, setLoading] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const meta = parseStored(detail.metadata)
+  const comfy = meta?.engine === 'comfyui'
 
   async function toggle() {
     const willExpand = !expanded
     setExpanded(willExpand)
+    // ComfyUI images: the stored metadata is the source (no NAI PNG chunks)
+    if (comfy) {
+      setLoaded(true)
+      return
+    }
     if (willExpand && !loaded && imageSrc) {
       setLoading(true)
       try {
@@ -194,11 +200,14 @@ export function ImageGenerationInfo({
 
   return (
     <div className="mb-4" data-detail-nai>
+      {comfy && <ComfyEngineInfo meta={meta} />}
       <button
         onClick={toggle}
         className="flex items-center justify-between w-full text-sm text-muted-foreground mb-2 hover:text-foreground transition-colors"
       >
-        <span>{t('imageDetail.naiMetadata')}</span>
+        <span>
+          {comfy ? t('comfy.detail.info') : t('imageDetail.naiMetadata')}
+        </span>
         <span className="text-xs">{expanded ? '▲' : '▼'}</span>
       </button>
       {expanded && (
@@ -212,7 +221,8 @@ export function ImageGenerationInfo({
             </div>
           )}
           {naiMeta && <NaiMetadataView metadata={naiMeta} />}
-          {loaded && !naiMeta && (
+          {loaded && comfy && <ComfyStoredInfo meta={meta} />}
+          {loaded && !comfy && !naiMeta && (
             <>
               <p className="text-xs text-muted-foreground">
                 {t('imageDetail.noNaiMetadata')}
@@ -232,6 +242,98 @@ export function ImageGenerationInfo({
               {!naiShowsRefs && <StoredReferences meta={meta} />}
             </>
           )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * ComfyUI image (spec §2.7): "ComfyUI · <workflow name at that time>" at the
+ * top of the parameter area + the values ComfyUI used for controls not fed
+ * by 87 (seeds etc.).
+ */
+function ComfyEngineInfo({ meta }: { meta: any }) {
+  const { t } = useTranslation()
+  const name =
+    typeof meta?.comfy?.workflowName === 'string' ? meta.comfy.workflowName : ''
+  const controls = Object.entries(
+    (meta?.comfy?.controlValues ?? {}) as Record<string, unknown>,
+  ).filter(([, v]) => typeof v === 'number' || typeof v === 'string')
+  return (
+    <div className="mb-3 space-y-1.5">
+      <div
+        data-testid="image-engine"
+        className="text-sm font-medium"
+        title={meta?.comfy?.workflowPath}
+      >
+        ComfyUI{name ? ` · ${name}` : ''}
+      </div>
+      {controls.length > 0 && (
+        <div data-comfy-control-values>
+          <span className="mb-0.5 block text-xs text-muted-foreground">
+            {t('comfy.detail.controlValues')}
+          </span>
+          <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
+            {controls.map(([key, value]) => {
+              const dot = key.indexOf('.')
+              const id = dot > 0 ? key.slice(0, dot) : key
+              const input = dot > 0 ? key.slice(dot + 1) : ''
+              return (
+                <NaiRow
+                  key={key}
+                  label={t('comfy.detail.node', { id, input })}
+                  value={String(value)}
+                />
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** ComfyUI image: sent parameters (only the ones that have a value) + 87 prompts */
+function ComfyStoredInfo({ meta }: { meta: any }) {
+  const { t } = useTranslation()
+  const p = meta?.parameters ?? {}
+  const rows: Array<[string, string | number]> = []
+  if (p.width != null && p.height != null)
+    rows.push([t('imageDetail.size'), `${p.width}x${p.height}`])
+  if (p.steps != null) rows.push([t('imageDetail.steps'), p.steps])
+  if (p.scale != null) rows.push([t('imageDetail.cfg'), p.scale])
+  if (p.cfgRescale != null) rows.push(['Rescale', p.cfgRescale])
+  if (p.seed != null) rows.push([t('imageDetail.seed'), p.seed])
+  if (p.sampler) rows.push([t('imageDetail.sampler'), p.sampler])
+  if (p.scheduler) rows.push(['Scheduler', p.scheduler])
+  return (
+    <div className="space-y-3" data-comfy-stored-info>
+      {rows.length > 0 && (
+        <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs">
+          {rows.map(([label, value]) => (
+            <NaiRow key={label} label={label} value={value} />
+          ))}
+        </div>
+      )}
+      {meta?.prompts?.generalPrompt && (
+        <div>
+          <label className="text-xs text-muted-foreground block mb-0.5">
+            {t('imageDetail.generalPrompt')}
+          </label>
+          <p className="text-xs font-mono text-foreground/80 whitespace-pre-wrap bg-secondary/50 p-1.5 rounded-md max-h-28 overflow-y-auto">
+            {meta.prompts.generalPrompt}
+          </p>
+        </div>
+      )}
+      {meta?.prompts?.negativePrompt && (
+        <div>
+          <label className="text-xs text-muted-foreground block mb-0.5">
+            {t('imageDetail.negativePrompt')}
+          </label>
+          <p className="text-xs font-mono text-foreground/80 whitespace-pre-wrap bg-secondary/50 p-1.5 rounded-md max-h-20 overflow-y-auto">
+            {meta.prompts.negativePrompt}
+          </p>
         </div>
       )}
     </div>

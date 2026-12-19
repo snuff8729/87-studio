@@ -37,10 +37,15 @@ export function EditorLeftPanel({
               key={tab.id}
               value={tab.id}
               data-onboarding={tab.onboarding}
-              className="h-full flex-none px-2.5 text-xs after:bg-primary group-data-horizontal/tabs:after:bottom-0"
+              data-inactive={tab.inactive ? '' : undefined}
+              title={tab.inactive}
+              className={cn(
+                'h-full flex-none px-2.5 text-xs after:bg-primary group-data-horizontal/tabs:after:bottom-0',
+                tab.inactive && 'opacity-50',
+              )}
             >
               {tab.label}
-              {tab.badge !== undefined && tab.badge > 0 && (
+              {!tab.inactive && tab.badge !== undefined && tab.badge > 0 && (
                 <span className="min-w-4 rounded-full bg-muted px-1 text-center text-[10px] leading-4 font-medium text-muted-foreground tabular-nums">
                   {tab.badge}
                 </span>

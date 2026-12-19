@@ -62,8 +62,8 @@ export function SortableList({
 
   function handleDragEnd({ active, over }: DragEndEvent) {
     if (!over || active.id === over.id) return
-    const from = ids.indexOf(active.id as SortableId)
-    const to = ids.indexOf(over.id as SortableId)
+    const from = ids.indexOf(active.id)
+    const to = ids.indexOf(over.id)
     if (from === -1 || to === -1) return
     onReorder(arrayMove(ids, from, to))
   }

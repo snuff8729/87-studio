@@ -166,7 +166,7 @@ export function parseOutfitEntries(raw: unknown): Array<OutfitEntry> {
 export function toOutfitEntries(
   input: ReadonlyArray<number | OutfitEntry>,
 ): Array<OutfitEntry> {
-  return parseOutfitEntries(input as unknown)
+  return parseOutfitEntries(input)
 }
 
 export function outfitEntryIds(raw: unknown): Array<number> {
