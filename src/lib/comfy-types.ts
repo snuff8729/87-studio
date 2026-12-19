@@ -5,9 +5,10 @@
  */
 
 /** Must equal `__version__` in comfy-nodes/ComfyUI-87studio/__init__.py */
-export const STUDIO87_NODES_VERSION = 1
+export const STUDIO87_NODES_VERSION = 2
 export const INPUT_CLASS = 'Studio87Input'
 export const OUTPUT_CLASS = 'Studio87Output'
+export const LORA_CLASS = 'Studio87Lora'
 /** Output pins of the 87 input node, in slot order (index 0–12). */
 export const INPUT_PINS = [
   'prompt',

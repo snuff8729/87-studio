@@ -5,6 +5,8 @@ import numpy as np
 from PIL import Image
 
 import comfy.samplers
+import comfy.sd
+import comfy.utils
 import folder_paths
 
 CATEGORY = "87 Studio"
@@ -108,12 +110,80 @@ class Studio87Output:
         return {"ui": {"studio87_images": results, "images": results}}
 
 
+def _lora_list(loras):
+    """Parse the loras JSON `[{name, strength}]`; anything invalid becomes []."""
+    try:
+        data = json.loads(loras) if isinstance(loras, str) and loras.strip() else []
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(data, list):
+        return []
+    out = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        strength = item.get("strength", 1.0)
+        if not isinstance(name, str) or not name:
+            continue
+        if isinstance(strength, bool) or not isinstance(strength, (int, float)):
+            continue
+        out.append((name, float(strength)))
+    return out
+
+
+class Studio87Lora:
+    """LoRAs chosen in 87 Studio. The `loras` widget is a test value used when
+    the workflow is run directly in ComfyUI; 87 Studio overwrites it per image
+    with JSON like [{"name": "folder/file.safetensors", "strength": 0.8}]
+    (name = path relative to the ComfyUI loras folder, as in LoraLoader)."""
+
+    def __init__(self):
+        self.cache = {}  # full path -> loaded LoRA state dict
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "model": ("MODEL",),
+                "loras": ("STRING", {"multiline": True, "default": ""}),
+            },
+            "optional": {
+                "clip": ("CLIP",),
+            },
+        }
+
+    RETURN_TYPES = ("MODEL", "CLIP")
+    RETURN_NAMES = ("MODEL", "CLIP")
+    FUNCTION = "run"
+    CATEGORY = CATEGORY
+    DESCRIPTION = "Applies the LoRAs sent by 87 Studio (one strength for model and clip)."
+
+    def run(self, model, loras, clip=None):
+        for name, strength in _lora_list(loras):
+            if strength == 0:
+                continue
+            path = folder_paths.get_full_path("loras", name)
+            if path is None:
+                raise FileNotFoundError(f"LoRA not found: {name}")
+            lora = self.cache.get(path)
+            if lora is None:
+                lora = comfy.utils.load_torch_file(path, safe_load=True)
+                self.cache[path] = lora
+            model, clip = comfy.sd.load_lora_for_models(
+                model, clip, lora, strength, strength if clip is not None else 0
+            )
+        return (model, clip)
+
+
 NODE_CLASS_MAPPINGS = {
     "Studio87Input": Studio87Input,
     "Studio87Output": Studio87Output,
+    "Studio87Lora": Studio87Lora,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "Studio87Input": "87 Studio Input",
     "Studio87Output": "87 Studio Output",
+    "Studio87Lora": "87 Studio LoRA",
 }

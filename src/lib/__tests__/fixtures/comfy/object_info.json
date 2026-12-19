@@ -264,6 +264,54 @@
   "name": "Studio87Output",
   "category": "87 Studio"
  },
+ "Studio87Lora": {
+  "input": {
+   "required": {
+    "model": [
+     "MODEL"
+    ],
+    "loras": [
+     "STRING",
+     {
+      "multiline": true,
+      "default": ""
+     }
+    ]
+   },
+   "optional": {
+    "clip": [
+     "CLIP"
+    ]
+   }
+  },
+  "input_order": {
+   "required": [
+    "model",
+    "loras"
+   ],
+   "optional": [
+    "clip"
+   ]
+  },
+  "output": [
+   "MODEL",
+   "CLIP"
+  ],
+  "output_is_list": [
+   false,
+   false
+  ],
+  "output_name": [
+   "MODEL",
+   "CLIP"
+  ],
+  "name": "Studio87Lora",
+  "display_name": "87 Studio LoRA",
+  "description": "Applies the LoRAs sent by 87 Studio (one strength for model and clip).",
+  "python_module": "custom_nodes.ComfyUI-87studio",
+  "category": "87 Studio",
+  "output_node": false
+ },
  "CheckpointLoaderSimple": {
   "input": {
    "required": {
@@ -315,7 +363,10 @@
       "Moss\\MAnime\\MGONG-MOSS-V1.safetensors",
       "Moss\\MAnime\\Moss-nai5-其三.safetensors",
       "Moss\\MAnime\\Moss-画风-Blender3D渲染(nai5其八）V2.safetensors",
-      "Moss\\MAnime\\Moss-画风-油亮湿润皮肤_000003000.safetensors"
+      "Moss\\MAnime\\Moss-画风-油亮湿润皮肤_000003000.safetensors",
+      "Moss\\bibi\\bibi_v6.safetensors",
+      "Moss\\MAnime\\crosscore.safetensors",
+      "speed.safetensors"
      ],
      {
       "tooltip": "The name of the LoRA."
