@@ -316,3 +316,42 @@ describe('getUcPresetLabel', () => {
     expect(getUcPresetLabel(99)).toBe('Unknown (99)')
   })
 })
+
+describe('parseNAIMetadata - 87studio chunk', () => {
+  it('reads the 87studio tEXt JSON next to A1111 parameters', async () => {
+    const info = { engine: 'comfyui', loras: [{ name: 'a.safetensors', strength: 0.8 }] }
+    const png = buildPngWithChunks([
+      makeIHDR(),
+      makeTextChunk('parameters', 'girl\nNegative prompt: bad\nSteps: 20, Size: 832x1216'),
+      makeTextChunk('87studio', JSON.stringify(info)),
+      makeIEND(),
+    ])
+    const r = await parseNAIMetadata(png)
+    expect(r?.prompt).toBe('girl')
+    expect(r?.steps).toBe(20)
+    expect(r?.studio87).toEqual(info)
+  })
+
+  it('87studio alone still yields a result', async () => {
+    const png = buildPngWithChunks([
+      makeIHDR(),
+      makeTextChunk('87studio', '{"engine":"comfyui"}'),
+      makeIEND(),
+    ])
+    const r = await parseNAIMetadata(png)
+    expect(r?.studio87).toEqual({ engine: 'comfyui' })
+    expect(r?.source).toBe('text_chunk')
+  })
+
+  it('ignores a broken 87studio chunk', async () => {
+    const png = buildPngWithChunks([
+      makeIHDR(),
+      makeTextChunk('Comment', JSON.stringify({ prompt: 'x' })),
+      makeTextChunk('87studio', '{oops'),
+      makeIEND(),
+    ])
+    const r = await parseNAIMetadata(png)
+    expect(r?.prompt).toBe('x')
+    expect(r?.studio87).toBeUndefined()
+  })
+})

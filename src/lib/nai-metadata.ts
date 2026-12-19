@@ -61,6 +61,21 @@ export interface NAIMetadata {
 
   source?: 'text_chunk' | 'stealth_alpha'
   raw?: Record<string, unknown>
+
+  /**
+   * 87 Studio generation info (`87studio` iTXt/tEXt chunk, written for
+   * ComfyUI images): the image metadata JSON.
+   */
+  studio87?: Studio87PngInfo
+}
+
+/** Fields of the `87studio` chunk (image metadata) the app reads. */
+export interface Studio87PngInfo {
+  prompts?: unknown
+  loras?: unknown
+  engine?: string
+  comfy?: unknown
+  [key: string]: unknown
 }
 
 // ─── Gzip decompression ─────────────────────────────────────────────────────
@@ -327,6 +342,7 @@ async function extractTextChunkMetadata(
   let offset = 8
   let metadata: NAIMetadata | null = null
   let modelSource: string | null = null
+  let studio87: Studio87PngInfo | null = null
 
   while (offset < bytes.length) {
     const length =
@@ -369,6 +385,14 @@ async function extractTextChunkMetadata(
           }
         } else if (keyword === 'Source') {
           modelSource = value
+        } else if (keyword === '87studio') {
+          try {
+            const parsed = JSON.parse(value) as unknown
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+              studio87 = parsed as Studio87PngInfo
+          } catch {
+            /* ignore */
+          }
         }
       }
     }
@@ -379,6 +403,10 @@ async function extractTextChunkMetadata(
 
   if (metadata && modelSource) {
     metadata.model = modelSource
+  }
+  if (studio87) {
+    metadata ??= { source: 'text_chunk' }
+    metadata.studio87 = studio87
   }
 
   return metadata
