@@ -110,18 +110,15 @@ export const createTagBookmark = createServerFn({ method: 'POST' })
   .inputValidator((data: { name: string; memo?: string }) => data)
   .handler(async ({ data }) => bookmarkWrites.createTagBookmark(data))
 
-
 export const updateTagBookmark = createServerFn({ method: 'POST' })
   .inputValidator((data: { id: number; memo?: string }) => data)
   .handler(async ({ data }) =>
     bookmarkWrites.updateTagBookmark({ id: data.id, memo: data.memo }),
   )
 
-
 export const deleteTagBookmark = createServerFn({ method: 'POST' })
   .inputValidator((id: number) => id)
   .handler(async ({ data: id }) => bookmarkWrites.deleteTagBookmark(id))
-
 
 // ── Image management ──
 
@@ -130,7 +127,6 @@ export const addBookmarkImageFromGallery = createServerFn({ method: 'POST' })
     (data: { bookmarkId: number; galleryImageId: number }) => data,
   )
   .handler(async ({ data }) => bookmarkWrites.addBookmarkImageFromGallery(data))
-
 
 /** Adds gallery images to a bookmark, skipping ones it already holds. */
 export const addBookmarkImagesFromGallery = createServerFn({ method: 'POST' })
@@ -141,7 +137,6 @@ export const addBookmarkImagesFromGallery = createServerFn({ method: 'POST' })
     const r = await bookmarkWrites.addBookmarkImagesFromGallery(data)
     return { added: r.added, skipped: r.skipped }
   })
-
 
 export const addBookmarkImageUpload = createServerFn({ method: 'POST' })
   .inputValidator(
@@ -178,11 +173,9 @@ export const removeBookmarkImage = createServerFn({ method: 'POST' })
   .inputValidator((id: number) => id)
   .handler(async ({ data: id }) => bookmarkWrites.removeBookmarkImage(id))
 
-
 export const setBookmarkThumbnail = createServerFn({ method: 'POST' })
   .inputValidator((data: { bookmarkId: number; imageId: number }) => data)
   .handler(async ({ data }) => bookmarkWrites.setBookmarkThumbnail(data))
-
 
 // ── Classification tags ──
 
@@ -201,4 +194,3 @@ export const setBookmarkTags = createServerFn({ method: 'POST' })
     (data: { bookmarkId: number; tagNames: Array<string> }) => data,
   )
   .handler(async ({ data }) => bookmarkWrites.setBookmarkTags(data))
-

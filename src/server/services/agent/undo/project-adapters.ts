@@ -410,7 +410,11 @@ export function sceneIndex(id: number): number {
     .findIndex((r) => r.id === id)
 }
 
-export async function moveToIndex(projectId: number, id: number, index: number) {
+export async function moveToIndex(
+  projectId: number,
+  id: number,
+  index: number,
+) {
   for (let guard = 0; guard < 500; guard++) {
     const cur = sceneIndex(id)
     if (cur < 0 || cur === index) return

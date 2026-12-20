@@ -21,12 +21,12 @@ import {
   overrideId,
   overrideSnapshot,
   reserveTargetId,
+  sceneCreateSnapshot,
   sceneFull,
   sceneImageCount,
   sceneIndex,
   sceneInfo,
   sceneOverridesDigest,
-  sceneCreateSnapshot,
   sceneSnapshot,
 } from '../undo/project-adapters'
 import {

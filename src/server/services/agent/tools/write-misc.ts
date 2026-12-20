@@ -124,7 +124,11 @@ function packOrThrow(id: number, ctx: ToolCtx) {
   )
 }
 
-function assertFreePackName(projectId: number, name: string, exceptId?: number) {
+function assertFreePackName(
+  projectId: number,
+  name: string,
+  exceptId?: number,
+) {
   const others = packsOfProject(projectId)
     .filter((p) => p.id !== exceptId)
     .map((p) => p.name)
@@ -141,7 +145,7 @@ const PACK_ERRORS = {
 const createPack = defineWriteTool({
   name: 'create_pack',
   description:
-    "Add an empty scene pack (a group of scenes) to a project, at the end. Pack names are unique within the project. Add scenes to it with add_scene (packId) or move_scenes. Returns the new packId.",
+    'Add an empty scene pack (a group of scenes) to a project, at the end. Pack names are unique within the project. Add scenes to it with add_scene (packId) or move_scenes. Returns the new packId.',
   parameters: schema(
     { projectId: S.int('Project id'), name: S.str('Pack name') },
     ['projectId', 'name'],
@@ -294,11 +298,7 @@ const deletePack = defineWriteTool({
       entries: [
         {
           label: target,
-          before: tr(
-            l,
-            `${sceneIds.length} scenes`,
-            `씬 ${sceneIds.length}개`,
-          ),
+          before: tr(l, `${sceneIds.length} scenes`, `씬 ${sceneIds.length}개`),
           after: null,
         },
       ],
@@ -408,9 +408,14 @@ const reorderScene = defineWriteTool({
         : [],
       note: u.keys.length ? undefined : noChange(l),
       run: async () => {
-        if (u.keys.length) await moveToIndex(info.projectId, info.scene.id, index)
+        if (u.keys.length)
+          await moveToIndex(info.projectId, info.scene.id, index)
         return {
-          llm: { ok: true, sceneId: info.scene.id, position: sceneIndex(info.scene.id) },
+          llm: {
+            ok: true,
+            sceneId: info.scene.id,
+            position: sceneIndex(info.scene.id),
+          },
           changes: u.record ? [u.record] : [],
           broadcast: [
             {
@@ -562,7 +567,11 @@ function refLabel(l: Locale, r: referenceWrites.ReferenceRow) {
     referenceWrites
       .referencesOf(r.projectId, r.type as referenceWrites.ReferenceType)
       .findIndex((x) => x.id === r.id) + 1
-  return kindLabel(l, 'reference', `${r.type === 'vibe' ? 'Vibe' : 'Precise'} ${pos || '?'}`)
+  return kindLabel(
+    l,
+    'reference',
+    `${r.type === 'vibe' ? 'Vibe' : 'Precise'} ${pos || '?'}`,
+  )
 }
 
 function referenceOrThrow(id: number, ctx: ToolCtx) {
@@ -579,9 +588,10 @@ function referenceOrThrow(id: number, ctx: ToolCtx) {
   )
 }
 
-function referenceBroadcast(
-  r: { id: number; projectId: number | null },
-): Array<ChangedTarget> {
+function referenceBroadcast(r: {
+  id: number
+  projectId: number | null
+}): Array<ChangedTarget> {
   return [
     {
       type: 'reference',
@@ -648,9 +658,7 @@ const addReference = defineWriteTool({
         summary: owner,
         href: refHref(projectId),
       },
-      entries: [
-        { label: fieldLabel(l, 'kind'), before: null, after: type },
-      ],
+      entries: [{ label: fieldLabel(l, 'kind'), before: null, after: type }],
       note:
         type === 'vibe'
           ? tr(
@@ -800,7 +808,9 @@ const reorderReferences = defineWriteTool({
   description:
     'Set the order of the reference images of one type (all vibe or all precise references of the same project / Quick Generate): pass ALL their ids in the new order.',
   parameters: schema(
-    { referenceIds: S.ints('Every reference id of that type, in the new order') },
+    {
+      referenceIds: S.ints('Every reference id of that type, in the new order'),
+    },
     ['referenceIds'],
   ),
   grade: 'write',
@@ -812,10 +822,7 @@ const reorderReferences = defineWriteTool({
     const type = first.type as referenceWrites.ReferenceType
     const all = referenceWrites.referencesOf(first.projectId, type)
     const allIds = all.map((r) => r.id)
-    if (
-      ids.length !== allIds.length ||
-      ids.some((id) => !allIds.includes(id))
-    )
+    if (ids.length !== allIds.length || ids.some((id) => !allIds.includes(id)))
       throw new ToolError(
         `Pass every ${type} reference id of this ${first.projectId === null ? 'Quick Generate' : 'project'} exactly once: ${allIds.join(', ')}`,
       )
@@ -839,7 +846,13 @@ const reorderReferences = defineWriteTool({
       entries:
         oldOrder === newOrder
           ? []
-          : [{ label: fieldLabel(l, 'index'), before: oldOrder, after: newOrder }],
+          : [
+              {
+                label: fieldLabel(l, 'index'),
+                before: oldOrder,
+                after: newOrder,
+              },
+            ],
       note: moved.length ? undefined : noChange(l),
       run: async () => {
         const labels = new Map(all.map((r) => [r.id, refLabel(l, r)]))
@@ -1122,7 +1135,10 @@ const deleteBookmark = defineWriteTool({
   name: 'delete_bookmark',
   description:
     'Delete a tag bookmark (by "id" or "name") with its memo, tags and image list (gallery images themselves stay). Can be undone unless it holds uploaded images (their files are deleted).',
-  parameters: schema({ id: S.int('Bookmark id'), name: S.str('Bookmark name') }),
+  parameters: schema({
+    id: S.int('Bookmark id'),
+    name: S.str('Bookmark name'),
+  }),
   grade: 'delete',
   planKind: 'bookmark',
   plan: (o, ctx) => {

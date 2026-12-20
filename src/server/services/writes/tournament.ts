@@ -40,7 +40,9 @@ function bump(imageId: number, kind: 'win' | 'lose', by: 1 | -1) {
       : generatedImages.tournamentLosses
   const value = by > 0 ? sql`${col} + 1` : sql`max(0, ${col} - 1)`
   db.update(generatedImages)
-    .set(kind === 'win' ? { tournamentWins: value } : { tournamentLosses: value })
+    .set(
+      kind === 'win' ? { tournamentWins: value } : { tournamentLosses: value },
+    )
     .where(eq(generatedImages.id, imageId))
     .run()
 }

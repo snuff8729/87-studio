@@ -11,10 +11,7 @@ import {
   tournamentMatches,
 } from '../../../db/schema'
 import { referencesOf } from '../../writes/references'
-import {
-  bookmarkImagesOf,
-  bookmarkTagNames,
-} from '../../writes/tag-bookmarks'
+import { bookmarkImagesOf, bookmarkTagNames } from '../../writes/tag-bookmarks'
 import { sceneInfo } from '../undo/project-adapters'
 import { thumbUrl } from './read-tools'
 import { ToolError } from './types'
@@ -165,7 +162,8 @@ const getBookmark: AgentTool = {
   run: async (args) => {
     const o = argsOf(args)
     const ref = o.id ?? o.name
-    if (ref === undefined) throw new ToolError('Pass the bookmark "id" or "name"')
+    if (ref === undefined)
+      throw new ToolError('Pass the bookmark "id" or "name"')
     const hit = resolveRef('bookmark', ref, bookmarkList())
     const b = db
       .select()
@@ -203,7 +201,7 @@ const getTournament: AgentTool = {
   name: 'get_tournament',
   grade: 'read',
   description:
-    "Tournament (이상형 월드컵) state of a project scene: every image of the scene with its wins / losses / win rate (best first), the number of matches and the latest matches. A match compares two images of the same scene: left wins, right wins, both_win or both_lose.",
+    'Tournament (이상형 월드컵) state of a project scene: every image of the scene with its wins / losses / win rate (best first), the number of matches and the latest matches. A match compares two images of the same scene: left wins, right wins, both_win or both_lose.',
   parameters: schema(
     { sceneId: { type: 'integer', description: 'Project scene id' } },
     ['sceneId'],

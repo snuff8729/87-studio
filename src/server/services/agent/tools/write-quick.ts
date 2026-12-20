@@ -206,8 +206,7 @@ const quickUpdate = defineWriteTool({
     if (Object.keys(axes).length) action.globalAxisValues = globalAxisIds(axes)
     const count = optInt(o, 'count')
     if (count !== undefined) {
-      if (count < 1 || count > 100)
-        throw new ToolError('"count" must be 1–100')
+      if (count < 1 || count > 100) throw new ToolError('"count" must be 1–100')
       action.count = count
     }
     const fields: QuickFields = {

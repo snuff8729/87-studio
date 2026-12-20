@@ -344,8 +344,7 @@ export function applyQuickAction(
       checkAxes(action.globalAxisValues, 'globalAxisValues')
       if (action.globalAxisValues !== undefined) fields.globalAxisValues = true
       if (action.count !== undefined) {
-        if (!isQuickCount(action.count))
-          fail('count must be an integer 1–100')
+        if (!isQuickCount(action.count)) fail('count must be an integer 1–100')
         fields.count = true
       }
       if (Object.keys(fields).length === 0) fail('Nothing to change')

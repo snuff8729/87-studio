@@ -4,7 +4,7 @@
  * `bookmark-image`) and tournament matches (`match`). Writes go through
  * `services/writes/*`, like the tools.
  */
-import { and, asc, eq } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { db } from '../../../db'
 import {
   generatedImages,
@@ -271,8 +271,7 @@ async function recreateBookmark(before: Obj): Promise<string> {
       })
     let thumb: number | null = null
     for (const img of images) {
-      if (img.source !== 'gallery' || !imageExists(img.galleryImageId))
-        continue
+      if (img.source !== 'gallery' || !imageExists(img.galleryImageId)) continue
       const added = await bookmarkWrites.addBookmarkImageFromGallery({
         bookmarkId: created.id,
         galleryImageId: img.galleryImageId!,
@@ -296,13 +295,16 @@ async function recreateBookmark(before: Obj): Promise<string> {
 registerUndoAdapter('bookmark', {
   snapshot: (id) => Promise.resolve(bookmarkSnapshot(Number(id))),
   restore: (id, before) => restoreBookmark(Number(id), before as Obj),
-  remove: (id) =>
-    bookmarkWrites.deleteTagBookmark(Number(id)).then(() => {}),
+  remove: (id) => bookmarkWrites.deleteTagBookmark(Number(id)).then(() => {}),
   recreate: (before) => recreateBookmark(before as Obj),
   inUse: (id) =>
     Promise.resolve(
       bookmarkWrites.bookmarkImagesOf(Number(id)).length > 0
-        ? tr(locale(), 'images were added to it since', '이후에 이미지가 생겨서')
+        ? tr(
+            locale(),
+            'images were added to it since',
+            '이후에 이미지가 생겨서',
+          )
         : null,
     ),
 })
@@ -351,8 +353,7 @@ async function recreateBookmarkImage(before: Obj): Promise<string> {
 registerUndoAdapter('bookmark-image', {
   snapshot: (id) => Promise.resolve(bookmarkImageSnapshot(Number(id))),
   restore: () => Promise.reject(new Error('not supported')),
-  remove: (id) =>
-    bookmarkWrites.removeBookmarkImage(Number(id)).then(() => {}),
+  remove: (id) => bookmarkWrites.removeBookmarkImage(Number(id)).then(() => {}),
   recreate: (before) => recreateBookmarkImage(before as Obj),
 })
 
@@ -378,13 +379,3 @@ registerUndoAdapter('match', {
   restore: () => Promise.reject(new Error('not supported')),
   remove: (id) => tournamentWrites.removeMatch(Number(id)).then(() => {}),
 })
-
-/** Images of a scene (tournament checks). */
-export function sceneImageIds(sceneId: number): Array<number> {
-  return db
-    .select({ id: generatedImages.id })
-    .from(generatedImages)
-    .where(and(eq(generatedImages.projectSceneId, sceneId)))
-    .all()
-    .map((r) => r.id)
-}
