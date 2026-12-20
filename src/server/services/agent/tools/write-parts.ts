@@ -6,10 +6,10 @@
  * through `services/writes/library`; adapters in `../undo/parts-adapters.ts`.
  * planKind is `library` for all of them.
  */
-import { asc, eq, isNull, or } from 'drizzle-orm'
+import { and, asc, desc, eq, isNull, or } from 'drizzle-orm'
 import { db } from '../../../db'
 import {
-  generatedImages,
+  imageLibraryLinks,
   libraryAreas,
   libraryAxes,
   libraryCharacters,
@@ -27,6 +27,7 @@ import {
   libraryCharacterSnapshot,
   outfitItemRow,
   outfitItemSnapshot,
+  ownerDigest,
   siblingIds,
 } from '../undo/parts-adapters'
 import { LORAS_SCHEMA, lorasArg, lorasText } from './parts-common'
@@ -48,6 +49,7 @@ import {
   schema,
   toJson,
   tr,
+  unknownRef,
 } from './write-helpers'
 import { ToolError } from './types'
 import type { DiffEntry, Json, Locale, Obj } from './write-helpers'
@@ -168,17 +170,35 @@ function dedupeByName<T extends { name: string }>(rows: Array<T>): Array<T> {
   })
 }
 
-export function imageArg(v: unknown, key = 'thumbnailImageId'): number | null {
+/**
+ * Thumbnail of a library character / outfit item / outfit preset: an image
+ * linked to it (`image_library_links`), null = automatic.
+ */
+export function imageArg(
+  v: unknown,
+  link: { kind: 'character' | 'item' | 'preset'; refId: number },
+  key = 'thumbnailImageId',
+): number | null {
   if (v === null) return null
   if (typeof v !== 'number' || !Number.isInteger(v) || v <= 0)
     throw new ToolError(`"${key}" must be an image id or null (= automatic)`)
-  const row = db
-    .select({ id: generatedImages.id })
-    .from(generatedImages)
-    .where(eq(generatedImages.id, v))
-    .get()
-  if (!row) throw new ToolError(`Unknown image ${v}`)
-  return v
+  const linked = db
+    .select({ id: imageLibraryLinks.imageId })
+    .from(imageLibraryLinks)
+    .where(
+      and(
+        eq(imageLibraryLinks.kind, link.kind),
+        eq(imageLibraryLinks.refId, link.refId),
+      ),
+    )
+    .orderBy(desc(imageLibraryLinks.imageId))
+    .all()
+  if (linked.some((r) => r.id === v)) return v
+  throw unknownRef(
+    `image id (an image linked to this ${link.kind === 'item' ? 'outfit item' : link.kind === 'preset' ? 'outfit preset' : 'library character'})`,
+    v,
+    linked.slice(0, 11).map((r) => ({ id: r.id, name: `image #${r.id}` })),
+  )
 }
 
 export function idOrName(o: Obj, what: string) {
@@ -439,7 +459,10 @@ const createLibraryCharacter = defineWriteTool({
               targetLabel: target,
               op: 'create' as const,
               before: null,
-              after: libraryCharacterSnapshot(row.id),
+              after: {
+                ...(libraryCharacterSnapshot(row.id) ?? {}),
+                '#digest': ownerDigest('character', row.id),
+              },
               undoable: true,
             },
           ],
@@ -461,7 +484,8 @@ const updateLibraryCharacter = defineWriteTool({
     loras: LORAS_SCHEMA,
     thumbnailImageId: {
       type: ['integer', 'null'],
-      description: 'Image id to show as thumbnail; null = automatic',
+      description:
+        'Id of an image linked to it (generated with it), shown as the thumbnail; null = automatic',
     },
   }),
   grade: 'write',
@@ -480,7 +504,10 @@ const updateLibraryCharacter = defineWriteTool({
     if (o.loras !== undefined)
       next.loras = toJson(await lorasArg(o.loras, parseLoras(c.loras)))
     if (o.thumbnailImageId !== undefined)
-      next.thumbnailImageId = imageArg(o.thumbnailImageId)
+      next.thumbnailImageId = imageArg(o.thumbnailImageId, {
+        kind: 'character',
+        refId: c.id,
+      })
     if (Object.keys(next).length === 0)
       throw new ToolError(
         'Nothing to change: pass newName, description, loras or thumbnailImageId',
@@ -597,7 +624,10 @@ const createOutfitItem = defineWriteTool({
               targetLabel: target,
               op: 'create' as const,
               before: null,
-              after: outfitItemSnapshot(row.id),
+              after: {
+                ...(outfitItemSnapshot(row.id) ?? {}),
+                '#digest': ownerDigest('item', row.id),
+              },
               undoable: true,
             },
           ],
@@ -652,7 +682,8 @@ const updateOutfitItem = defineWriteTool({
     renameVariables: S.textMap('Old variable name → new name'),
     thumbnailImageId: {
       type: ['integer', 'null'],
-      description: 'Image id to show as thumbnail; null = automatic',
+      description:
+        'Id of an image linked to it (generated with it), shown as the thumbnail; null = automatic',
     },
   }),
   grade: 'write',
@@ -696,7 +727,10 @@ const updateOutfitItem = defineWriteTool({
       next.variables = toJson(plan.variables)
     }
     if (o.thumbnailImageId !== undefined)
-      next.thumbnailImageId = imageArg(o.thumbnailImageId)
+      next.thumbnailImageId = imageArg(o.thumbnailImageId, {
+        kind: 'item',
+        refId: it.id,
+      })
     if (Object.keys(next).length === 0)
       throw new ToolError(
         'Nothing to change: pass newName, description, conditions, areas, coverRules, variables, renameVariables or thumbnailImageId',

@@ -148,6 +148,8 @@ export interface WritePreview {
   /** Asks in every mode (auto included) and has no undo */
   irreversible: boolean
   irreversibleReason?: string
+  /** This call's grade when it differs from the tool's (e.g. a write that spends Anlas) */
+  grade?: 'write' | 'delete' | 'cost'
 }
 
 export const PLAN_KINDS = [

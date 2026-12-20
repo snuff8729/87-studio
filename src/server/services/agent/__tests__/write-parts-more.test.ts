@@ -26,6 +26,7 @@ const { db } = await import('../../../db')
 const schema = await import('../../../db/schema')
 const { asc, eq } = await import('drizzle-orm')
 const h = await import('./write-harness')
+const { __resetClientChannelForTests } = await import('../client-channel')
 const libraryWrites = await import('../../writes/library')
 const { findTool } = await import('../tools/registry')
 const { isWriteTool } = await import('../tools/write-types')
@@ -229,6 +230,28 @@ describe('character slot parts', () => {
     expect(rows).toHaveLength(2)
     expect(results(await h.undoAll(rows))).toEqual(['undone', 'undone'])
     expect(slot(p.characterId).libraryCharacterId).toBe(lib.ch.id)
+    expect(JSON.parse(override(p.s1, p.characterId)!.outfitItemIds!)).toEqual([
+      { id: lib.skirt.id },
+    ])
+  })
+
+  it('undo of a link keeps scene outfits the user set afterwards', async () => {
+    const p = project()
+    const lib = await library()
+    const { rows } = await h.apply('update_character', {
+      characterId: p.characterId,
+      libraryCharacter: lib.ch.id,
+    })
+    // the user sets a scene outfit after the agent linked the slot
+    db.insert(schema.characterSceneOverrides)
+      .values({
+        projectSceneId: p.s1,
+        characterId: p.characterId,
+        outfitItemIds: JSON.stringify([{ id: lib.skirt.id }]),
+      })
+      .run()
+    expect(results(await h.undoAll(rows))).toEqual(['undone'])
+    expect(slot(p.characterId).libraryCharacterId).toBeNull()
     expect(JSON.parse(override(p.s1, p.characterId)!.outfitItemIds!)).toEqual([
       { id: lib.skirt.id },
     ])
@@ -566,6 +589,86 @@ describe('parts library tools', () => {
     expect(JSON.parse(fr[1].conditions!)).toEqual({ [newAxis.id]: [sit.id] })
   })
 
+  it('Undo all after create → local axis → fragments → delete leaves nothing behind', async () => {
+    const name = uniq('Temp')
+    const c = await h.apply('create_library_character', { name })
+    const id = c.llm.libraryCharacterId as number
+    const ax = await h.apply('create_axis', {
+      name: 'Mood',
+      values: ['Calm', 'Angry'],
+      owner: { characterId: id },
+    })
+    const fr = await h.apply('add_fragments', {
+      owner: { characterId: id },
+      fragments: [
+        { text: 'smile', conditions: { Mood: ['Calm'] } },
+        { text: 'scowl' },
+      ],
+    })
+    const capeName = uniq('Cape')
+    const it2 = await h.apply('create_outfit_item', { name: capeName })
+    const itemId = it2.llm.outfitItemId as number
+    const fr2 = await h.apply('add_fragments', {
+      owner: { itemId },
+      fragments: [{ text: 'red cape' }],
+    })
+    const del = await h.apply('delete_library_character', { id })
+    const del2 = await h.apply('delete_outfit_item', { id: itemId })
+    const rows = [
+      ...c.rows,
+      ...ax.rows,
+      ...fr.rows,
+      ...it2.rows,
+      ...fr2.rows,
+      ...del.rows,
+      ...del2.rows,
+    ]
+    const out = await h.undoAll(rows)
+    expect(results(out).every((r) => r === 'undone')).toBe(true)
+    const all = (t: typeof schema.libraryCharacters | typeof schema.outfitItems) =>
+      db.select().from(t).all()
+    expect(all(schema.libraryCharacters).some((x) => x.name === name)).toBe(false)
+    expect(all(schema.outfitItems).some((x) => x.name === capeName)).toBe(false)
+    expect(
+      db
+        .select()
+        .from(schema.fragments)
+        .all()
+        .some((f) => ['smile', 'scowl', 'red cape'].includes(f.text ?? '')),
+    ).toBe(false)
+    expect(
+      db.select().from(schema.libraryAxes).all().some((a) => a.name === 'Mood'),
+    ).toBe(false)
+  })
+
+  it('library deletes refresh every project that uses the row', async () => {
+    const lib = await library()
+    const p1 = project()
+    const p2 = project()
+    const p3 = project()
+    for (const p of [p1, p2])
+      db.update(schema.characters)
+        .set({ libraryCharacterId: lib.ch.id })
+        .where(eq(schema.characters.id, p.characterId))
+        .run()
+    db.insert(schema.characterSceneOverrides)
+      .values({
+        projectSceneId: p3.s1,
+        characterId: p3.characterId,
+        outfitItemIds: JSON.stringify([{ id: lib.skirt.id }]),
+      })
+      .run()
+    const projectsOf = (b: Array<{ type: string; id?: string }> | undefined) =>
+      (b ?? [])
+        .filter((t) => t.type === 'project')
+        .map((t) => Number(t.id))
+        .sort((x, y) => x - y)
+    const a = await h.apply('delete_library_character', { id: lib.ch.id })
+    expect(projectsOf(a.out.broadcast)).toEqual([p1.projectId, p2.projectId])
+    const b = await h.apply('delete_outfit_item', { id: lib.skirt.id })
+    expect(projectsOf(b.out.broadcast)).toEqual([p3.projectId])
+  })
+
   it('delete with linked images is irreversible', async () => {
     const lib = await library()
     const p = project()
@@ -642,6 +745,60 @@ describe('parts library tools', () => {
     const b = await h.apply('duplicate_outfit_item', { id: lib.item.id })
     expect(results(await h.undoAll(b.rows))).toEqual(['undone'])
   })
+
+  it('duplicate / detach copies: undo is skipped after a same-count edit (text, conditions, local axes)', async () => {
+    const lib = await library()
+    // fragment text edited (count unchanged)
+    const a = await h.apply('duplicate_library_character', { id: lib.ch.id })
+    const copyChar = a.llm.libraryCharacterId as number
+    const f = db
+      .select()
+      .from(schema.fragments)
+      .where(eq(schema.fragments.characterId, copyChar))
+      .get()!
+    await libraryWrites.updateFragment({ id: f.id, text: 'gold hair' })
+    expect(results(await h.undoAll(a.rows))).toEqual(['skip-in-use'])
+    // local axis value added (fragments untouched)
+    const b = await h.apply('duplicate_outfit_item', { id: lib.item.id })
+    const copyItem = b.llm.outfitItemId as number
+    const zip = db
+      .select()
+      .from(schema.libraryAxes)
+      .where(eq(schema.libraryAxes.ownerItemId, copyItem))
+      .get()!
+    await libraryWrites.createAxisValue({ axisId: zip.id, name: 'Half' })
+    expect(results(await h.undoAll(b.rows))).toEqual(['skip-in-use'])
+    // fragment condition edited on a detach copy
+    const p = project()
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      libraryCharacter: lib.ch.id,
+      outfit: [lib.item.id],
+    })
+    const d = await h.apply('detach_character', { characterId: p.characterId })
+    const itemCopy = (d.llm.itemIdMap as Record<string, number>)[
+      String(lib.item.id)
+    ]
+    const itemFrag = db
+      .select()
+      .from(schema.fragments)
+      .where(eq(schema.fragments.itemId, itemCopy))
+      .get()!
+    const view = globalAxis('View')
+    await libraryWrites.updateFragment({
+      id: itemFrag.id,
+      conditions: { [view.id]: [view.values[0].id] },
+    })
+    const out = await h.undoAll(d.rows)
+    expect(
+      db
+        .select()
+        .from(schema.outfitItems)
+        .where(eq(schema.outfitItems.id, itemCopy))
+        .get(),
+    ).toBeDefined()
+    expect(results(out)).toContain('skip-in-use')
+  })
 })
 
 // ─── presets, axes, areas ───────────────────────────────────────────────────
@@ -675,6 +832,7 @@ describe('presets, axes and areas', () => {
   })
 
   it('create_axis / update_axis (rename, reorder = new default) / delete + undo', async () => {
+    h.fakeTab()
     const name = uniq('Mood')
     const c = await h.apply('create_axis', {
       name,
@@ -718,6 +876,7 @@ describe('presets, axes and areas', () => {
   })
 
   it('deleting an axis / value used in a condition is irreversible; an unused value comes back', async () => {
+    h.fakeTab()
     const lib = await library()
     await libraryWrites.createFragment({
       itemId: lib.item.id,
@@ -750,6 +909,36 @@ describe('presets, axes and areas', () => {
     ).toEqual(['Closed', 'Open'])
   })
 
+  it('create_axis / create_area undo still removes them after a sibling reorder', async () => {
+    const axName = uniq('Light')
+    const c = await h.apply('create_axis', { name: axName, values: ['Day'] })
+    const axisId = c.llm.axisId as number
+    const globals = db
+      .select()
+      .from(schema.libraryAxes)
+      .all()
+      .filter((a) => a.ownerCharacterId == null && a.ownerItemId == null)
+      .map((a) => a.id)
+    await libraryWrites.reorderAxes({
+      ids: [axisId, ...globals.filter((x) => x !== axisId)],
+    })
+    const areaName = uniq('Belt')
+    const ar = await h.apply('create_area', { name: areaName })
+    const areaId = db
+      .select()
+      .from(schema.libraryAreas)
+      .all()
+      .find((a) => a.name === areaName)!.id
+    const areas = db.select().from(schema.libraryAreas).all().map((a) => a.id)
+    await libraryWrites.reorderAreas({
+      ids: [areaId, ...areas.filter((x) => x !== areaId)],
+    })
+    expect(results(await h.undoAll([...c.rows, ...ar.rows]))).toEqual([
+      'undone',
+      'undone',
+    ])
+  })
+
   it('areas: create under a parent, move, delete + undo; a used area is irreversible', async () => {
     const name = uniq('Collar')
     await h.apply('create_area', { name, parent: 'Top' })
@@ -775,6 +964,105 @@ describe('presets, axes and areas', () => {
     expect((await h.preview('delete_area', { area: 'Top' })).irreversible).toBe(
       true,
     )
+  })
+})
+
+// ─── Quick Generate refs to the library (browser state) ────────────────────
+
+describe('Quick refs to the library', () => {
+  it('deleting an axis value Quick has chosen is irreversible; with no tab to ask too', async () => {
+    const ax = await libraryWrites.createAxis({
+      name: uniq('Q'),
+      values: ['A', 'B', 'C'],
+    })
+    h.fakeTab({ globalAxisValues: { [ax.id]: ax.values[1].id } })
+    const used = await h.preview('delete_axis_value', {
+      axis: ax.id,
+      value: 'B',
+    })
+    expect(used.irreversible).toBe(true)
+    expect(used.irreversibleReason).toMatch(/Quick Generate has it set/)
+    expect(
+      (await h.preview('delete_axis', { axis: ax.id })).irreversibleReason,
+    ).toMatch(/Quick Generate has it set/)
+    const free = await h.preview('delete_axis_value', { axis: ax.id, value: 'C' })
+    expect(free.irreversible).toBe(false)
+    __resetClientChannelForTests()
+    const unknown = await h.preview('delete_axis_value', {
+      axis: ax.id,
+      value: 'C',
+    })
+    expect(unknown.irreversible).toBe(true)
+    expect(unknown.irreversibleReason).toMatch(/no app tab/)
+  })
+
+  it('undo of a library character / outfit item delete relinks Quick characters', async () => {
+    const lib = await library()
+    const pose = await libraryWrites.createAxis({
+      name: 'Pose',
+      ownerCharacterId: lib.ch.id,
+      values: ['Stand', 'Sit'],
+    })
+    const tab = h.fakeTab({
+      characters: [
+        {
+          id: 'c0',
+          name: 'Rina',
+          prompt: '',
+          negative: '',
+          libraryCharacterId: lib.ch.id,
+          outfit: [{ id: lib.item.id, vars: { color: 'red' } }],
+          axisValues: {
+            [pose.id]: pose.values[1].id,
+            [lib.zip.id]: lib.zip.values[1].id,
+          },
+        },
+      ],
+    })
+    const a = await h.apply('delete_library_character', { id: lib.ch.id })
+    const b = await h.apply('delete_outfit_item', { id: lib.item.id })
+    expect(results(await h.undoAll([...a.rows, ...b.rows]))).toEqual([
+      'undone',
+      'undone',
+    ])
+    const ch = db
+      .select()
+      .from(schema.libraryCharacters)
+      .all()
+      .find((x) => x.name === lib.ch.name)!
+    const item = db
+      .select()
+      .from(schema.outfitItems)
+      .all()
+      .find((x) => x.name === lib.item.name)!
+    const newPose = db
+      .select()
+      .from(schema.libraryAxes)
+      .where(eq(schema.libraryAxes.ownerCharacterId, ch.id))
+      .get()!
+    const newZip = db
+      .select()
+      .from(schema.libraryAxes)
+      .where(eq(schema.libraryAxes.ownerItemId, item.id))
+      .get()!
+    const sit = db
+      .select()
+      .from(schema.libraryAxisValues)
+      .where(eq(schema.libraryAxisValues.axisId, newPose.id))
+      .all()
+      .find((v) => v.name === 'Sit')!
+    const open = db
+      .select()
+      .from(schema.libraryAxisValues)
+      .where(eq(schema.libraryAxisValues.axisId, newZip.id))
+      .all()
+      .find((v) => v.name === 'Open')!
+    expect(ch.id).not.toBe(lib.ch.id)
+    expect(tab.quick.characters[0]).toMatchObject({
+      libraryCharacterId: ch.id,
+      outfit: [{ id: item.id, vars: { color: 'red' } }],
+      axisValues: { [newPose.id]: sit.id, [newZip.id]: open.id },
+    })
   })
 })
 

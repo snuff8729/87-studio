@@ -27,8 +27,10 @@ import {
   parseTriggers,
   updateLoraInfo,
 } from '../../lora-library'
+import { repointTarget } from '../changes'
 import { lastLocale } from '../locale'
 import { toJson, tr } from '../tools/write-helpers'
+import { quickUsesAxis, readQuickLibraryRefs } from './quick-refs'
 import { registerUndoAdapter } from './registry'
 import type { Json, Obj } from '../tools/write-helpers'
 import {
@@ -198,6 +200,33 @@ export function axisUsage(axisId: number, valueId?: number): string | null {
   return null
 }
 
+/**
+ * `axisUsage` + Quick Generate (browser state, asked from the latest app
+ * tab). Without a tab to ask: `unknownIsUsed` → treated as used (the safe
+ * choice for deletes: Quick would keep pointing at the old ids), else unused.
+ */
+export async function axisUsageWithQuick(
+  axisId: number,
+  valueId: number | undefined,
+  unknownIsUsed: boolean,
+): Promise<string | null> {
+  const inDb = axisUsage(axisId, valueId)
+  if (inDb) return inDb
+  const l = locale()
+  const q = await readQuickLibraryRefs()
+  if (!q)
+    return unknownIsUsed
+      ? tr(
+          l,
+          'Quick Generate may have it set (no app tab open to check)',
+          'Quick Generate에서 고른 값일 수 있어서 (확인할 앱 탭이 없음)',
+        )
+      : null
+  return quickUsesAxis(q, axisId, valueId)
+    ? tr(l, 'Quick Generate has it set', 'Quick Generate에서 고른 값이라서')
+    : null
+}
+
 // ─── axis ───────────────────────────────────────────────────────────────────
 
 export function axisRow(id: number) {
@@ -299,9 +328,14 @@ registerUndoAdapter('axis', {
       values: ((b.values ?? []) as Array<Obj>).map((v) => String(v.name)),
     })
     if (typeof b.index === 'number') await moveAxis(ax.id, b.index)
+    // values come back with new ids (same order): follow them in other rows
+    ;((b.values ?? []) as Array<Obj>).forEach((v, i) => {
+      if (typeof v.id === 'number' && ax.values[i])
+        repointTarget('axis-value', String(v.id), String(ax.values[i].id))
+    })
     return String(ax.id)
   },
-  inUse: (id) => Promise.resolve(axisUsage(Number(id))),
+  inUse: (id) => axisUsageWithQuick(Number(id), undefined, false),
 })
 
 // ─── body area ──────────────────────────────────────────────────────────────

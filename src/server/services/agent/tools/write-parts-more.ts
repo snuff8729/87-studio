@@ -6,14 +6,17 @@
  * Deleting something that is referenced elsewhere strips those references
  * (or image links), so such deletes are flagged irreversible.
  */
-import { asc, count, eq } from 'drizzle-orm'
+import { asc, count, eq, isNotNull } from 'drizzle-orm'
 import { db } from '../../../db'
 import {
+  characterSceneOverrides,
   characters,
   fragments,
   libraryAxes,
   loras as lorasTable,
   outfitPresets,
+  projectScenePacks,
+  projectScenes,
 } from '../../../db/schema'
 import * as libraryWrites from '../../writes/library'
 import {
@@ -24,6 +27,7 @@ import {
 import {
   libraryCharacterSnapshot,
   outfitItemSnapshot,
+  ownerDigest,
   ownerFull,
   ownerImageCount,
 } from '../undo/parts-adapters'
@@ -36,7 +40,7 @@ import {
   axisGroupIds,
   axisRow,
   axisSnapshot,
-  axisUsage,
+  axisUsageWithQuick,
   axisValuesOf,
   loraSnapshot,
   presetImageCount,
@@ -83,6 +87,7 @@ import {
   schema,
   toJson,
   tr,
+  withoutIndex,
 } from './write-helpers'
 import { ToolError } from './types'
 import type { DiffEntry, Json, Locale, Obj } from './write-helpers'
@@ -140,6 +145,54 @@ const deleted = (
   undoable,
 })
 
+/**
+ * Projects whose slots / scene overrides use a library character (link) or
+ * an outfit item (default or scene outfit): their open workspaces refresh.
+ */
+function projectsUsing(kind: 'character' | 'item', id: number): Array<number> {
+  const out = new Set<number>()
+  if (kind === 'character') {
+    for (const r of db
+      .select({ p: characters.projectId })
+      .from(characters)
+      .where(eq(characters.libraryCharacterId, id))
+      .all())
+      out.add(r.p)
+    return [...out]
+  }
+  const has = (raw: string | null) =>
+    parseOutfitEntries(raw).some((e) => e.id === id)
+  for (const r of db
+    .select({ p: characters.projectId, o: characters.outfitItemIds })
+    .from(characters)
+    .all())
+    if (has(r.o)) out.add(r.p)
+  for (const r of db
+    .select({
+      p: projectScenePacks.projectId,
+      o: characterSceneOverrides.outfitItemIds,
+    })
+    .from(characterSceneOverrides)
+    .innerJoin(
+      projectScenes,
+      eq(projectScenes.id, characterSceneOverrides.projectSceneId),
+    )
+    .innerJoin(
+      projectScenePacks,
+      eq(projectScenePacks.id, projectScenes.projectScenePackId),
+    )
+    .where(isNotNull(characterSceneOverrides.outfitItemIds))
+    .all())
+    if (has(r.o)) out.add(r.p)
+  return [...out]
+}
+
+const projectTargets = (ids: Array<number>, screen: number | undefined) =>
+  [...new Set([...ids, ...(screen ? [screen] : [])])].map((p) => ({
+    type: 'project' as const,
+    id: String(p),
+  }))
+
 const fragmentTotal = (owner: { characterId?: number; itemId?: number }) =>
   db
     .select({ n: count() })
@@ -163,7 +216,7 @@ const imagesReason = (l: Locale, n: number) =>
 const deleteLibraryCharacter = defineWriteTool({
   name: 'delete_library_character',
   description:
-    'Delete a library character (by "id" or "name") with its fragments and local axes. Project character slots linked to it become unlinked. Undo brings it back and relinks those slots, unless images were linked to it (then it cannot be undone).',
+    'Delete a library character (by "id" or "name") with its fragments and local axes. Project character slots linked to it become unlinked. Undo brings it back and relinks those slots (and Quick Generate characters, while an app tab is open), unless images were linked to it (then it cannot be undone).',
   parameters: schema({
     id: S.int('Library character id'),
     name: S.str('Library character name'),
@@ -198,6 +251,7 @@ const deleteLibraryCharacter = defineWriteTool({
       ...(irreversible && { irreversibleReason: imagesReason(l, images) }),
       run: async () => {
         const before = ownerFull('character', c.id)
+        const projects = projectsUsing('character', c.id)
         await libraryWrites.deleteLibraryCharacter(c.id)
         return {
           llm: { ok: true, deleted: c.id, unlinkedSlots: slots },
@@ -206,9 +260,7 @@ const deleteLibraryCharacter = defineWriteTool({
           ],
           broadcast: [
             { type: 'library-character' as const, id: String(c.id) },
-            ...(ctx.screen?.projectId
-              ? [{ type: 'project' as const, id: String(ctx.screen.projectId) }]
-              : []),
+            ...projectTargets(projects, ctx.screen?.projectId),
           ],
         }
       },
@@ -242,7 +294,7 @@ const duplicateLibraryCharacter = defineWriteTool({
         const copy = await libraryWrites.duplicateLibraryCharacter(c.id)
         const after = {
           ...(libraryCharacterSnapshot(copy.id) ?? {}),
-          '#fragments': fragmentTotal({ characterId: copy.id }),
+          '#digest': ownerDigest('character', copy.id),
         }
         return {
           llm: { ok: true, libraryCharacterId: copy.id, name: copy.name },
@@ -263,7 +315,7 @@ const duplicateLibraryCharacter = defineWriteTool({
 const deleteOutfitItem = defineWriteTool({
   name: 'delete_outfit_item',
   description:
-    'Delete an outfit item (by "id" or "name") with its fragments and local axes. Outfits and presets that list it skip it. Undo brings it back into those outfits, unless images were linked to it (then it cannot be undone).',
+    'Delete an outfit item (by "id" or "name") with its fragments and local axes. Outfits and presets that list it skip it. Undo brings it back into those outfits (Quick Generate outfits too, while an app tab is open), unless images were linked to it (then it cannot be undone).',
   parameters: schema({
     id: S.int('Outfit item id'),
     name: S.str('Outfit item name'),
@@ -292,15 +344,14 @@ const deleteOutfitItem = defineWriteTool({
       ...(irreversible && { irreversibleReason: imagesReason(l, images) }),
       run: async () => {
         const before = ownerFull('item', it.id)
+        const projects = projectsUsing('item', it.id)
         await libraryWrites.deleteOutfitItem(it.id)
         return {
           llm: { ok: true, deleted: it.id },
           changes: [deleted('outfit-item', it.id, target, before, !irreversible)],
           broadcast: [
             { type: 'outfit-item' as const, id: String(it.id) },
-            ...(ctx.screen?.projectId
-              ? [{ type: 'project' as const, id: String(ctx.screen.projectId) }]
-              : []),
+            ...projectTargets(projects, ctx.screen?.projectId),
           ],
         }
       },
@@ -333,7 +384,7 @@ const duplicateOutfitItem = defineWriteTool({
         const copy = await libraryWrites.duplicateOutfitItem(it.id)
         const after = {
           ...(outfitItemSnapshot(copy.id) ?? {}),
-          '#fragments': fragmentTotal({ itemId: copy.id }),
+          '#digest': ownerDigest('item', copy.id),
         }
         return {
           llm: { ok: true, outfitItemId: copy.id, name: copy.name },
@@ -458,7 +509,8 @@ const updatePreset = defineWriteTool({
     items: OUTFIT_SCHEMA,
     thumbnailImageId: {
       type: ['integer', 'null'],
-      description: 'Image id to show as thumbnail; null = automatic',
+      description:
+        'Id of an image linked to it (generated with it), shown as the thumbnail; null = automatic',
     },
   }),
   grade: 'write',
@@ -484,7 +536,10 @@ const updatePreset = defineWriteTool({
         ),
       )
     if (o.thumbnailImageId !== undefined)
-      next.thumbnailImageId = imageArg(o.thumbnailImageId)
+      next.thumbnailImageId = imageArg(o.thumbnailImageId, {
+        kind: 'preset',
+        refId: p.id,
+      })
     if (Object.keys(next).length === 0)
       throw new ToolError(
         'Nothing to change: pass newName, description, items or thumbnailImageId',
@@ -701,7 +756,9 @@ const createAxis = defineWriteTool({
         })
         return {
           llm: { ok: true, axisId: ax.id, values: ax.values },
-          changes: [created('axis', ax.id, target, axisSnapshot(ax.id))],
+          changes: [
+            created('axis', ax.id, target, withoutIndex(axisSnapshot(ax.id))),
+          ],
         }
       },
     })
@@ -832,18 +889,18 @@ const updateAxis = defineWriteTool({
 const deleteAxis = defineWriteTool({
   name: 'delete_axis',
   description:
-    'Delete an axis and its values ("axis" = id, name or "Name (Owner)"; or name + "owner"). Conditions, cover rules and chosen values that use it are removed — then it cannot be undone.',
+    'Delete an axis and its values ("axis" = id, name or "Name (Owner)"; or name + "owner"). Conditions, cover rules and chosen values that use it are removed — then it cannot be undone (also when Quick Generate has it chosen, or no app tab is open to check).',
   parameters: schema({ axis: S.idOrName('Axis id or name'), owner: OWNER_SCHEMA }, [
     'axis',
   ]),
   grade: 'delete',
   planKind: 'library',
-  plan: (o, ctx) => {
+  plan: async (o, ctx) => {
     const l = localeOf(ctx)
     const ax = axisArg(o, ctx)
     const target = kindLabel(l, 'axis', axisLabel(ax))
-    const reason = axisUsage(ax.id)
-    return Promise.resolve({
+    const reason = await axisUsageWithQuick(ax.id, undefined, true)
+    return {
       display: {
         verb: 'delete' as const,
         target,
@@ -861,14 +918,14 @@ const deleteAxis = defineWriteTool({
           changes: [deleted('axis', ax.id, target, before, reason === null)],
         }
       },
-    })
+    }
   },
 })
 
 const deleteAxisValue = defineWriteTool({
   name: 'delete_axis_value',
   description:
-    'Delete one value of an axis ("axis" = id, name or "Name (Owner)"; or name + "owner"; "value" = value name or id). Conditions and chosen values that use it are removed — then it cannot be undone. Deleting the first value makes the next one the default.',
+    'Delete one value of an axis ("axis" = id, name or "Name (Owner)"; or name + "owner"; "value" = value name or id). Conditions and chosen values that use it are removed — then it cannot be undone (also when Quick Generate has it chosen, or no app tab is open to check). Deleting the first value makes the next one the default.',
   parameters: schema(
     {
       axis: S.idOrName('Axis id or name'),
@@ -879,7 +936,7 @@ const deleteAxisValue = defineWriteTool({
   ),
   grade: 'delete',
   planKind: 'library',
-  plan: (o, ctx) => {
+  plan: async (o, ctx) => {
     const l = localeOf(ctx)
     const ax = axisArg(o, ctx)
     const v = resolveRef(`value of axis "${axisLabel(ax)}"`, o.value, ax.values)
@@ -888,9 +945,9 @@ const deleteAxisValue = defineWriteTool({
         `"${v.name}" is the only value of "${axisLabel(ax)}" — delete the axis instead`,
       )
     const target = kindLabel(l, 'axisValue', `${axisLabel(ax)} · ${v.name}`)
-    const reason = axisUsage(ax.id, v.id)
+    const reason = await axisUsageWithQuick(ax.id, v.id, true)
     const index = ax.values.findIndex((x) => x.id === v.id)
-    return Promise.resolve({
+    return {
       display: {
         verb: 'delete' as const,
         target,
@@ -924,7 +981,7 @@ const deleteAxisValue = defineWriteTool({
           ],
         }
       },
-    })
+    }
   },
 })
 
@@ -1007,7 +1064,9 @@ const createArea = defineWriteTool({
         const row = await libraryWrites.createArea({ name, parentId })
         return {
           llm: { ok: true, areaId: row.id },
-          changes: [created('area', row.id, target, areaSnapshot(row.id))],
+          changes: [
+            created('area', row.id, target, withoutIndex(areaSnapshot(row.id))),
+          ],
         }
       },
     })

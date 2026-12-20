@@ -728,8 +728,14 @@ async function runCallItem(
     failItem(item.id, withGrade, e)
     return 'done'
   }
-  const withPreview: ToolPayload = { ...withGrade, display: preview.display }
-  if (needsApproval(mode, tool.grade, preview.irreversible, plan.executing)) {
+  // A call may be graded higher than its tool (e.g. it spends Anlas)
+  const grade = preview.grade ?? tool.grade
+  const withPreview: ToolPayload = {
+    ...withGrade,
+    grade,
+    display: preview.display,
+  }
+  if (needsApproval(mode, grade, preview.irreversible, plan.executing)) {
     patch(item.id, {
       payload: { ...withPreview, approval: { preview } },
       status: 'awaiting',

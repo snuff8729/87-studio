@@ -128,6 +128,153 @@ describe('undo outcome messages', () => {
   })
 })
 
+describe('repointRow: library ids inside snapshots', () => {
+  const r = (targetType: string, before: JsonValue, after: JsonValue) => ({
+    targetType,
+    targetId: '1',
+    before,
+    after,
+  })
+  it('library character: slot link, fragment owner, local axis owner', () => {
+    expect(
+      repointRow(
+        r('character', { libraryCharacterId: 5 }, { libraryCharacterId: 7 }),
+        'library-character',
+        '5',
+        '9',
+      ),
+    ).toEqual({
+      targetId: '1',
+      before: { libraryCharacterId: 9 },
+      after: { libraryCharacterId: 7 },
+    })
+    expect(
+      repointRow(
+        r('fragment', { characterId: 5, itemId: null }, null),
+        'library-character',
+        '5',
+        '9',
+      )?.before,
+    ).toEqual({ characterId: 9, itemId: null })
+    expect(
+      repointRow(
+        r('axis', { ownerCharacterId: 5 }, null),
+        'library-character',
+        '5',
+        '9',
+      )?.before,
+    ).toEqual({ ownerCharacterId: 9 })
+  })
+  it('outfit item: entries in outfits and presets', () => {
+    expect(
+      repointRow(
+        r(
+          'override',
+          { outfit: [{ id: 5, vars: { c: 'x' } }, { id: 6 }] },
+          { outfit: null },
+        ),
+        'outfit-item',
+        '5',
+        '9',
+      )?.before,
+    ).toEqual({ outfit: [{ id: 9, vars: { c: 'x' } }, { id: 6 }] })
+    expect(
+      repointRow(
+        r('outfit-preset', null, { entries: [{ id: 5 }] }),
+        'outfit-item',
+        '5',
+        '9',
+      )?.after,
+    ).toEqual({ entries: [{ id: 9 }] })
+  })
+  it('axis and axis value: conditions, flat axis values, axis value rows', () => {
+    const frag = r('fragment', null, {
+      text: 't',
+      conditions: { '3': [10, 11], '4': [20] },
+    })
+    const a = repointRow(frag, 'axis', '3', '30')!
+    expect(a.after).toEqual({
+      text: 't',
+      conditions: { '30': [10, 11], '4': [20] },
+    })
+    const v = repointRow(
+      { ...frag, after: a.after },
+      'axis-value',
+      '11',
+      '110',
+    )!
+    expect(v.after).toEqual({
+      text: 't',
+      conditions: { '30': [10, 110], '4': [20] },
+    })
+    expect(
+      repointRow(
+        r('character', { 'axisValues.3': 11 }, { 'axisValues.3': 10 }),
+        'axis',
+        '3',
+        '30',
+      ),
+    ).toMatchObject({
+      before: { 'axisValues.30': 11 },
+      after: { 'axisValues.30': 10 },
+    })
+    expect(
+      repointRow(
+        r('character', { 'axisValues.3': 11 }, null),
+        'axis-value',
+        '11',
+        '110',
+      )?.before,
+    ).toEqual({ 'axisValues.3': 110 })
+    expect(
+      repointRow(
+        r('axis-value', null, { name: 'Open', axisId: 3 }),
+        'axis',
+        '3',
+        '30',
+      )?.after,
+    ).toEqual({ name: 'Open', axisId: 30 })
+    expect(
+      repointRow(
+        r('axis', null, { name: 'Z', values: [{ id: 11, name: 'Open' }] }),
+        'axis-value',
+        '11',
+        '110',
+      )?.after,
+    ).toEqual({ name: 'Z', values: [{ id: 110, name: 'Open' }] })
+    expect(
+      repointRow(
+        r('outfit-item', null, {
+          coverRules: [{ conditions: { '3': [11] }, areaIds: [1] }],
+        }),
+        'axis',
+        '3',
+        '30',
+      )?.after,
+    ).toEqual({ coverRules: [{ conditions: { '30': [11] }, areaIds: [1] }] })
+  })
+  it('bookmark: its image rows', () => {
+    expect(
+      repointRow(
+        r('bookmark-image', null, { bookmarkId: 5, galleryImageId: 2 }),
+        'bookmark',
+        '5',
+        '9',
+      )?.after,
+    ).toEqual({ bookmarkId: 9, galleryImageId: 2 })
+  })
+  it('unrelated rows are untouched', () => {
+    expect(
+      repointRow(
+        r('project', { libraryCharacterId: 5 }, null),
+        'library-character',
+        '5',
+        '9',
+      ),
+    ).toBeNull()
+  })
+})
+
 describe('repointRow', () => {
   const row = (
     targetType: string,

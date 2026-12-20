@@ -16,6 +16,7 @@ import * as sceneWrites from '../../writes/project-scenes'
 import {
   libraryCharacterSnapshot,
   outfitItemSnapshot,
+  ownerDigest,
 } from '../undo/parts-adapters'
 import {
   characterRow,
@@ -163,13 +164,12 @@ const detachCharacter = defineWriteTool({
             before: null,
             after: {
               ...(snap ?? {}),
-              '#fragments': lib.characters.find((x) => x.id === c.libraryCharacterId)
-                ?.fragments.length ?? 0,
+              '#digest': ownerDigest('character', res.libraryCharacterId),
             },
             undoable: true,
           })
         }
-        for (const [srcId, copyId] of Object.entries(res.itemIdMap)) {
+        for (const copyId of Object.values(res.itemIdMap)) {
           const snap = outfitItemSnapshot(copyId)
           changes.push({
             targetType: 'outfit-item',
@@ -179,9 +179,7 @@ const detachCharacter = defineWriteTool({
             before: null,
             after: {
               ...(snap ?? {}),
-              '#fragments':
-                lib.items.find((x) => x.id === Number(srcId))?.fragments
-                  .length ?? 0,
+              '#digest': ownerDigest('item', copyId),
             },
             undoable: true,
           })
