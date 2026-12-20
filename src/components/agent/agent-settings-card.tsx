@@ -91,13 +91,24 @@ export function AgentSettingsCard({ id }: { id: string }) {
   const [testing, setTesting] = useState(false)
   const [test, setTest] = useState<TestResult | null>(null)
 
+  // One effect per field: a refetch after saving one field must not clobber
+  // another field the user is still typing in.
+  const sBase = s?.baseUrl
+  const sModel = s?.model
+  const sCtx = s?.contextTokens
+  const sExtra = s?.extraInstructions
   useEffect(() => {
-    if (!s) return
-    setBaseUrl(s.baseUrl)
-    setModel(s.model)
-    setCtx(String(s.contextTokens))
-    setExtra(s.extraInstructions)
-  }, [s])
+    if (sBase !== undefined) setBaseUrl(sBase)
+  }, [sBase])
+  useEffect(() => {
+    if (sModel !== undefined) setModel(sModel)
+  }, [sModel])
+  useEffect(() => {
+    if (sCtx !== undefined) setCtx(String(sCtx))
+  }, [sCtx])
+  useEffect(() => {
+    if (sExtra !== undefined) setExtra(sExtra)
+  }, [sExtra])
 
   const models = useQuery({
     queryKey: ['agent-models', baseUrl.trim()],

@@ -9,6 +9,8 @@ export interface TimelineContextValue {
   expandReasoning: boolean
   /** Mobile: row details open in a bottom sheet */
   openSheet: ((s: { header: ReactNode; body: ReactNode }) => void) | null
+  /** Stop following new content (a row the user toggles keeps its place) */
+  unstick: () => void
 }
 
 export const TimelineContext = createContext<TimelineContextValue>({
@@ -16,6 +18,7 @@ export const TimelineContext = createContext<TimelineContextValue>({
   liveImages: new Set(),
   expandReasoning: false,
   openSheet: null,
+  unstick: () => {},
 })
 
 export function useTimeline() {

@@ -9,6 +9,8 @@ import { useRouterState } from '@tanstack/react-router'
 import { useAgentSelection } from './selection-store'
 import type { JsonValue, QuickSummary, ScreenContext } from '@/lib/agent/types'
 import { useBreadcrumbItems } from '@/components/layout/breadcrumb-context'
+import { getActiveNavItem } from '@/components/layout/nav-items'
+import { useTranslation } from '@/lib/i18n'
 import { screenFromLocation } from '@/lib/agent/screen'
 import { reportScreen } from '@/server/functions/agent'
 
@@ -120,7 +122,13 @@ export function ScreenReporter() {
   const crumbs = useBreadcrumbItems()
   const selected = useAgentSelection()
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const title = (crumbs ?? []).map((c) => c.label).join(' · ')
+  const { t } = useTranslation()
+  const nav = getActiveNavItem(location.pathname)
+  const title = crumbs
+    ? crumbs.map((c) => c.label).join(' · ')
+    : nav
+      ? t(nav.key)
+      : ''
   const searchKey = JSON.stringify(location.search)
 
   useEffect(() => {

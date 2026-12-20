@@ -323,6 +323,9 @@ export function Timeline({
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
+  // Only scrolling UP releases the bottom: growth that lands between our pin
+  // and the scroll event must not (streaming would stop following)
+  const lastTop = useRef(0)
   const [atBottom, setAtBottom] = useState(true)
   const [sheet, setSheet] = useState<{
     header: ReactNode
@@ -346,6 +349,9 @@ export function Timeline({
       liveImages: live,
       expandReasoning,
       openSheet: isMobile ? setSheet : null,
+      unstick: () => {
+        stick.current = false
+      },
     }),
     [live, expandReasoning, isMobile],
   )
@@ -375,6 +381,7 @@ export function Timeline({
       if (stick.current) el.scrollTop = el.scrollHeight
     })
     ro.observe(content)
+    ro.observe(el)
     return () => ro.disconnect()
   }, [])
 
@@ -382,8 +389,11 @@ export function Timeline({
     const el = scrollRef.current
     if (!el) return
     const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24
-    stick.current = bottom
-    setAtBottom(bottom)
+    if (bottom) stick.current = true
+    else if (el.scrollTop < lastTop.current - 2) stick.current = false
+    else if (stick.current) el.scrollTop = el.scrollHeight
+    lastTop.current = el.scrollTop
+    setAtBottom(bottom || stick.current)
     if (sessionKey != null) scrollMemo.current.set(sessionKey, el.scrollTop)
   }, [sessionKey, scrollMemo])
 
@@ -391,7 +401,7 @@ export function Timeline({
     const el = scrollRef.current
     if (!el) return
     stick.current = true
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+    el.scrollTop = el.scrollHeight
   }
 
   function renderItem(i: AgentItem): ReactNode {
@@ -442,7 +452,7 @@ export function Timeline({
         <div
           ref={scrollRef}
           onScroll={onScroll}
-          className="absolute inset-0 overflow-y-auto overscroll-contain"
+          className="absolute inset-0 overflow-y-auto overscroll-contain [overflow-anchor:none]"
           data-agent-timeline
         >
           <div ref={contentRef} className="px-3 py-3">
@@ -450,15 +460,25 @@ export function Timeline({
             {segments.map((seg, si) => {
               const last = si === segments.length - 1
               const segRunning = last && running
+              // Dividers / notices after the turn's last work go below its footer
+              let cut = seg.rest.length
+              while (
+                cut > 0 &&
+                (seg.rest[cut - 1].kind === 'divider' ||
+                  seg.rest[cut - 1].kind === 'notice')
+              )
+                cut--
+              const body = seg.rest.slice(0, cut)
+              const trailing = seg.rest.slice(cut)
               let nodes: Array<TimelineNode>
               if (seg.user && display === 'turns') {
-                nodes = groupTimeline([seg.user, ...seg.rest], 'turns')
+                nodes = groupTimeline([seg.user, ...body], 'turns')
               } else {
-                nodes = groupTimeline(seg.rest, display)
+                nodes = groupTimeline(body, display)
               }
               const startMs = parseDbTime(seg.user?.createdAt)
               let endMs = NaN
-              for (const r of seg.rest) {
+              for (const r of body) {
                 const ms = parseDbTime(r.createdAt)
                 if (!(ms <= endMs)) endMs = ms
               }
@@ -481,8 +501,7 @@ export function Timeline({
                 .filter((r) => r.kind === 'assistant')
                 .map((r) => (r.kind === 'assistant' ? r.payload.text : ''))
                 .join('\n\n')
-              const showFooter =
-                !!seg.user && (segRunning || seg.rest.length > 0)
+              const showFooter = !!seg.user && (segRunning || body.length > 0)
               return (
                 <div key={seg.user?.id ?? `lead-${si}`} data-agent-turn>
                   {seg.user && display !== 'turns' && (
@@ -497,6 +516,9 @@ export function Timeline({
                       copyText={copyText}
                     />
                   )}
+                  {trailing.map((it) => (
+                    <div key={it.id}>{renderItem(it)}</div>
+                  ))}
                 </div>
               )
             })}

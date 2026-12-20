@@ -58,7 +58,7 @@ export function AgentRow({
   kind: 'tool' | 'reasoning' | 'group'
 } & Record<`data-${string}`, string | number | boolean | undefined>) {
   const { t } = useTranslation()
-  const { scrollRef, openSheet } = useTimeline()
+  const { scrollRef, openSheet, unstick } = useTimeline()
   const openHref = useOpenHref()
   const [expanded, setExpanded] = useState(defaultExpanded)
   const headerRef = useRef<HTMLDivElement>(null)
@@ -93,6 +93,7 @@ export function AgentRow({
       return
     }
     anchor.current = headerRef.current?.getBoundingClientRect().top ?? null
+    unstick()
     setExpanded((v) => !v)
   }
 
