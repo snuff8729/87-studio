@@ -1,5 +1,5 @@
 import { createServerFn } from '@tanstack/react-start'
-import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray } from 'drizzle-orm'
 import { db } from '../db'
 import {
   characterSceneOverrides,
@@ -8,7 +8,6 @@ import {
   imageAxisValues,
   imageBundles,
   imageLibraryLinks,
-  libraryAreas,
   libraryAxes,
   libraryAxisValues,
   libraryCharacters,
@@ -16,17 +15,8 @@ import {
   outfitPresets,
   promptBundles,
 } from '../db/schema'
-import {
-  cleanAreas,
-  cleanConditions,
-  copyOwnerContents,
-  loadLibraryData,
-  remapAxisValues,
-  remapOutfitEntries,
-} from '../services/parts'
-import { createLogger } from '../services/logger'
+import { loadLibraryData } from '../services/parts'
 import * as libraryWrites from '../services/writes/library'
-import { nextSort, now } from '../services/writes/library'
 import type {
   Condition,
   CoverRule,
@@ -34,19 +24,7 @@ import type {
   OutfitEntry,
 } from '@/lib/character-parts'
 import type { LoraEntry } from '@/lib/loras'
-import {
-  canSetParent,
-  parseAxisValues,
-  parseCoverRules,
-  parseOutfitEntries,
-  stringifyOutfitEntries,
-} from '@/lib/character-parts'
-import { nextCopyName } from '@/lib/scene-templates'
-
-const log = createLogger('fn.library')
-
-const outfitEntryIdsOf = (raw: string | null) =>
-  parseOutfitEntries(raw).map((e) => e.id)
+import { parseOutfitEntries } from '@/lib/character-parts'
 
 // ─── Read ───────────────────────────────────────────────────────────────────
 
@@ -293,35 +271,7 @@ export const deleteLibraryCharacter = createServerFn({ method: 'POST' })
 
 export const duplicateLibraryCharacter = createServerFn({ method: 'POST' })
   .inputValidator((id: number) => id)
-  .handler(async ({ data: id }) => {
-    return db.transaction((tx) => {
-      const src = tx
-        .select()
-        .from(libraryCharacters)
-        .where(eq(libraryCharacters.id, id))
-        .get()
-      if (!src) throw new Error('Library character not found')
-      const names = tx
-        .select({ name: libraryCharacters.name })
-        .from(libraryCharacters)
-        .all()
-        .map((r) => r.name)
-      const copy = tx
-        .insert(libraryCharacters)
-        .values({
-          name: nextCopyName(src.name, names),
-          description: src.description,
-          projectId: src.projectId,
-          thumbnailImageId: null,
-          sortOrder: (src.sortOrder ?? 0) + 1,
-          loras: src.loras,
-        })
-        .returning()
-        .get()
-      copyOwnerContents(tx, { characterId: src.id }, { characterId: copy.id })
-      return copy
-    })
-  })
+  .handler(async ({ data: id }) => libraryWrites.duplicateLibraryCharacter(id))
 
 // ─── Outfit items ───────────────────────────────────────────────────────────
 
@@ -362,54 +312,7 @@ export const deleteOutfitItem = createServerFn({ method: 'POST' })
 
 export const duplicateOutfitItem = createServerFn({ method: 'POST' })
   .inputValidator((id: number) => id)
-  .handler(async ({ data: id }) => {
-    return db.transaction((tx) => {
-      const src = tx
-        .select()
-        .from(outfitItems)
-        .where(eq(outfitItems.id, id))
-        .get()
-      if (!src) throw new Error('Outfit item not found')
-      const names = tx
-        .select({ name: outfitItems.name })
-        .from(outfitItems)
-        .all()
-        .map((r) => r.name)
-      const copy = tx
-        .insert(outfitItems)
-        .values({
-          name: nextCopyName(src.name, names),
-          description: src.description,
-          projectId: src.projectId,
-          thumbnailImageId: null,
-          conditions: '{}',
-          areaIds: src.areaIds ?? '[]',
-          variables: src.variables ?? '[]',
-          sortOrder: (src.sortOrder ?? 0) + 1,
-        })
-        .returning()
-        .get()
-      const { itemConditions, coverRules } = copyOwnerContents(
-        tx,
-        { itemId: src.id },
-        { itemId: copy.id },
-        JSON.parse(src.conditions || '{}') as Condition,
-        parseCoverRules(src.coverRules),
-      )
-      tx.update(outfitItems)
-        .set({
-          conditions: JSON.stringify(itemConditions),
-          coverRules: JSON.stringify(coverRules),
-        })
-        .where(eq(outfitItems.id, copy.id))
-        .run()
-      return {
-        ...copy,
-        conditions: JSON.stringify(itemConditions),
-        coverRules: JSON.stringify(coverRules),
-      }
-    })
-  })
+  .handler(async ({ data: id }) => libraryWrites.duplicateOutfitItem(id))
 
 // ─── Fragments ──────────────────────────────────────────────────────────────
 
@@ -455,78 +358,19 @@ export const createAxis = createServerFn({ method: 'POST' })
       values: Array<string>
     }) => data,
   )
-  .handler(async ({ data }) => {
-    return db.transaction((tx) => {
-      const maxSort = tx
-        .select({
-          max: sql<number>`coalesce(max(${libraryAxes.sortOrder}), -1)`,
-        })
-        .from(libraryAxes)
-        .all()
-      const axis = tx
-        .insert(libraryAxes)
-        .values({
-          name: data.name,
-          ownerCharacterId: data.ownerCharacterId ?? null,
-          ownerItemId: data.ownerItemId ?? null,
-          sortOrder: (maxSort[0]?.max ?? -1) + 1,
-        })
-        .returning()
-        .get()
-      const values = data.values
-        .map((v) => v.trim())
-        .filter(Boolean)
-        .map((name, i) =>
-          tx
-            .insert(libraryAxisValues)
-            .values({ axisId: axis.id, name, sortOrder: i })
-            .returning()
-            .get(),
-        )
-      return {
-        id: axis.id,
-        name: axis.name,
-        ownerCharacterId: axis.ownerCharacterId,
-        ownerItemId: axis.ownerItemId,
-        sortOrder: axis.sortOrder ?? 0,
-        values: values.map((v) => ({ id: v.id, name: v.name })),
-      }
-    })
-  })
+  .handler(async ({ data }) => libraryWrites.createAxis(data))
 
 export const renameAxis = createServerFn({ method: 'POST' })
   .inputValidator((data: { id: number; name: string }) => data)
-  .handler(async ({ data }) => {
-    db.update(libraryAxes)
-      .set({ name: data.name })
-      .where(eq(libraryAxes.id, data.id))
-      .run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => libraryWrites.renameAxis(data))
 
 export const deleteAxis = createServerFn({ method: 'POST' })
   .inputValidator((id: number) => id)
-  .handler(async ({ data: id }) => {
-    db.transaction((tx) => {
-      cleanConditions(tx, id)
-      tx.delete(libraryAxes).where(eq(libraryAxes.id, id)).run()
-    })
-    return { success: true }
-  })
+  .handler(async ({ data: id }) => libraryWrites.deleteAxis(id))
 
 export const reorderAxes = createServerFn({ method: 'POST' })
   .inputValidator((data: { ids: Array<number> }) => data)
-  .handler(async ({ data }) => {
-    db.transaction((tx) => {
-      data.ids.forEach((id, i) => {
-        tx.update(libraryAxes)
-          .set({ sortOrder: i })
-          .where(eq(libraryAxes.id, id))
-          .run()
-      })
-    })
-    return { success: true }
-  })
+  .handler(async ({ data }) => libraryWrites.reorderAxes(data))
 
 export const createAxisValue = createServerFn({ method: 'POST' })
   .inputValidator((data: { axisId: number; name: string }) => data)
@@ -534,13 +378,7 @@ export const createAxisValue = createServerFn({ method: 'POST' })
 
 export const renameAxisValue = createServerFn({ method: 'POST' })
   .inputValidator((data: { id: number; name: string }) => data)
-  .handler(async ({ data }) => {
-    db.update(libraryAxisValues)
-      .set({ name: data.name })
-      .where(eq(libraryAxisValues.id, data.id))
-      .run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => libraryWrites.renameAxisValue(data))
 
 export const deleteAxisValue = createServerFn({ method: 'POST' })
   .inputValidator((id: number) => id)
@@ -548,97 +386,30 @@ export const deleteAxisValue = createServerFn({ method: 'POST' })
 
 export const reorderAxisValues = createServerFn({ method: 'POST' })
   .inputValidator((data: { ids: Array<number> }) => data)
-  .handler(async ({ data }) => {
-    db.transaction((tx) => {
-      data.ids.forEach((id, i) => {
-        tx.update(libraryAxisValues)
-          .set({ sortOrder: i })
-          .where(eq(libraryAxisValues.id, id))
-          .run()
-      })
-    })
-    return { success: true }
-  })
+  .handler(async ({ data }) => libraryWrites.reorderAxisValues(data))
 
 // ─── Body areas ─────────────────────────────────────────────────────────────
 
 export const createArea = createServerFn({ method: 'POST' })
   .inputValidator((data: { name: string; parentId?: number | null }) => data)
-  .handler(async ({ data }) => {
-    const parentId = data.parentId ?? null
-    if (parentId !== null) {
-      const parent = db
-        .select()
-        .from(libraryAreas)
-        .where(eq(libraryAreas.id, parentId))
-        .get()
-      if (!parent || parent.parentId != null)
-        throw new Error('Parent must be a top-level area')
-    }
-    const row = db
-      .insert(libraryAreas)
-      .values({
-        name: data.name.trim(),
-        parentId,
-        sortOrder: nextSort('library_areas'),
-      })
-      .returning()
-      .get()
-    return {
-      id: row.id,
-      name: row.name,
-      parentId: row.parentId,
-      sortOrder: row.sortOrder ?? 0,
-    }
-  })
+  .handler(async ({ data }) => libraryWrites.createArea(data))
 
 /** One level only: a parent must be top-level; an area with children cannot get one. */
 export const setAreaParent = createServerFn({ method: 'POST' })
   .inputValidator((data: { id: number; parentId: number | null }) => data)
-  .handler(async ({ data }) => {
-    const all = db.select().from(libraryAreas).all()
-    if (!canSetParent(all, data.id, data.parentId))
-      throw new Error('Invalid parent (one level only)')
-    db.update(libraryAreas)
-      .set({ parentId: data.parentId })
-      .where(eq(libraryAreas.id, data.id))
-      .run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => libraryWrites.setAreaParent(data))
 
 export const renameArea = createServerFn({ method: 'POST' })
   .inputValidator((data: { id: number; name: string }) => data)
-  .handler(async ({ data }) => {
-    db.update(libraryAreas)
-      .set({ name: data.name.trim() })
-      .where(eq(libraryAreas.id, data.id))
-      .run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => libraryWrites.renameArea(data))
 
 export const deleteArea = createServerFn({ method: 'POST' })
   .inputValidator((id: number) => id)
-  .handler(async ({ data: id }) => {
-    db.transaction((tx) => {
-      cleanAreas(tx, id)
-      tx.delete(libraryAreas).where(eq(libraryAreas.id, id)).run()
-    })
-    return { success: true }
-  })
+  .handler(async ({ data: id }) => libraryWrites.deleteArea(id))
 
 export const reorderAreas = createServerFn({ method: 'POST' })
   .inputValidator((data: { ids: Array<number> }) => data)
-  .handler(async ({ data }) => {
-    db.transaction((tx) => {
-      data.ids.forEach((id, i) => {
-        tx.update(libraryAreas)
-          .set({ sortOrder: i })
-          .where(eq(libraryAreas.id, id))
-          .run()
-      })
-    })
-    return { success: true }
-  })
+  .handler(async ({ data }) => libraryWrites.reorderAreas(data))
 
 // ─── Presets ────────────────────────────────────────────────────────────────
 
@@ -651,20 +422,7 @@ export const createPreset = createServerFn({ method: 'POST' })
       itemIds?: Array<number | OutfitEntry>
     }) => data,
   )
-  .handler(async ({ data }) => {
-    const entries = parseOutfitEntries(data.itemIds ?? [])
-    const row = db
-      .insert(outfitPresets)
-      .values({
-        name: data.name,
-        description: data.description ?? null,
-        itemIds: stringifyOutfitEntries(entries),
-        sortOrder: nextSort('outfit_presets'),
-      })
-      .returning()
-      .get()
-    return { ...row, itemIds: entries.map((e) => e.id), entries }
-  })
+  .handler(async ({ data }) => libraryWrites.createPreset(data))
 
 export const updatePreset = createServerFn({ method: 'POST' })
   .inputValidator(
@@ -676,37 +434,11 @@ export const updatePreset = createServerFn({ method: 'POST' })
       thumbnailImageId?: number | null
     }) => data,
   )
-  .handler(async ({ data }) => {
-    const { id, itemIds, ...rest } = data
-    db.update(outfitPresets)
-      .set({
-        ...rest,
-        ...(itemIds !== undefined
-          ? { itemIds: stringifyOutfitEntries(itemIds) }
-          : {}),
-        updatedAt: now(),
-      })
-      .where(eq(outfitPresets.id, id))
-      .run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => libraryWrites.updatePreset(data))
 
 export const deletePreset = createServerFn({ method: 'POST' })
   .inputValidator((id: number) => id)
-  .handler(async ({ data: id }) => {
-    db.transaction((tx) => {
-      tx.delete(imageLibraryLinks)
-        .where(
-          and(
-            eq(imageLibraryLinks.kind, 'preset'),
-            eq(imageLibraryLinks.refId, id),
-          ),
-        )
-        .run()
-      tx.delete(outfitPresets).where(eq(outfitPresets.id, id)).run()
-    })
-    return { success: true }
-  })
+  .handler(async ({ data: id }) => libraryWrites.deletePreset(id))
 
 // ─── Detach ─────────────────────────────────────────────────────────────────
 
@@ -717,177 +449,4 @@ export const deletePreset = createServerFn({ method: 'POST' })
  */
 export const detachCharacterSlot = createServerFn({ method: 'POST' })
   .inputValidator((data: { characterSlotId: number }) => data)
-  .handler(async ({ data }) => {
-    return db.transaction((tx) => {
-      const slot = tx
-        .select()
-        .from(characters)
-        .where(eq(characters.id, data.characterSlotId))
-        .get()
-      if (!slot) throw new Error('Character not found')
-
-      const maps = {
-        axes: new Map<number, number>(),
-        values: new Map<number, number>(),
-      }
-      let libraryCharacterId = slot.libraryCharacterId
-
-      // 1) character
-      if (slot.libraryCharacterId != null) {
-        const lib = tx
-          .select()
-          .from(libraryCharacters)
-          .where(eq(libraryCharacters.id, slot.libraryCharacterId))
-          .get()
-        if (lib && lib.projectId == null) {
-          const copy = tx
-            .insert(libraryCharacters)
-            .values({
-              name: lib.name,
-              description: lib.description,
-              projectId: slot.projectId,
-              sourceId: lib.id,
-              thumbnailImageId: null,
-              sortOrder: lib.sortOrder,
-              loras: lib.loras,
-            })
-            .returning()
-            .get()
-          const r = copyOwnerContents(
-            tx,
-            { characterId: lib.id },
-            { characterId: copy.id },
-          )
-          r.maps.axes.forEach((v, k) => maps.axes.set(k, v))
-          r.maps.values.forEach((v, k) => maps.values.set(k, v))
-          libraryCharacterId = copy.id
-        }
-      }
-
-      // 2) items used by the slot
-      const overrides = tx
-        .select()
-        .from(characterSceneOverrides)
-        .where(eq(characterSceneOverrides.characterId, slot.id))
-        .all()
-      const usedIds = new Set<number>(outfitEntryIdsOf(slot.outfitItemIds))
-      for (const o of overrides) {
-        if (o.outfitItemIds) {
-          outfitEntryIdsOf(o.outfitItemIds).forEach((i) => usedIds.add(i))
-        }
-      }
-      const itemMap = new Map<number, number>()
-      const used = [...usedIds]
-      const itemRows = used.length
-        ? tx
-            .select()
-            .from(outfitItems)
-            .where(inArray(outfitItems.id, used))
-            .all()
-        : []
-      for (const item of itemRows) {
-        if (item.projectId != null) continue
-        const copy = tx
-          .insert(outfitItems)
-          .values({
-            name: item.name,
-            description: item.description,
-            projectId: slot.projectId,
-            sourceId: item.id,
-            thumbnailImageId: null,
-            conditions: '{}',
-            areaIds: item.areaIds ?? '[]',
-            variables: item.variables ?? '[]',
-            sortOrder: item.sortOrder,
-          })
-          .returning()
-          .get()
-        const r = copyOwnerContents(
-          tx,
-          { itemId: item.id },
-          { itemId: copy.id },
-          JSON.parse(item.conditions || '{}') as Condition,
-          parseCoverRules(item.coverRules),
-        )
-        tx.update(outfitItems)
-          .set({
-            conditions: JSON.stringify(r.itemConditions),
-            coverRules: JSON.stringify(r.coverRules),
-          })
-          .where(eq(outfitItems.id, copy.id))
-          .run()
-        r.maps.axes.forEach((v, k) => maps.axes.set(k, v))
-        r.maps.values.forEach((v, k) => maps.values.set(k, v))
-        itemMap.set(item.id, copy.id)
-      }
-      // 3) relink EVERY slot of the project (and its scene overrides) that
-      // uses the same global character / copied items, with one shared id map
-      const charMap = new Map<number, number>()
-      if (
-        slot.libraryCharacterId != null &&
-        libraryCharacterId != null &&
-        libraryCharacterId !== slot.libraryCharacterId
-      ) {
-        charMap.set(slot.libraryCharacterId, libraryCharacterId)
-      }
-      const mapIds = (raw: string | null) => remapOutfitEntries(raw, itemMap)
-      const mapAxes = (raw: string | null) =>
-        JSON.stringify(remapAxisValues(parseAxisValues(raw), maps))
-      const projectSlots = tx
-        .select()
-        .from(characters)
-        .where(eq(characters.projectId, slot.projectId))
-        .all()
-      for (const c of projectSlots) {
-        const nextLib =
-          c.libraryCharacterId != null
-            ? (charMap.get(c.libraryCharacterId) ?? c.libraryCharacterId)
-            : null
-        const nextOutfit = mapIds(c.outfitItemIds)
-        const nextAxes = mapAxes(c.axisValues)
-        if (
-          nextLib !== c.libraryCharacterId ||
-          nextOutfit !== (c.outfitItemIds ?? '[]') ||
-          nextAxes !== (c.axisValues ?? '{}')
-        ) {
-          tx.update(characters)
-            .set({
-              libraryCharacterId: nextLib,
-              outfitItemIds: nextOutfit,
-              axisValues: nextAxes,
-              updatedAt: now(),
-            })
-            .where(eq(characters.id, c.id))
-            .run()
-        }
-        const slotOverrides =
-          c.id === slot.id
-            ? overrides
-            : tx
-                .select()
-                .from(characterSceneOverrides)
-                .where(eq(characterSceneOverrides.characterId, c.id))
-                .all()
-        for (const o of slotOverrides) {
-          const oOutfit = o.outfitItemIds ? mapIds(o.outfitItemIds) : null
-          const oAxes = mapAxes(o.axisValues)
-          if (oOutfit === o.outfitItemIds && oAxes === (o.axisValues ?? '{}'))
-            continue
-          tx.update(characterSceneOverrides)
-            .set({ axisValues: oAxes, outfitItemIds: oOutfit })
-            .where(eq(characterSceneOverrides.id, o.id))
-            .run()
-        }
-      }
-
-      log.info('detach', 'Character slot detached', {
-        slotId: slot.id,
-        libraryCharacterId,
-        items: itemMap.size,
-      })
-      return {
-        libraryCharacterId,
-        itemIdMap: Object.fromEntries(itemMap),
-      }
-    })
-  })
+  .handler(async ({ data }) => libraryWrites.detachCharacterSlot(data))

@@ -14,8 +14,6 @@ import type { OutfitEntry } from '@/lib/character-parts'
 import type { PresenceSetting } from '@/lib/scene-characters'
 import type { LoraEntry } from '@/lib/loras'
 import type { StyleChoice } from '@/lib/styles'
-import { parsePresenceSetting } from '@/lib/scene-characters'
-import { applyBulkSceneLoras, parseLoraOff, parseLoras } from '@/lib/loras'
 
 export const listProjectScenePacks = createServerFn({ method: 'GET' })
   .inputValidator((projectId: number) => projectId)
@@ -112,36 +110,7 @@ export const bulkSetSceneLoras = createServerFn({ method: 'POST' })
       projectOff?: Array<{ name: string; off: boolean }>
     }) => data,
   )
-  .handler(async ({ data }) => {
-    if (data.sceneIds.length === 0) return { success: true, updated: 0 }
-    const now = new Date().toISOString()
-    db.transaction((tx) => {
-      const rows = tx
-        .select({
-          id: projectScenes.id,
-          loras: projectScenes.loras,
-          loraOff: projectScenes.loraOff,
-        })
-        .from(projectScenes)
-        .where(inArray(projectScenes.id, data.sceneIds))
-        .all()
-      for (const row of rows) {
-        const next = applyBulkSceneLoras(
-          { loras: parseLoras(row.loras), loraOff: parseLoraOff(row.loraOff) },
-          data,
-        )
-        tx.update(projectScenes)
-          .set({
-            loras: JSON.stringify(next.loras),
-            loraOff: JSON.stringify(next.loraOff),
-            updatedAt: now,
-          })
-          .where(eq(projectScenes.id, row.id))
-          .run()
-      }
-    })
-    return { success: true, updated: data.sceneIds.length }
-  })
+  .handler(async ({ data }) => sceneWrites.bulkSetSceneLoras(data))
 
 /** Scene style: a choice of its own, or null = follow the project. */
 export const updateSceneStyle = createServerFn({ method: 'POST' })
@@ -362,28 +331,4 @@ export const bulkSetCharacterPresence = createServerFn({ method: 'POST' })
       }>
     }) => data,
   )
-  .handler(async ({ data }) => {
-    db.transaction((tx) => {
-      for (const sceneId of data.sceneIds) {
-        for (const c of data.changes) {
-          const presence = parsePresenceSetting(c.presence)
-          if (presence === 'replace') continue
-          tx.insert(characterSceneOverrides)
-            .values({
-              projectSceneId: sceneId,
-              characterId: c.characterId,
-              presence,
-            })
-            .onConflictDoUpdate({
-              target: [
-                characterSceneOverrides.projectSceneId,
-                characterSceneOverrides.characterId,
-              ],
-              set: { presence },
-            })
-            .run()
-        }
-      }
-    })
-    return { success: true, updated: data.sceneIds.length }
-  })
+  .handler(async ({ data }) => sceneWrites.bulkSetCharacterPresence(data))
