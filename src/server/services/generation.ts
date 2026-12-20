@@ -5,7 +5,10 @@ import {
   generationJobs,
   imageBundles,
   imageLoras,
+  imageStyles,
+  promptBundles,
   settings,
+  styles,
 } from '../db/schema'
 import { db } from '../db'
 import { generateImage } from './nai'
@@ -25,6 +28,7 @@ import {
   isComfyParams,
   refreshComfySnapshot,
 } from './comfy-snapshot'
+import { readStyleMigrationRecord } from './style-migration-runner'
 import type { ReferenceData } from './nai'
 import type { ResolvedPrompts } from './prompt'
 import type { ResolvedPositions } from '@/lib/character-positions'
@@ -32,6 +36,12 @@ import type { StyleFollowKey, StyleInfo } from '@/lib/style-bundles'
 import type { WildcardPick } from '@/lib/wildcard'
 import type { ComfySnapshot, Studio87Values } from '@/lib/comfy-types'
 import type { AppliedLora } from '@/lib/loras'
+import type { StyleSnapshot } from '@/lib/styles'
+import {
+  prependStylePrompt,
+  resolveStyleForImage,
+  snapshotToStyleInfo,
+} from '@/lib/styles'
 import {
   apiHasLoraNode,
   buildCharacterList,
@@ -47,6 +57,7 @@ import {
   stripPickMarkers,
   stripStyleMarkers,
   stripWildcardOptionMarkers,
+  styleMarker,
 } from '@/lib/loras'
 import { addPngTextChunks } from '@/lib/png-text'
 import {
@@ -781,13 +792,16 @@ async function processJob(jobId: number) {
     const resolvedParameters = JSON.parse(job.resolvedParameters)
     // LoRAs (and their keywords) only when the workflow has a 87 LoRA node;
     // without one the job runs like before LoRAs existed (markers removed)
-    const applyLoras =
-      isComfy && apiHasLoraNode(resolvedParameters.comfy?.api)
+    const applyLoras = isComfy && apiHasLoraNode(resolvedParameters.comfy?.api)
     if (isComfy && !applyLoras && jobHasLoras(jobPrompts)) {
-      log.warn('job.noLoraNode', 'Workflow has no 87 LoRA node; LoRAs skipped', {
-        jobId,
-        workflow: resolvedParameters.comfy?.name,
-      })
+      log.warn(
+        'job.noLoraNode',
+        'Workflow has no 87 LoRA node; LoRAs skipped',
+        {
+          jobId,
+          workflow: resolvedParameters.comfy?.name,
+        },
+      )
     }
     const totalCount = job.totalCount ?? 1
 
@@ -884,28 +898,39 @@ async function processJob(jobId: number) {
       // the job (restart-safe: the loop resumes from completedCount)
       const wildcardPicks = pickWildcards(jobPrompts.wildcards ?? [], i)
       const pickedPrompts = applyWildcardPicks(jobPrompts, wildcardPicks)
-      // The image's style (general prompt): its negative is appended and the
-      // followed settings replace the project's (old jobs have no styleSlots)
-      const imageStyle = pickImageStyle(
-        jobPrompts.styleSlots ?? [],
-        jobPrompts.wildcards ?? [],
-        wildcardPicks,
+      // The image's style: its negative is appended and the followed settings
+      // replace the project's. New jobs pick from the style choice copy
+      // (Params / scene; prompt in front of the general prompt); old jobs
+      // take it from the general prompt's style bundles (styleSlots).
+      const choiceStyle = resolveStyleForImage(
+        jobPrompts.styleChoice,
+        i,
+        Math.random,
       )
-      const styledPrompts = imageStyle
-        ? {
-            ...pickedPrompts,
-            negativePrompt: appendStyleNegative(
-              pickedPrompts.negativePrompt,
-              imageStyle,
-            ),
-            usedBundleIds: [
-              ...new Set([
-                ...(pickedPrompts.usedBundleIds ?? []),
-                imageStyle.bundleId,
-              ]),
-            ],
-          }
-        : pickedPrompts
+      const imageStyle = choiceStyle
+        ? snapshotToStyleInfo(choiceStyle)
+        : pickImageStyle(
+            jobPrompts.styleSlots ?? [],
+            jobPrompts.wildcards ?? [],
+            wildcardPicks,
+          )
+      const styledPrompts = choiceStyle
+        ? withChoiceStyle(pickedPrompts, choiceStyle)
+        : imageStyle
+          ? {
+              ...pickedPrompts,
+              negativePrompt: appendStyleNegative(
+                pickedPrompts.negativePrompt,
+                imageStyle,
+              ),
+              usedBundleIds: [
+                ...new Set([
+                  ...(pickedPrompts.usedBundleIds ?? []),
+                  imageStyle.bundleId,
+                ]),
+              ],
+            }
+          : pickedPrompts
       // LoRAs: ComfyUI gets keywords + the merged list; NAI only loses the
       // style markers (old jobs have no LoRA fields → nothing to apply); a
       // workflow without a 87 LoRA node is treated like NAI here
@@ -916,6 +941,7 @@ async function processJob(jobId: number) {
       const {
         styleFollow,
         loras: _projectLoras,
+        style: _styleChoice,
         ...baseParameters
       } = resolvedParameters
       const styled = applyStyleToParams(
@@ -945,6 +971,7 @@ async function processJob(jobId: number) {
           prompts: resolvedPrompts,
           parameters: imageParameters,
           style: imageStyle,
+          styleId: choiceStyle?.id ?? null,
           styleApplied: styled.applied,
           wildcardPicks,
           loras: appliedLoras,
@@ -1010,7 +1037,11 @@ async function processJob(jobId: number) {
               wildcards: stripPickMarkers(toStoredPicks(wildcardPicks)),
             }),
             ...(imageStyle && {
-              style: { bundle: imageStyle.name, applied: styled.applied },
+              style: styleMeta(
+                imageStyle,
+                choiceStyle?.id ?? null,
+                styled.applied,
+              ),
             }),
             ...(positions && { characterPositions: positions }),
             ...(referenceMode !== 'none' &&
@@ -1037,14 +1068,9 @@ async function processJob(jobId: number) {
         .returning()
         .get()
 
-      // Link image to used bundles
-      const usedBundleIds: Array<number> = resolvedPrompts.usedBundleIds ?? []
-      for (const bundleId of usedBundleIds) {
-        db.insert(imageBundles)
-          .values({ imageId: insertedImage.id, bundleId })
-          .onConflictDoNothing()
-          .run()
-      }
+      // Link image to used bundles and its style
+      linkImageBundles(insertedImage.id, resolvedPrompts.usedBundleIds ?? [])
+      linkImageStyle(insertedImage.id, choiceStyle?.id ?? null, imageStyle)
 
       // Record the global axis values the image was generated with
       try {
@@ -1116,6 +1142,8 @@ async function runComfyImage(args: {
   prompts: ResolvedPrompts
   parameters: Record<string, unknown>
   style: StyleInfo | null
+  /** The style's id when it came from the style choice (null = old job) */
+  styleId: number | null
   styleApplied: Array<StyleFollowKey>
   wildcardPicks: Array<WildcardPick & { id: number }>
   loras: Array<AppliedLora>
@@ -1209,7 +1237,9 @@ async function runComfyImage(args: {
     prompts,
     positions,
     wildcards: stripPickMarkers(toStoredPicks(args.wildcardPicks)),
-    style: args.style ? { bundle: args.style.name, applied } : undefined,
+    style: args.style
+      ? styleMeta(args.style, args.styleId, applied)
+      : undefined,
     loras: args.loras,
   })
   const metadata = JSON.stringify(meta)
@@ -1276,15 +1306,15 @@ async function runComfyImage(args: {
       })
       .returning()
       .get()
-    for (const bundleId of prompts.usedBundleIds ?? []) {
-      db.insert(imageBundles)
-        .values({ imageId: inserted.id, bundleId })
-        .onConflictDoNothing()
-        .run()
-    }
+    linkImageBundles(inserted.id, prompts.usedBundleIds ?? [])
+    linkImageStyle(inserted.id, args.styleId, args.style)
     for (const l of args.loras) {
       db.insert(imageLoras)
-        .values({ imageId: inserted.id, loraName: l.name, strength: l.strength })
+        .values({
+          imageId: inserted.id,
+          loraName: l.name,
+          strength: l.strength,
+        })
         .onConflictDoNothing()
         .run()
     }
@@ -1316,14 +1346,98 @@ function joinPrompts(base: string, chars: Array<string>): string {
     .join(', ')
 }
 
-/** The job has any LoRA rows (project, scene, characters, style bundles). */
+/** The job has any LoRA rows (project, scene, characters, styles). */
 function jobHasLoras(p: ResolvedPrompts): boolean {
   return (
     (p.loras?.project?.length ?? 0) > 0 ||
     (p.loras?.scene?.length ?? 0) > 0 ||
     p.characterPrompts.some((c) => (c.loras?.length ?? 0) > 0) ||
-    Object.values(p.styleLoras ?? {}).some((s) => s.loras.length > 0)
+    Object.values(p.styleLoras ?? {}).some((s) => s.loras.length > 0) ||
+    (p.styleChoice?.styles ?? []).some((s) => s.loras.length > 0)
   )
+}
+
+/**
+ * Put the picked style (style choice) into one image's prompts: its prompt in
+ * front of the general prompt, its negative after the negative. A style with
+ * LoRAs leaves a `@{sl:s<id>}` marker in front so `applyLorasToImage` puts
+ * its keywords there and merges its LoRAs as `from: 'style'`.
+ */
+function withChoiceStyle(
+  prompts: ResolvedPrompts,
+  style: StyleSnapshot,
+): ResolvedPrompts {
+  const general = prependStylePrompt(prompts.generalPrompt, style.prompt)
+  const key = `s${style.id}`
+  const hasLoras = style.loras.length > 0
+  return {
+    ...prompts,
+    generalPrompt: hasLoras ? styleMarker(key) + general : general,
+    negativePrompt: appendStyleNegative(
+      prompts.negativePrompt,
+      snapshotToStyleInfo(style),
+    ),
+    ...(hasLoras && {
+      styleLoras: {
+        ...prompts.styleLoras,
+        [key]: { bundle: style.name, loras: style.loras },
+      },
+    }),
+  }
+}
+
+/** Image metadata `style`: `{id, name}` for a style, `{bundle}` for old jobs. */
+function styleMeta(
+  style: StyleInfo,
+  styleId: number | null,
+  applied: Array<StyleFollowKey>,
+) {
+  return styleId != null
+    ? { id: styleId, name: style.name, applied }
+    : { bundle: style.name, applied }
+}
+
+/** Link an image to bundles that still exist (old jobs may name deleted ones). */
+function linkImageBundles(imageId: number, bundleIds: Array<number>) {
+  const ids = [...new Set(bundleIds)]
+  if (ids.length === 0) return
+  const existing = db
+    .select({ id: promptBundles.id })
+    .from(promptBundles)
+    .where(inArray(promptBundles.id, ids))
+    .all()
+  for (const { id } of existing) {
+    db.insert(imageBundles)
+      .values({ imageId, bundleId: id })
+      .onConflictDoNothing()
+      .run()
+  }
+}
+
+/**
+ * Link an image to its style (`image_styles`) when the style still exists.
+ * Old jobs (style bundle) are linked through the migration record by name.
+ */
+function linkImageStyle(
+  imageId: number,
+  styleId: number | null,
+  style: StyleInfo | null,
+) {
+  let id = styleId
+  if (id == null && style) {
+    id = readStyleMigrationRecord(db)?.styles[style.name]?.styleId ?? null
+  }
+  if (id == null) return
+  const exists = db
+    .select({ id: styles.id })
+    .from(styles)
+    .where(eq(styles.id, id))
+    .get()
+  if (!exists) return
+  db.insert(imageStyles)
+    .values({ imageId, styleId: id })
+    .onConflictDoNothing()
+    .run()
 }
 
 /**
@@ -1348,7 +1462,7 @@ function applyImageLoras(
     styleLoras: prompts.styleLoras ?? {},
     comfy,
   })
-  const { loras: _l, styleLoras: _s, ...rest } = prompts
+  const { loras: _l, styleLoras: _s, styleChoice: _c, ...rest } = prompts
   return {
     prompts: {
       ...rest,

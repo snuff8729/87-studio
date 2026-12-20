@@ -10,22 +10,22 @@
 //      ComfyUI unreachable → folder list ("폴더의 파일"), still no "파일 없음"
 //   2. workspace (engine ComfyUI + a workflow with the 87 LoRA node): project
 //      LoRA speed, library character LoRA bibi (0.8, bibi25d), scene A LoRA
-//      crosscore (0.5, crosscore_style) + speed off in scene A, a style bundle
-//      with the Chinese-name LoRA in the general prompt → scenes A/B × 1 →
+//      crosscore (0.5, crosscore_style) + speed off in scene A, the project
+//      style (Params "One") with the Chinese-name LoRA → scenes A/B × 1 →
 //      87 LoRA node `loras` JSON + 87 input prompt/characters (keyword places)
 //      in the /prompt bodies, `image_loras`, metadata.loras (sources), PNG
 //      iTXt `parameters` (`<lora:…>`) + `87studio` read from the file
-//   3. Quick Generate: sequential wildcard of two style bundles with
-//      different LoRAs × 2 → each image gets only its option's LoRA + keyword
-//      (no @{sl:N} marker in metadata wildcards / options)
+//   3. Quick Generate: two styles with different LoRAs, "Several · In order"
+//      × 2 → each image gets only its style's LoRA + keyword (no @{sl:N}
+//      marker in the metadata)
 //   4. engine NovelAI → 1 image: no keywords / markers in the prompt, no
 //      metadata.loras / image_loras, LoRA sections show "ComfyUI 엔진에서만
 //      적용돼요"
 //   5. workflow without the 87 LoRA node → amber warning, Generate allowed
-//      (also from library character / style bundle LoRAs only); generating
+//      (also from library character / style LoRAs only); generating
 //      with it sends no keywords and records no LoRAs (metadata, image_loras, PNG)
 //   6. image detail LoRA list + source badges, gallery `?lora=` count + chip,
-//      Save as bundle LoRA checklist (no character LoRA)
+//      Save as style LoRA checklist (no character LoRA)
 //      + ＋ Filter → 로라 (search, pick → ?lora=)
 //   7. scene template editor: LoRA added → applied to the project → the new
 //      project scene carries it
@@ -33,7 +33,7 @@
 //      scroll above the footer (+ 1440 shots)
 //
 // Re-runnable on the same data: names carry no run tag, the LoRA state of the
-// smoke project / library character / bundles is reset first (DB writes).
+// smoke project / library character / styles is reset first (DB writes).
 // REFUSES to run unless the server shows the MOCK badge, its queue is idle and
 // FAKE_COMFY answers as the fake. The ComfyUI fixture folder is copied to a
 // temp folder and the LoRA files (safetensors headers only) are created there.
@@ -445,13 +445,13 @@ if (!heroId)
 run(`update library_characters set loras = '[]' where id = ?`, heroId)
 run('update characters set library_character_id = ?, loras = ? where id = ?', heroId, '[]', chars[0].id)
 run(`update characters set loras = '[]' where id = ?`, chars[1].id)
-// style bundles + a sequential wildcard of the two
-const upsertBundle = (name, fields) => {
-  const row = q1('select id from prompt_bundles where name = ?', name)
+// two styles (그림체): ls-blender (LoRA added in the UI) and ls-cross
+const upsertStyle = (name, fields) => {
+  const row = q1('select id from styles where name = ?', name)
   const cols = Object.keys(fields)
   if (row) {
     run(
-      `update prompt_bundles set ${cols.map((c) => `${c} = ?`).join(', ')} where id = ?`,
+      `update styles set ${cols.map((c) => `${c} = ?`).join(', ')} where id = ?`,
       ...cols.map((c) => fields[c]),
       row.id,
     )
@@ -459,39 +459,40 @@ const upsertBundle = (name, fields) => {
   }
   return Number(
     run(
-      `insert into prompt_bundles (name, ${cols.join(', ')}) values (?, ${cols.map(() => '?').join(', ')})`,
+      `insert into styles (name, ${cols.join(', ')}) values (?, ${cols.map(() => '?').join(', ')})`,
       name,
       ...cols.map((c) => fields[c]),
     ).lastInsertRowid,
   )
 }
-upsertBundle('ls-blender', { kind: 'style', content: 'blender render', loras: '[]' })
-upsertBundle('ls-cross', {
-  kind: 'style',
-  content: 'cross render',
-  loras: JSON.stringify([{ name: CROSS, strength: 0.6, triggers: ['crosscore_style'] }]),
-})
-upsertBundle('ls-wc', {
-  kind: 'wildcard',
-  wildcard_mode: 'sequential',
-  content: '@{bundle:ls-blender}\n@{bundle:ls-cross}',
+const BLENDER_ID = upsertStyle('ls-blender', {
+  prompt: 'blender render',
+  negative: '',
+  params: null,
   loras: '[]',
 })
-// project: NAI, no LoRAs, the style bundle in the general prompt
+const CROSS_STYLE_ID = upsertStyle('ls-cross', {
+  prompt: 'cross render',
+  negative: '',
+  params: null,
+  loras: JSON.stringify([{ name: CROSS, strength: 0.6, triggers: ['crosscore_style'] }]),
+})
+// project: NAI, no LoRAs, Params style "One" = ls-blender
 {
   const p = json(q1('select parameters from projects where id = ?', projectId).parameters) ?? {}
   delete p.engine
   delete p.comfyWorkflowId
   delete p.loras
+  p.style = { mode: 'single', ids: [BLENDER_ID], pick: 'random' }
   run(
     'update projects set parameters = ?, general_prompt = ? where id = ?',
     JSON.stringify(p),
-    '@{bundle:ls-blender}, 2girls, cafe',
+    '2girls, cafe',
     projectId,
   )
 }
 run(
-  `update project_scenes set loras = '[]', lora_off = '[]' where id in (${railScenes.map((s) => s.id).join(',')})`,
+  `update project_scenes set loras = '[]', lora_off = '[]', style = null where id in (${railScenes.map((s) => s.id).join(',')})`,
 )
 // template pack for check 7
 let tplPackId = q1(`select id from scene_packs where name = 'LS Pack'`)?.id
@@ -613,8 +614,8 @@ check(
   )),
   'library character: bibi added with the default strength 0.8 + bibi25d on',
 )
-// style bundle LoRA (Chinese name, keyword blender3d on by default)
-await open('/bundles?bundle=ls-blender')
+// style LoRA (Chinese name, keyword blender3d on by default)
+await open(`/styles?style=${BLENDER_ID}`)
 const styleSection = page.locator('[data-lora-section="style"]').first()
 await styleSection.waitFor({ timeout: 15000 })
 await styleSection.locator('button[aria-expanded="false"]').first().click()
@@ -623,13 +624,13 @@ await setStrength(styleSection.locator(`[data-lora-row=${av(HANZI)}]`), 0.8)
 check(
   !!(await until(
     () =>
-      sameLoras(json(q1(`select loras from prompt_bundles where name = 'ls-blender'`).loras), [
+      sameLoras(json(q1(`select loras from styles where name = 'ls-blender'`).loras), [
         { name: HANZI, strength: 0.8, triggers: ['blender3d'] },
       ]),
     6000,
-    'bundle LoRA saved',
+    'style LoRA saved',
   )),
-  'style bundle: Chinese-name LoRA 0.8 + blender3d saved',
+  'style: Chinese-name LoRA 0.8 + blender3d saved',
 )
 
 // project: engine ComfyUI, the LoRA workflow, project LoRA speed
@@ -782,7 +783,7 @@ const inA = bodyA?.['1']?.inputs ?? {}
 const inB = bodyB?.['1']?.inputs ?? {}
 check(
   inA.prompt === 'crosscore_style, blender3d, blender render, 2girls, cafe',
-  `scene A prompt: scene keyword first, style keyword before the bundle text ("${inA.prompt}")`,
+  `scene A prompt: scene keyword first, style keyword before the style prompt ("${inA.prompt}")`,
 )
 check(
   inB.prompt === 'blender3d, blender render, 2girls, cafe',
@@ -842,7 +843,7 @@ check(
   'PNG iTXt "87studio": metadata JSON with the LoRAs (UTF-8), IEND last',
 )
 
-// ── 6. image detail, gallery ?lora=, Save as bundle ──
+// ── 6. image detail, gallery ?lora=, Save as style ──
 await open(`/gallery/${imgA?.id}`)
 const imgLoras = page.locator('[data-image-lora]')
 await imgLoras.first().waitFor({ timeout: 10000 }).catch(() => {})
@@ -859,17 +860,17 @@ check(
   'image detail: turned-on keywords listed',
 )
 await shot('image-detail-1440')
-await page.locator('[data-detail-save-bundle]').first().click()
-const saveDlg = page.locator('[data-save-as-bundle]')
+await page.locator('[data-save-as-style="open"]').first().click()
+const saveDlg = page.locator('[data-save-as-style="dialog"]')
 await saveDlg.waitFor({ timeout: 8000 })
 const saveLoras = await saveDlg.locator('[data-save-lora]').evaluateAll((els) =>
   els.map((e) => e.getAttribute('data-save-lora')),
 )
 check(
   saveLoras.length === 2 && saveLoras.includes(CROSS) && saveLoras.includes(HANZI),
-  `Save as bundle: LoRA checklist without the character LoRA (${saveLoras.map((n) => n.split('\\').pop()).join(', ')})`,
+  `Save as style: LoRA checklist without the character LoRA (${saveLoras.map((n) => n.split('\\').pop()).join(', ')})`,
 )
-await shot('save-as-bundle-1440')
+await shot('save-as-style-1440')
 await page.keyboard.press('Escape')
 async function galleryCount(lora) {
   await open(`/gallery?lora=${encodeURIComponent(lora)}`)
@@ -962,7 +963,7 @@ await shot('params-no-lora-node-1440')
     'no 87 LoRA node: no metadata.loras, no image_loras, no <lora:…> in the PNG',
   )
 }
-// the warning also counts library character + style bundle LoRAs
+// the warning also counts library character + style LoRAs
 {
   const saved = q1('select parameters from projects where id = ?', projectId).parameters
   const savedScene = q1('select loras from project_scenes where id = ?', sceneA.id).loras
@@ -974,7 +975,7 @@ await shot('params-no-lora-node-1440')
   await tabs.nth(3).click()
   check(
     !!(await until(async () => (await noNode.count()) === 1, 8000, 'warning from other LoRAs')),
-    'Params: no-node warning also for library character / style bundle LoRAs only',
+    'Params: no-node warning also for library character / style LoRAs only',
   )
   run('update projects set parameters = ? where id = ?', saved, projectId)
   run('update project_scenes set loras = ? where id = ?', savedScene, sceneA.id)
@@ -1021,21 +1022,25 @@ check(
   'NovelAI: no metadata.loras, no image_loras',
 )
 
-// ── 3. Quick: sequential wildcard of two style bundles (different LoRAs) ──
+// ── 3. Quick: two styles in order (different LoRAs) ──
 await open('/generate')
 await page.evaluate(
-  ([wf]) =>
+  ([wf, ids]) =>
     localStorage.setItem(
       '87studio-quick-generate',
       JSON.stringify({
-        generalPrompt: '@{bundle:ls-wc}, 1girl',
+        generalPrompt: '1girl',
         negativePrompt: 'lowres',
         characters: [],
-        parameters: { engine: 'comfyui', comfyWorkflowId: wf },
+        parameters: {
+          engine: 'comfyui',
+          comfyWorkflowId: wf,
+          style: { mode: 'multi', ids, pick: 'sequential' },
+        },
         count: 2,
       }),
     ),
-  [WF_LORA],
+  [WF_LORA, [BLENDER_ID, CROSS_STYLE_ID]],
 )
 await page.reload({ waitUntil: 'networkidle' })
 const quickBtn = page.getByRole('button', { name: /^\d+개 생성$/ }).first()
@@ -1070,26 +1075,23 @@ await quickBtn.waitFor({ timeout: 15000 })
   check(
     sameLoras(per[0]?.sent, [{ name: HANZI, strength: 0.8 }]) &&
       sameLoras(per[1]?.sent, [{ name: CROSS, strength: 0.6 }]),
-    `quick wildcard: image 1 → ls-blender LoRA only, image 2 → ls-cross LoRA only (${per.map((p) => JSON.stringify(p.sent)).join(' / ')})`,
+    `quick styles: image 1 → ls-blender LoRA only, image 2 → ls-cross LoRA only (${per.map((p) => JSON.stringify(p.sent)).join(' / ')})`,
   )
   check(
     per[0]?.prompt === 'blender3d, blender render, 1girl' &&
       per[1]?.prompt === 'crosscore_style, cross render, 1girl',
-    `quick wildcard: each image only its option's keyword ("${per[0]?.prompt}" / "${per[1]?.prompt}")`,
+    `quick styles: each image only its style's keyword ("${per[0]?.prompt}" / "${per[1]?.prompt}")`,
   )
   check(
     per[0]?.m.loras?.[0]?.bundle === 'ls-blender' && per[1]?.m.loras?.[0]?.bundle === 'ls-cross',
-    'quick wildcard: metadata.loras name the picked style bundle',
+    'quick styles: metadata.loras name the picked style',
   )
   check(
     per.length === 2 &&
-      per.every(
-        (p) =>
-          (p.m.wildcards ?? []).length === 1 &&
-          !JSON.stringify(p.m).includes('@{sl:'),
-      ) &&
-      per[0].m.wildcards[0].option === 'blender render',
-    `quick wildcard: no @{sl:N} marker in metadata wildcards / options ("${per[0]?.m.wildcards?.[0]?.option}")`,
+      per[0].m.style?.id === BLENDER_ID &&
+      per[1].m.style?.id === CROSS_STYLE_ID &&
+      per.every((p) => !JSON.stringify(p.m).includes('@{sl:')),
+    `quick styles: metadata.style per image, no @{sl:N} marker (${per.map((p) => p.m.style?.name).join(', ')})`,
   )
 }
 

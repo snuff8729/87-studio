@@ -37,6 +37,7 @@ import type { SaveStatus } from '@/components/workspace/workspace-title'
 import type { ScenePositionSpec } from '@/lib/character-positions'
 import type { BulkCastChange } from '@/components/workspace/bulk-characters-dialog'
 import type { BulkLorasChange } from '@/components/loras/bulk-loras-dialog'
+import type { StyleChoice } from '@/lib/styles'
 import { extractPlaceholders } from '@/lib/placeholder'
 import { useStableArray } from '@/lib/utils'
 import { useTranslation } from '@/lib/i18n'
@@ -66,6 +67,7 @@ import {
   bulkDeleteProjectScenes,
   bulkSetCharacterPresence,
   bulkSetSceneLoras,
+  bulkSetSceneStyle,
   deleteProjectScene,
   duplicateProjectScene,
   getAllCharacterOverrides,
@@ -98,7 +100,8 @@ import {
   toastComfyNotReady,
   useComfyGenerateBlock,
 } from '@/components/comfy/comfy-generate'
-import { usePromptStyle, usePromptStyleHasLoras } from '@/lib/use-bundles'
+import { useStyleMap } from '@/components/styles/use-styles'
+import { parseSceneStyle, sanitizeStyleChoice } from '@/lib/styles'
 import { getLibrary } from '@/server/functions/library'
 import { ScenePackDialog } from '@/components/workspace/scene-pack-dialog'
 import { ImportDialog } from '@/components/workspace/import-dialog'
@@ -290,7 +293,6 @@ function WorkspacePage() {
   const [params, setParams] = useState<Record<string, unknown>>(
     JSON.parse(data.project.parameters || '{}'),
   )
-  const promptStyle = usePromptStyle(generalPrompt)
 
   // Sync only when navigating to a different project (not on every router.invalidate())
   // Local state is authoritative during editing; auto-save + invalidate should not overwrite unsaved edits
@@ -505,11 +507,22 @@ function WorkspacePage() {
     queryKey: ['library', projectId],
     queryFn: () => getLibrary({ data: { projectId } }),
   })
-  const styleHasLoras = usePromptStyleHasLoras(generalPrompt)
-  // Scene / character / style-bundle LoRAs exist (Params: no-87-LoRA-node warning)
+  // Scene styles ("이 씬만") with LoRAs
+  const styleMap = useStyleMap()
+  const sceneStyleHasLoras = useMemo(
+    () =>
+      allScenes.some((s) =>
+        (parseSceneStyle(s.style)?.ids ?? []).some(
+          (id) => (styleMap.get(id)?.loras.length ?? 0) > 0,
+        ),
+      ),
+    [allScenes, styleMap],
+  )
+  // Scene / character / scene-style LoRAs exist (Params: no-87-LoRA-node
+  // warning; the project style is counted by the form)
   const hasOtherLoras = useMemo(
     () =>
-      styleHasLoras ||
+      sceneStyleHasLoras ||
       allScenes.some((s) => parseLoras(s.loras).length > 0) ||
       data.characters.some((c) => {
         const libChar =
@@ -521,7 +534,7 @@ function WorkspacePage() {
           return (libChar?.loras?.length ?? 0) > 0
         return parseLoras(c.loras).length > 0
       }),
-    [styleHasLoras, allScenes, data.characters, library],
+    [sceneStyleHasLoras, allScenes, data.characters, library],
   )
 
   // ── Character overrides (for the selected scene's placeholder editor) ──
@@ -656,6 +669,7 @@ function WorkspacePage() {
             axisValues: selectedSceneEntry.axisValues,
             loras: selectedSceneEntry.loras,
             loraOff: selectedSceneEntry.loraOff,
+            style: selectedSceneEntry.style,
             thumbnailImageId: selectedSceneEntry.thumbnailImageId,
             thumbnailPath: selectedSceneEntry.thumbnailPath,
             imageCount: selectedSceneEntry.recentImageCount,
@@ -1199,6 +1213,31 @@ function WorkspacePage() {
     [projectLoras, allScenes, checkedVisibleIds, router, t],
   )
 
+  const projectStyle = useMemo(
+    () => sanitizeStyleChoice(params.style),
+    [params.style],
+  )
+  const bulkStyle = useMemo(
+    () => ({
+      projectStyle,
+      onApply: async (style: StyleChoice | null) => {
+        try {
+          await bulkSetSceneStyle({
+            data: { sceneIds: checkedVisibleIds, style },
+          })
+          toast.success(
+            t('styleChoice.bulk.success', { count: checkedVisibleIds.length }),
+          )
+          await router.invalidate()
+        } catch (err) {
+          toast.error(t('styleChoice.saveFailed'))
+          throw err
+        }
+      },
+    }),
+    [projectStyle, checkedVisibleIds, router, t],
+  )
+
   const bulkCast = useMemo(
     () =>
       data.characters.length > 0
@@ -1266,6 +1305,7 @@ function WorkspacePage() {
         positions={bulkPositions}
         cast={bulkCast}
         loras={bulkLoras}
+        style={bulkStyle}
         renderExport={(trigger) => (
           <DownloadDialog
             trigger={trigger}
@@ -1288,6 +1328,7 @@ function WorkspacePage() {
       bulkPositions,
       bulkCast,
       bulkLoras,
+      bulkStyle,
       projectId,
       data.project.name,
     ],
@@ -1643,6 +1684,7 @@ function WorkspacePage() {
               characterPlaceholderKeys={characterPlaceholderKeys}
               positions={editorPositions(params)}
               projectLoras={projectLoras}
+              projectStyle={projectStyle}
               engine={comfy ? 'comfyui' : 'nai'}
               getPrompts={getPrompts}
               onPlaceholdersChange={handlePlaceholdersChange}
@@ -1791,7 +1833,6 @@ function WorkspacePage() {
                 <ParameterForm
                   localParams={params}
                   set={setParam}
-                  style={promptStyle}
                   hasOtherLoras={hasOtherLoras}
                 />
               ),

@@ -32,7 +32,7 @@ export function Segmented<T extends string>({
           data-segment={o.value}
           onClick={() => onChange(o.value)}
           className={cn(
-            'h-7 flex-1 whitespace-nowrap rounded-md px-2.5 text-sm transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+            'h-7 min-w-0 flex-1 truncate rounded-md px-2.5 text-sm transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
             o.value === value
               ? 'bg-background text-foreground shadow-sm'
               : 'text-muted-foreground hover:text-foreground',

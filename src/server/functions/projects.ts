@@ -409,6 +409,7 @@ export const duplicateProject = createServerFn({ method: 'POST' })
             axisValues: scene.axisValues,
             loras: scene.loras,
             loraOff: scene.loraOff,
+            style: scene.style,
             thumbnailImageId: null,
             sortOrder: scene.sortOrder,
           })

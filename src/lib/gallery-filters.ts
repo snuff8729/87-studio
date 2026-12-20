@@ -21,6 +21,8 @@ export type GalleryFilters = {
   outfitPreset?: number
   /** LoRA name (ComfyUI relative path) the image used */
   lora?: string
+  /** Style id the image was generated with (`image_styles`) */
+  style?: number
 }
 
 export type AxisFilter = { axisId: number; valueId: number }
@@ -79,5 +81,6 @@ export function toImageQuery(f: GalleryFilters) {
     outfitItemId: f.outfitItem,
     outfitPresetId: f.outfitPreset,
     loraName: f.lora,
+    styleId: f.style,
   }
 }

@@ -51,7 +51,10 @@ import type { AddSceneConfig } from './add-scene-popover'
 import type { SceneFilter, SceneFilterCounts } from './scene-filters'
 import type { RailPack } from './scene-rail'
 import type { SceneImageSortBy } from './scene-detail'
+import type { StyleChoice } from '@/lib/styles'
 import { SceneLorasSection } from '@/components/loras/scene-loras-section'
+import { SceneStyleRow } from '@/components/styles/scene-style-row'
+import { NO_STYLE } from '@/lib/styles'
 import { effectivePresence } from '@/lib/scene-characters'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -115,6 +118,8 @@ export interface SceneViewScene {
   /** Raw JSON `project_scenes.loras` / `lora_off` */
   loras?: string | null
   loraOff?: string | null
+  /** Raw JSON `project_scenes.style` (NULL = follow the project) */
+  style?: string | null
   thumbnailImageId: number | null
   thumbnailPath: string | null
   /** `recentImageCount` (live-updated during generation). */
@@ -147,6 +152,8 @@ export interface SceneViewProps {
   positions?: { aspect: number } | false
   /** Project LoRAs (`parameters.loras`) shown in the scene LoRA section */
   projectLoras?: Array<LoraEntry>
+  /** Project style choice (`parameters.style`) the scene follows by default */
+  projectStyle?: StyleChoice
   /** Generation engine (LoRAs only apply with ComfyUI) */
   engine?: 'nai' | 'comfyui'
 }
@@ -228,6 +235,7 @@ export function SceneView({
   onImageSortByChange,
   positions,
   projectLoras = [],
+  projectStyle = NO_STYLE,
   engine = 'nai',
 }: SceneViewProps) {
   const { t } = useTranslation()
@@ -488,6 +496,15 @@ export function SceneView({
         className="max-md:flex max-md:min-h-0 max-md:flex-1 max-md:flex-col max-md:overflow-y-auto md:contents"
         data-scene-scroll
       >
+        {/* ── Style (project default → "this scene only") ── */}
+        <SceneStyleRow
+          key={`style-${sceneId}`}
+          sceneId={sceneId}
+          storedStyle={scene.style}
+          projectStyle={projectStyle}
+          onSaved={onPlaceholdersChange}
+        />
+
         {/* ── Characters in this scene (presence / replace) ── */}
         {characters.length > 0 && (
           <SceneCharactersSection

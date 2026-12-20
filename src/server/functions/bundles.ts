@@ -1,6 +1,5 @@
 import { createServerFn } from '@tanstack/react-start'
-import { asc, desc, eq, inArray, notInArray, sql } from 'drizzle-orm'
-import sharp from 'sharp'
+import { asc, desc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm'
 import { db } from '../db'
 import {
   bundleTagAssignments,
@@ -10,7 +9,9 @@ import {
   promptBundles,
 } from '../db/schema'
 import { createLogger } from '../services/logger'
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from '../data-fs'
+import { existsSync, unlinkSync } from '../data-fs'
+import { writePreviewImage } from '../services/preview-image'
+import { isStyleMigrationDone } from '../services/style-migration-runner'
 import type { StyleParams } from '@/lib/style-bundles'
 import type { BundleKind, WildcardMode } from '@/lib/wildcard'
 import type { LoraEntry } from '@/lib/loras'
@@ -20,11 +21,24 @@ import { parseLoras, sanitizeLoras } from '@/lib/loras'
 
 const log = createLogger('fn.bundles')
 
+/** Styles are no longer a bundle kind (see `functions/styles.ts`). */
+function bundleKind(kind: unknown): BundleKind {
+  const k = normalizeKind(kind)
+  if (k === 'style') throw new Error('STYLE_IS_NOT_A_BUNDLE')
+  return k
+}
+
+/** Leftover style bundles are hidden once the migration has completed. */
+function hideStyleBundles() {
+  return isStyleMigrationDone(db) ? ne(promptBundles.kind, 'style') : undefined
+}
+
 export const listBundles = createServerFn({ method: 'GET' }).handler(
   async () => {
     const bundles = db
       .select()
       .from(promptBundles)
+      .where(hideStyleBundles())
       .orderBy(asc(promptBundles.name))
       .all()
 
@@ -80,6 +94,7 @@ export const listBundleNames = createServerFn({ method: 'GET' }).handler(
         loras: promptBundles.loras,
       })
       .from(promptBundles)
+      .where(hideStyleBundles())
       .orderBy(asc(promptBundles.name))
       .all()
       .map((b) => ({
@@ -200,7 +215,7 @@ export const createBundle = createServerFn({ method: 'POST' })
         name: data.name.trim(),
         description: data.description,
         content: data.content ?? '',
-        kind: normalizeKind(data.kind),
+        kind: bundleKind(data.kind),
         wildcardMode: normalizeMode(data.wildcardMode),
         negative: data.negative ?? '',
         styleParams:
@@ -219,10 +234,10 @@ export const createBundle = createServerFn({ method: 'POST' })
   })
 
 const PREVIEW_DIR = 'data/bundle-previews'
-const PREVIEW_LONG_SIDE = 512
 
 /**
- * "Save as bundle": create a text / style bundle from an image.
+ * "Save as text bundle": create a text bundle from an image (styles:
+ * `createStyleFromImage`; `kind: 'style'` is refused).
  * - `imageId` (gallery image): becomes the thumbnail and is linked to the bundle
  * - `imageData` (base64 upload, not in the DB): stored as a 512px webp preview
  */
@@ -243,8 +258,9 @@ export const createBundleFromImage = createServerFn({ method: 'POST' })
   .handler(async ({ data }) => {
     const name = data.name.trim()
     if (!name) throw new Error('EMPTY_BUNDLE_NAME')
-    const kind = data.kind === 'style' ? 'style' : 'text'
-    const isStyle = kind === 'style'
+    // Styles are saved with `createStyleFromImage` (functions/styles.ts)
+    if (data.kind === 'style') throw new Error('STYLE_IS_NOT_A_BUNDLE')
+    const kind = 'text'
 
     const bundle = db.transaction((tx) => {
       const dup = tx
@@ -260,11 +276,6 @@ export const createBundleFromImage = createServerFn({ method: 'POST' })
           name,
           content: data.content,
           kind,
-          negative: isStyle ? (data.negative ?? '') : '',
-          styleParams: isStyle
-            ? JSON.stringify(sanitizeStyleParams(data.styleParams ?? {}))
-            : null,
-          loras: JSON.stringify(isStyle ? sanitizeLoras(data.loras ?? []) : []),
           thumbnailImageId: data.imageId ?? null,
         })
         .returning()
@@ -289,18 +300,11 @@ export const createBundleFromImage = createServerFn({ method: 'POST' })
     let previewPath: string | null = null
     if (data.imageId == null && data.imageData) {
       try {
-        const buffer = await sharp(Buffer.from(data.imageData, 'base64'))
-          .resize({
-            width: PREVIEW_LONG_SIDE,
-            height: PREVIEW_LONG_SIDE,
-            fit: 'inside',
-            withoutEnlargement: true,
-          })
-          .webp({ quality: 85 })
-          .toBuffer()
-        mkdirSync(PREVIEW_DIR, { recursive: true })
-        const logical = `${PREVIEW_DIR}/${bundle.id}.webp`
-        writeFileSync(logical, buffer)
+        const logical = await writePreviewImage(
+          PREVIEW_DIR,
+          bundle.id,
+          data.imageData,
+        )
         db.update(promptBundles)
           .set({ previewPath: logical })
           .where(eq(promptBundles.id, bundle.id))
@@ -347,7 +351,7 @@ export const updateBundle = createServerFn({ method: 'POST' })
     if (updates.description !== undefined)
       setValues.description = updates.description
     if (updates.content !== undefined) setValues.content = updates.content
-    if (updates.kind !== undefined) setValues.kind = normalizeKind(updates.kind)
+    if (updates.kind !== undefined) setValues.kind = bundleKind(updates.kind)
     if (updates.wildcardMode !== undefined)
       setValues.wildcardMode = normalizeMode(updates.wildcardMode)
     if (updates.negative !== undefined) setValues.negative = updates.negative

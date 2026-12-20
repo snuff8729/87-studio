@@ -63,7 +63,7 @@ describe('names', () => {
 
 describe('style markers', () => {
   it('collects in order, unique', () => {
-    expect(collectStyleMarkers(['a @{sl:3}x, @{sl:1}y', '@{sl:3}z, @{sl:7}'])).toEqual([3, 1, 7])
+    expect(collectStyleMarkers(['a @{sl:3}x, @{sl:1}y', '@{sl:3}z, @{sl:7}'])).toEqual(['3', '1', '7'])
   })
   it('strips with comma cleanup', () => {
     expect(stripStyleMarkers('a, @{sl:1}, b')).toBe('a, b')
@@ -151,6 +151,17 @@ describe('applyLorasToImage', () => {
       'Moss\\a.safetensors',
     ])
     expect(r.loras[2]).toMatchObject({ from: 'style', bundle: 'watercolor', strength: 0.8 })
+  })
+  it('style marker (s<id>): project, scene, style keywords, then the style prompt', () => {
+    const r = applyLorasToImage({
+      ...base,
+      project: [L('speed.safetensors', 1, ['fast'])],
+      general: '@{sl:s3}watercolor, 1girl',
+      styleLoras: { s3: { bundle: '수채화', loras: [L('wc.safetensors', 0.5, ['wc_kw'])] } },
+      comfy: true,
+    })
+    expect(r.general).toBe('fast, pose_x, wc_kw, watercolor, 1girl')
+    expect(r.loras.find((l) => l.name === 'wc.safetensors')).toMatchObject({ from: 'style', bundle: '수채화' })
   })
   it('NAI: markers removed only', () => {
     const r = applyLorasToImage({ ...base, comfy: false })

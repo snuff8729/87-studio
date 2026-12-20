@@ -16,7 +16,7 @@ import {
   Download04Icon,
   FavouriteIcon,
   MoreVerticalIcon,
-  PackageAddIcon,
+  PaintBrush02Icon,
 } from '@hugeicons/core-free-icons'
 import type { GalleryFilters } from '@/lib/gallery-filters'
 import {
@@ -31,7 +31,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Separator } from '@/components/ui/separator'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { AddToBookmarkPopover } from '@/components/gallery/add-to-bookmark-popover'
-import { SaveAsBundleDialog } from '@/components/common/save-as-bundle-dialog'
+import { SaveAsStyleDialog } from '@/components/common/save-as-style-dialog'
 import { draftFromStoredMetadata } from '@/lib/save-as-bundle'
 import {
   addTag,
@@ -348,12 +348,12 @@ function ImageDetailPage() {
         <button
           type="button"
           className={SELECTION_ICON_BUTTON}
-          data-detail-save-bundle
-          title={t('bundles.saveAsBundle')}
-          aria-label={t('bundles.saveAsBundle')}
+          data-save-as-style="open"
+          title={t('styles.save.open')}
+          aria-label={t('styles.save.open')}
           onClick={() => setBundleOpen(true)}
         >
-          <HugeiconsIcon icon={PackageAddIcon} className="size-4" />
+          <HugeiconsIcon icon={PaintBrush02Icon} className="size-4" />
         </button>
         <a
           href={imageSrc}
@@ -405,7 +405,7 @@ function ImageDetailPage() {
           onConfirm={handleDelete}
         />
       </HeaderActions>
-      <SaveAsBundleDialog
+      <SaveAsStyleDialog
         open={bundleOpen}
         onOpenChange={setBundleOpen}
         source={draftFromStoredMetadata(detail.metadata)}

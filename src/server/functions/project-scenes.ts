@@ -12,6 +12,8 @@ import type { ScenePositionSpec } from '@/lib/character-positions'
 import type { OutfitEntry } from '@/lib/character-parts'
 import type { PresenceSetting } from '@/lib/scene-characters'
 import type { LoraEntry } from '@/lib/loras'
+import type { StyleChoice } from '@/lib/styles'
+import { sanitizeStyleChoice } from '@/lib/styles'
 import { parseAxisValues, stringifyOutfitEntries } from '@/lib/character-parts'
 import { encodePosition } from '@/lib/character-positions'
 import { parsePresenceSetting } from '@/lib/scene-characters'
@@ -183,6 +185,43 @@ export const bulkSetSceneLoras = createServerFn({ method: 'POST' })
           .where(eq(projectScenes.id, row.id))
           .run()
       }
+    })
+    return { success: true, updated: data.sceneIds.length }
+  })
+
+const encodeSceneStyle = (style: StyleChoice | null) =>
+  style === null ? null : JSON.stringify(sanitizeStyleChoice(style))
+
+/** Scene style: a choice of its own, or null = follow the project. */
+export const updateSceneStyle = createServerFn({ method: 'POST' })
+  .inputValidator(
+    (data: { sceneId: number; style: StyleChoice | null }) => data,
+  )
+  .handler(async ({ data }) => {
+    db.update(projectScenes)
+      .set({
+        style: encodeSceneStyle(data.style),
+        updatedAt: new Date().toISOString(),
+      })
+      .where(eq(projectScenes.id, data.sceneId))
+      .run()
+    return { success: true }
+  })
+
+/** Selection mode "그림체…": same scene style for every given scene (one transaction). */
+export const bulkSetSceneStyle = createServerFn({ method: 'POST' })
+  .inputValidator(
+    (data: { sceneIds: Array<number>; style: StyleChoice | null }) => data,
+  )
+  .handler(async ({ data }) => {
+    if (data.sceneIds.length === 0) return { success: true, updated: 0 }
+    const style = encodeSceneStyle(data.style)
+    const now = new Date().toISOString()
+    db.transaction((tx) => {
+      tx.update(projectScenes)
+        .set({ style, updatedAt: now })
+        .where(inArray(projectScenes.id, data.sceneIds))
+        .run()
     })
     return { success: true, updated: data.sceneIds.length }
   })
@@ -379,6 +418,7 @@ export const addProjectScene = createServerFn({ method: 'POST' })
           axisValues: source?.axisValues ?? '{}',
           loras: source?.loras ?? '[]',
           loraOff: source?.loraOff ?? '[]',
+          style: source?.style ?? null,
           sortOrder: (maxSort?.max ?? -1) + 1,
         })
         .returning()
@@ -489,6 +529,7 @@ export const duplicateProjectScene = createServerFn({ method: 'POST' })
           axisValues: scene.axisValues,
           loras: scene.loras,
           loraOff: scene.loraOff,
+          style: scene.style,
           sortOrder: (scene.sortOrder ?? 0) + 1,
         })
         .returning()

@@ -9,7 +9,7 @@ import {
   BookmarkAdd01Icon,
   Cancel01Icon,
   Delete02Icon,
-  PackageAddIcon,
+  PaintBrush02Icon,
   PinIcon,
 } from '@hugeicons/core-free-icons'
 import {
@@ -24,7 +24,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Separator } from '@/components/ui/separator'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { AddToBookmarkPopover } from '@/components/gallery/add-to-bookmark-popover'
-import { SaveAsBundleDialog } from '@/components/common/save-as-bundle-dialog'
+import { SaveAsStyleDialog } from '@/components/common/save-as-style-dialog'
 import { draftFromStoredMetadata } from '@/lib/save-as-bundle'
 import {
   addTag,
@@ -53,6 +53,7 @@ export function ImageDetailOverlay({ imageId }: { imageId: number }) {
     detailLibChar,
     detailOutfitItem,
     detailPreset,
+    detailStyle,
   } = useSearch({ from: '__root__' })
   const [data, setData] = useState<DetailData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -67,13 +68,15 @@ export function ImageDetailOverlay({ imageId }: { imageId: number }) {
           detailTag ||
           detailLibChar ||
           detailOutfitItem ||
-          detailPreset
+          detailPreset ||
+          detailStyle
             ? {
                 bundleId: detailBundle,
                 promptTag: detailTag,
                 libraryCharacterId: detailLibChar,
                 outfitItemId: detailOutfitItem,
                 outfitPresetId: detailPreset,
+                styleId: detailStyle,
               }
             : undefined,
       },
@@ -88,6 +91,7 @@ export function ImageDetailOverlay({ imageId }: { imageId: number }) {
     detailLibChar,
     detailOutfitItem,
     detailPreset,
+    detailStyle,
   ])
 
   useEffect(() => {
@@ -600,18 +604,18 @@ function ImageDetailContent({
             }
           />
 
-          {/* Save prompt + settings as a bundle */}
+          {/* Save prompt + settings as a style */}
           <Button
             variant="outline"
             size="sm"
             className="w-full"
-            data-detail-save-bundle
+            data-save-as-style="open"
             onClick={() => setBundleOpen(true)}
           >
-            <HugeiconsIcon icon={PackageAddIcon} className="size-4" />
-            {t('bundles.saveAsBundle')}
+            <HugeiconsIcon icon={PaintBrush02Icon} className="size-4" />
+            {t('styles.save.open')}
           </Button>
-          <SaveAsBundleDialog
+          <SaveAsStyleDialog
             open={bundleOpen}
             onOpenChange={setBundleOpen}
             source={draftFromStoredMetadata(detail.metadata)}

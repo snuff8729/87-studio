@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   appendStyleNegative,
   applyStyleToParams,
-  detectPromptStyle,
   formatStyleSummary,
   jitterDelay,
   normalizeStyleFollow,
@@ -11,7 +10,7 @@ import {
   sanitizeStyleParams,
 } from '../style-bundles'
 import type { StyleInfo } from '../style-bundles'
-import type { BundleDef, WildcardEntry } from '../wildcard'
+import type { WildcardEntry } from '../wildcard'
 
 const style = (id: number, name: string, extra: Partial<StyleInfo> = {}) => ({
   bundleId: id,
@@ -221,73 +220,5 @@ describe('formatStyleSummary', () => {
   it('omits missing items', () => {
     expect(formatStyleSummary({ steps: 20 })).toBe('20 steps')
     expect(formatStyleSummary({})).toBe('')
-  })
-})
-
-describe('detectPromptStyle', () => {
-  const bundles: Array<BundleDef> = [
-    {
-      id: 1,
-      name: 'S1',
-      kind: 'style',
-      content: 'artist a',
-      wildcardMode: 'random',
-      negative: 'n',
-      styleParams: { steps: 20 },
-    },
-    {
-      id: 2,
-      name: 'S2',
-      kind: 'style',
-      content: 'artist b',
-      wildcardMode: 'random',
-      styleParams: { steps: 30 },
-    },
-    {
-      id: 3,
-      name: 'T',
-      kind: 'text',
-      content: 'text',
-      wildcardMode: 'random',
-    },
-    {
-      id: 4,
-      name: 'W',
-      kind: 'wildcard',
-      content: '@{bundle:S1}\n@{bundle:S2}',
-      wildcardMode: 'sequential',
-    },
-    {
-      id: 5,
-      name: 'W2',
-      kind: 'wildcard',
-      content: 'plain\nother',
-      wildcardMode: 'random',
-    },
-  ]
-
-  it('is null without styles', () => {
-    expect(detectPromptStyle('1girl, @{bundle:T}, @{bundle:W2}', bundles)).toBe(
-      null,
-    )
-  })
-  it('static style: fixed params', () => {
-    expect(detectPromptStyle('1girl, @{bundle:S1}', bundles)).toEqual({
-      names: ['S1'],
-      perImage: false,
-      params: { steps: 20 },
-    })
-  })
-  it('first static in text order provides params', () => {
-    const r = detectPromptStyle('@{bundle:S2}, @{bundle:S1}', bundles)
-    expect(r?.params).toEqual({ steps: 30 })
-    expect(r?.names).toEqual(['S2', 'S1'])
-  })
-  it('wildcard with style options is per image', () => {
-    expect(detectPromptStyle('@{bundle:W}', bundles)).toEqual({
-      names: ['S1', 'S2'],
-      perImage: true,
-      params: null,
-    })
   })
 })

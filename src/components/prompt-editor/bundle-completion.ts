@@ -63,7 +63,6 @@ function bundleDetail(b: EditorBundle): string {
     const n = parseWildcardOptions(b.content).length
     return `wildcard · ${n} option${n === 1 ? '' : 's'}`
   }
-  if (normalizeKind(b.kind) === 'style') return 'style'
   return b.content.length > 30 ? b.content.slice(0, 30) + '...' : b.content
 }
 

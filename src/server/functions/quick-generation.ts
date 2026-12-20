@@ -16,6 +16,7 @@ import { createLogger } from '../services/logger'
 import { composeQuickPrompts, previewResolvedPrompts } from '../services/prompt'
 import { attachComfySnapshot } from '../services/comfy-snapshot'
 import type { QuickPromptInput } from '../services/prompt'
+import { sanitizeStyleChoice } from '@/lib/styles'
 
 const log = createLogger('fn.quickGeneration')
 
@@ -38,8 +39,12 @@ export const createQuickGenerationJob = createServerFn({ method: 'POST' })
     ) => data,
   )
   .handler(async ({ data }) => {
-    // Compose library parts and resolve @{bundle} references server-side
-    const resolvedPrompts = composeQuickPrompts(data)
+    // Compose library parts and resolve @{bundle} references server-side;
+    // the style comes from `style` or else Params `parameters.style`
+    const resolvedPrompts = composeQuickPrompts({
+      ...data,
+      style: data.style ?? sanitizeStyleChoice(data.parameters.style),
+    })
     // ComfyUI: re-check the workflow and keep a copy on the job (not ready → throws)
     const parameters = await attachComfySnapshot(data.parameters)
 

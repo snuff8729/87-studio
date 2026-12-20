@@ -223,7 +223,10 @@ export interface ComfyImageMetaArgs {
   prompts: ResolvedPrompts
   positions?: ResolvedPositions
   wildcards?: Array<WildcardPick>
-  style?: { bundle: string; applied: Array<StyleFollowKey> }
+  /** `{id, name}` = a style; `{bundle}` = a style bundle (old jobs) */
+  style?:
+    | { id: number; name: string; applied: Array<StyleFollowKey> }
+    | { bundle: string; applied: Array<StyleFollowKey> }
   /** LoRAs applied to this image (empty = none, not recorded) */
   loras?: Array<AppliedLora>
 }

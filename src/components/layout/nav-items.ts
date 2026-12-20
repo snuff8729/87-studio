@@ -5,6 +5,7 @@ import {
   Image02Icon,
   MagicWand01Icon,
   Package01Icon,
+  PaintBrush02Icon,
   PuzzleIcon,
   Settings02Icon,
   TimeQuarter02Icon,
@@ -20,6 +21,7 @@ export type NavItem = {
     | '/queue'
     | '/gallery'
     | '/bundles'
+    | '/styles'
     | '/loras'
     | '/characters'
     | '/tags'
@@ -41,6 +43,7 @@ export const navItems: ReadonlyArray<NavItem> = [
   { to: '/queue', key: 'nav.queue', icon: TimeQuarter02Icon, group: 'create' },
   { to: '/gallery', key: 'nav.gallery', icon: Image02Icon, group: 'library' },
   { to: '/bundles', key: 'nav.bundles', icon: Package01Icon, group: 'library' },
+  { to: '/styles', key: 'nav.styles', icon: PaintBrush02Icon, group: 'library' },
   { to: '/loras', key: 'nav.loras', icon: PuzzleIcon, group: 'library' },
   {
     to: '/characters',
