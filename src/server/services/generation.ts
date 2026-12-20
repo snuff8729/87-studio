@@ -22,7 +22,7 @@ import {
 import { createLogger } from './logger'
 import { recordImageAxisValues, recordImageLibraryLinks } from './parts'
 import { generateComfyImages } from './comfy-generate'
-import { ComfyError, getComfySamplerLists } from './comfy-client'
+import { ComfyError } from './comfy-client'
 import {
   describeNotReady,
   isComfyParams,
@@ -40,6 +40,7 @@ import type { StyleSnapshot } from '@/lib/styles'
 import {
   prependStylePrompt,
   resolveStyleForImage,
+  snapshotForEngine,
   snapshotToStyleInfo,
 } from '@/lib/styles'
 import {
@@ -49,7 +50,6 @@ import {
   comfyNumericValues,
   recordedSeed,
 } from '@/lib/comfy-run'
-import { styleComfySampler } from '@/lib/comfy-samplers'
 import { refreshedPendingParams } from '@/lib/comfy-sync'
 import {
   applyLorasToImage,
@@ -828,8 +828,11 @@ async function processJob(jobId: number) {
     }
 
     const startIndex = job.completedCount ?? 0
-    // ComfyUI KSampler lists for mapping style sampler names (loaded once)
-    let comfySamplers: ComfySamplerLists | undefined
+    // Styles made for the other engine are skipped (old copies have no engine)
+    const jobStyleChoice = snapshotForEngine(
+      jobPrompts.styleChoice,
+      isComfy ? 'comfyui' : 'nai',
+    )
 
     for (let i = startIndex; i < totalCount; i++) {
       // Delay before every request except the first after the queue was idle
@@ -902,11 +905,7 @@ async function processJob(jobId: number) {
       // replace the project's. New jobs pick from the style choice copy
       // (Params / scene; prompt in front of the general prompt); old jobs
       // take it from the general prompt's style bundles (styleSlots).
-      const choiceStyle = resolveStyleForImage(
-        jobPrompts.styleChoice,
-        i,
-        Math.random,
-      )
+      const choiceStyle = resolveStyleForImage(jobStyleChoice, i, Math.random)
       const imageStyle = choiceStyle
         ? snapshotToStyleInfo(choiceStyle)
         : pickImageStyle(
@@ -958,14 +957,6 @@ async function processJob(jobId: number) {
       // Saved metadata keeps the actual width/height, not the random flag
       const { randomResolution: _random, ...savedParameters } = imageParameters
       if (isComfy) {
-        // only needed to map a followed style's NovelAI sampler names
-        if (
-          comfySamplers === undefined &&
-          imageStyle &&
-          styled.applied.includes('sampler') &&
-          !(imageStyle.params.comfySampler && imageStyle.params.comfyScheduler)
-        )
-          comfySamplers = await getComfySamplerLists().catch(() => null)
         const done = await runComfyImage({
           job,
           index: i,
@@ -977,7 +968,6 @@ async function processJob(jobId: number) {
           styleApplied: styled.applied,
           wildcardPicks,
           loras: appliedLoras,
-          samplers: comfySamplers ?? null,
           startedAt: imageStart,
         })
         // the next NAI request still waits the delay (it only protects NAI)
@@ -1124,8 +1114,6 @@ async function processJob(jobId: number) {
 
 // ─── ComfyUI run ──────────────────────────────────────────────────────────
 
-type ComfySamplerLists = Awaited<ReturnType<typeof getComfySamplerLists>>
-
 const num = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) ? v : undefined
 const str = (v: unknown): string | undefined =>
@@ -1149,25 +1137,17 @@ async function runComfyImage(args: {
   styleApplied: Array<StyleFollowKey>
   wildcardPicks: Array<WildcardPick & { id: number }>
   loras: Array<AppliedLora>
-  samplers: ComfySamplerLists
   startedAt: number
 }): Promise<boolean> {
   const { job, index: i, snap, prompts, parameters: p } = args
   const jobId = job.id
   if (!snap?.api) throw new Error('ComfyUI 워크플로 사본이 없어요')
 
-  // Style sampler/scheduler, per item: its ComfyUI name → its NovelAI name
-  // mapped → the project value
-  let sampler = str(p.comfySampler)
-  let scheduler = str(p.comfyScheduler)
-  let applied = args.styleApplied
-  if (args.style && applied.includes('sampler')) {
-    const s = styleComfySampler(args.style.params, args.samplers)
-    if (s.sampler) sampler = s.sampler
-    if (s.scheduler) scheduler = s.scheduler
-    if (!s.sampler && !s.scheduler)
-      applied = applied.filter((k) => k !== 'sampler')
-  }
+  // A followed ComfyUI style's sampler/scheduler are already in `p`
+  // (applyStyleToParams); unset = the workflow's own value
+  const sampler = str(p.comfySampler)
+  const scheduler = str(p.comfyScheduler)
+  const applied = args.styleApplied
 
   // Positions go to the character list (no model check: ComfyUI has no V3 rule)
   const positions =

@@ -12,9 +12,12 @@ import {
 } from '@hugeicons/core-free-icons'
 import { StyleThumb } from './style-thumb'
 import { STYLES_KEY, styleKey, useStyle, useStyles } from './use-styles'
-import type { StyleParams } from '@/lib/style-bundles'
+import type { StyleEngine, StyleParams } from '@/lib/style-bundles'
 import type { LoraEntry } from '@/lib/loras'
 import type { ServerSync } from '@/components/common/external-change-bar'
+import { paramsForEngine } from '@/lib/style-bundles'
+import { engineSwitchLosses } from '@/lib/styles'
+import { Segmented } from '@/components/common/segmented'
 import { StyleSettingsForm } from '@/components/bundles/style-settings-form'
 import { LoraListEditor } from '@/components/loras/lora-list-editor'
 import { useDebouncedSave } from '@/components/library/use-debounced-save'
@@ -90,6 +93,7 @@ interface Draft {
   negative?: string
   params?: StyleParams
   loras?: Array<LoraEntry>
+  engine?: StyleEngine
 }
 
 type StyleFields = Required<Draft>
@@ -100,6 +104,12 @@ const EMPTY_FIELDS: StyleFields = {
   negative: '',
   params: {},
   loras: [],
+  engine: 'nai',
+}
+
+const ENGINE_LABEL: Record<StyleEngine, string> = {
+  nai: 'NovelAI',
+  comfyui: 'ComfyUI',
 }
 
 /**
@@ -129,6 +139,9 @@ export function StyleDetail({
   const [negative, setNegative] = useState('')
   const [params, setParams] = useState<StyleParams>({})
   const [loras, setLoras] = useState<Array<LoraEntry>>([])
+  const [engine, setEngine] = useState<StyleEngine>('nai')
+  /** Engine switch waiting for the confirm (values would be cleared) */
+  const [engineAsk, setEngineAsk] = useState<StyleEngine | null>(null)
   const [negativeOpen, setNegativeOpen] = useState(false)
   const [lorasOpen, setLorasOpen] = useState(false)
   const [serverDuplicate, setServerDuplicate] = useState(false)
@@ -151,6 +164,7 @@ export function StyleDetail({
     setNegative(data.negative)
     setParams(data.params)
     setLoras(data.loras)
+    setEngine(data.engine)
     setNegativeOpen(!!data.negative)
     setLorasOpen(data.loras.length > 0)
   }, [data])
@@ -167,6 +181,7 @@ export function StyleDetail({
         negative: data.negative,
         params: data.params,
         loras: data.loras,
+        engine: data.engine,
       }
     : EMPTY_FIELDS
   if (syncRef.current) {
@@ -180,7 +195,14 @@ export function StyleDetail({
     }
   }
   const draftRef = useRef<StyleFields>(EMPTY_FIELDS)
-  draftRef.current = { name: name.trim(), prompt, negative, params, loras }
+  draftRef.current = {
+    name: name.trim(),
+    prompt,
+    negative,
+    params,
+    loras,
+    engine,
+  }
   const styleSync = useServerSync<StyleFields>({
     server: serverFields,
     resetKey: data ? id : null,
@@ -193,6 +215,7 @@ export function StyleDetail({
       if (patch.negative !== undefined) setNegative(patch.negative)
       if (patch.params !== undefined) setParams(patch.params)
       if (patch.loras !== undefined) setLoras(patch.loras)
+      if (patch.engine !== undefined) setEngine(patch.engine)
     },
     dropPending: (fields) => {
       const next = { ...pendingRef.current }
@@ -340,6 +363,21 @@ export function StyleDetail({
     setLoras(v)
     schedule({ loras: v })
   }
+  /** Switch the engine; what the new engine can't use is cleared */
+  function applyEngine(next: StyleEngine) {
+    const nextParams = paramsForEngine(params, next)
+    const nextLoras = next === 'nai' ? [] : loras
+    setEngine(next)
+    setParams(nextParams)
+    setLoras(nextLoras)
+    schedule({ engine: next, params: nextParams, loras: nextLoras })
+  }
+  function handleEngine(next: StyleEngine) {
+    if (next === engine) return
+    const lost = engineSwitchLosses({ params, loras }, next)
+    if (lost.sampler || lost.loras > 0) setEngineAsk(next)
+    else applyEngine(next)
+  }
 
   const refresh = () =>
     Promise.all([
@@ -483,6 +521,26 @@ export function StyleDetail({
         </DropdownMenu>
       </div>
 
+      {/* Engine: the style applies only to generations of this engine */}
+      <div className="space-y-1.5" data-style-engine={engine}>
+        <Label className="text-sm uppercase tracking-wider text-muted-foreground">
+          {t('styles.detail.engine')}
+        </Label>
+        <Segmented
+          value={engine}
+          options={[
+            { value: 'nai', label: ENGINE_LABEL.nai },
+            { value: 'comfyui', label: ENGINE_LABEL.comfyui },
+          ]}
+          onChange={handleEngine}
+          label={t('styles.detail.engine')}
+          className="w-full sm:w-72"
+        />
+        <p className="text-xs text-muted-foreground">
+          {t('styles.detail.engineHint')}
+        </p>
+      </div>
+
       {/* Prompt */}
       <div
         className="space-y-1.5"
@@ -577,24 +635,30 @@ export function StyleDetail({
         <p className="text-xs text-muted-foreground">
           {t('styles.detail.settingsDesc')}
         </p>
-        <StyleSettingsForm value={params} onChange={handleParams} />
+        <StyleSettingsForm
+          value={params}
+          onChange={handleParams}
+          engine={engine}
+        />
       </div>
 
-      {/* LoRAs (ComfyUI) */}
-      <LoraListEditor
-        value={loras}
-        onChange={handleLoras}
-        section="style"
-        collapsible={{
-          open: lorasOpen,
-          onToggle: () => setLorasOpen((o) => !o),
-        }}
-        hint={
-          <p className="text-xs text-muted-foreground">
-            {t('styles.detail.lorasHint')}
-          </p>
-        }
-      />
+      {/* LoRAs (ComfyUI styles only) */}
+      {engine === 'comfyui' && (
+        <LoraListEditor
+          value={loras}
+          onChange={handleLoras}
+          section="style"
+          collapsible={{
+            open: lorasOpen,
+            onToggle: () => setLorasOpen((o) => !o),
+          }}
+          hint={
+            <p className="text-xs text-muted-foreground">
+              {t('styles.detail.lorasHint')}
+            </p>
+          }
+        />
+      )}
 
       <Separator />
 
@@ -679,6 +743,40 @@ export function StyleDetail({
         )}
       </section>
 
+      <ConfirmDialog
+        open={engineAsk !== null}
+        onOpenChange={(o) => {
+          if (!o) setEngineAsk(null)
+        }}
+        title={t('styles.detail.engineSwitchTitle', {
+          engine: ENGINE_LABEL[engineAsk ?? 'nai'],
+        })}
+        description={t('styles.detail.engineSwitchDesc', {
+          engine: ENGINE_LABEL[engineAsk ?? 'nai'],
+        })}
+        actionLabel={t('styles.detail.engineSwitchAction')}
+        variant="default"
+        contentAttrs={{ 'data-style-engine-confirm': '' }}
+        onConfirm={() => {
+          if (engineAsk) applyEngine(engineAsk)
+          setEngineAsk(null)
+        }}
+      >
+        {engineAsk && (
+          <ul className="list-disc space-y-0.5 pl-5 text-sm text-muted-foreground">
+            {engineSwitchLosses({ params, loras }, engineAsk).sampler && (
+              <li data-style-engine-loss="sampler">
+                {t('styles.detail.engineSwitchSampler')}
+              </li>
+            )}
+            {loras.length > 0 && engineAsk === 'nai' && (
+              <li data-style-engine-loss="loras">
+                {t('styles.detail.engineSwitchLoras', { count: loras.length })}
+              </li>
+            )}
+          </ul>
+        )}
+      </ConfirmDialog>
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}

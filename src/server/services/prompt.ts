@@ -15,7 +15,7 @@ import { isStyleMigrationDone } from './style-migration-runner'
 import type { AxisValues, OutfitEntry } from '@/lib/character-parts'
 import type { PositionSpec } from '@/lib/character-positions'
 import type { BundleDef, ParsedBundleRef, WildcardEntry } from '@/lib/wildcard'
-import type { StyleSlot } from '@/lib/style-bundles'
+import type { StyleEngine, StyleSlot } from '@/lib/style-bundles'
 import type { LoraEntry } from '@/lib/loras'
 import type {
   StyleChoice,
@@ -24,18 +24,21 @@ import type {
 } from '@/lib/styles'
 import {
   effectiveStyleChoice,
+  paramsEngine,
   parseSceneStyle,
   prependStylePrompt,
   previewStylePrompt,
   resolveSnapshotTexts,
   sanitizeStyleChoice,
   snapshotChoice,
+  snapshotForEngine,
   snapshotToStyleInfo,
 } from '@/lib/styles'
 import {
   appendStyleNegative,
   firstStyleIn,
   parseStyleParams,
+  sanitizeStyleEngine,
   toStyleInfo,
 } from '@/lib/style-bundles'
 import { extractPlaceholders, resolvePlaceholders } from '@/lib/placeholder'
@@ -208,17 +211,25 @@ export function loadStyleSnapshots(
       negative: r.negative,
       params: parseStyleParams(r.params),
       loras: parseLoras(r.loras),
+      engine: sanitizeStyleEngine(r.engine),
     })
   }
   return out
 }
 
-/** `ResolvedPrompts.styleChoice` for a choice (undefined = no style). */
+/**
+ * `ResolvedPrompts.styleChoice` for a choice (undefined = no style). Styles
+ * made for the other engine are left out (kept in the choice, not applied).
+ */
 export function snapshotStyleChoice(
   choice: StyleChoice,
+  engine: StyleEngine,
 ): StyleChoiceSnapshot | undefined {
   if (choice.mode === 'none') return undefined
-  return snapshotChoice(choice, loadStyleSnapshots(choice.ids))
+  return snapshotForEngine(
+    snapshotChoice(choice, loadStyleSnapshots(choice.ids)),
+    engine,
+  )
 }
 
 /**
@@ -680,6 +691,7 @@ export function synthesizePrompts(
       parseSceneStyle(scene.style),
       sanitizeStyleChoice(projectParams.style),
     ),
+    paramsEngine(projectParams),
   )
   const styleChoice =
     rawStyleChoice &&
@@ -790,6 +802,8 @@ export interface QuickPromptInput {
   loras?: Array<LoraEntry>
   /** Quick Generate style choice (Params `parameters.style`) */
   style?: StyleChoice
+  /** Quick Generate engine (Params `parameters.engine`; styles of the other engine are skipped) */
+  engine?: StyleEngine
 }
 
 /**
@@ -831,6 +845,9 @@ export function composeQuickPrompts(input: QuickPromptInput): ResolvedPrompts {
       characterPrompts,
       loras: loraLayers(sanitizeLoras(input.loras), [], []),
     },
-    snapshotStyleChoice(sanitizeStyleChoice(input.style)),
+    snapshotStyleChoice(
+      sanitizeStyleChoice(input.style),
+      sanitizeStyleEngine(input.engine),
+    ),
   )
 }

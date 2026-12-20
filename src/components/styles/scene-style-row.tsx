@@ -5,6 +5,7 @@ import { ArrowDown01Icon, RotateLeft01Icon } from '@hugeicons/core-free-icons'
 import { StyleChoicePicker } from './style-choice-picker'
 import { useStyleSummary } from './use-styles'
 import type { StyleChoice } from '@/lib/styles'
+import type { StyleEngine } from '@/lib/style-bundles'
 import { parseSceneStyle } from '@/lib/styles'
 import { useDraftSave } from '@/components/loras/use-lora-draft'
 import { Badge } from '@/components/ui/badge'
@@ -27,12 +28,15 @@ export function SceneStyleRow({
   sceneId,
   storedStyle,
   projectStyle,
+  engine,
   onSaved,
 }: {
   sceneId: number
   /** `project_scenes.style` JSON (NULL = follow the project) */
   storedStyle: string | null | undefined
   projectStyle: StyleChoice
+  /** Project engine: only its styles are offered */
+  engine: StyleEngine
   /** After a save (route: invalidate) */
   onSaved: () => void
 }) {
@@ -114,6 +118,7 @@ export function SceneStyleRow({
               if (!explicit && !own) return
               setDraft(next)
             }}
+            engine={engine}
           />
           <Button
             variant="outline"

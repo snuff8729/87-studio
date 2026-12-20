@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
@@ -225,5 +226,56 @@ describe('runStyleMigration', () => {
     expect(
       sqlite.prepare('SELECT placeholders FROM project_scenes').get(),
     ).toEqual({ placeholders: JSON.stringify({ look: 'smile' }) })
+  })
+})
+
+describe('migration 0030 (one engine per style)', () => {
+  it('backfills engine and keeps only that engine sampler keys', () => {
+    const { sqlite } = setup()
+    // rows as they were before 0030 (engine column gets its default)
+    sqlite
+      .prepare(
+        `INSERT INTO styles (id, name, params, loras) VALUES
+         (1, 'lora', '{"steps":20,"sampler":"k_euler","comfySampler":"res_multistep","comfyScheduler":"simple"}', '[{"name":"a.safetensors","strength":0.8,"triggers":[]}]'),
+         (2, 'comfy-names', '{"comfyScheduler":"karras"}', '[]'),
+         (3, 'nai', '{"sampler":"k_euler","scheduler":"native","comfySampler":""}', '[]'),
+         (4, 'empty', NULL, '[]')`,
+      )
+      .run()
+    sqlite.prepare(`UPDATE styles SET engine = 'nai'`).run()
+    // re-run the data part of 0030 (everything after the ALTER)
+    const sql = readFileSync(
+      'src/server/db/migrations/0030_style_engine.sql',
+      'utf8',
+    )
+    for (const stmt of sql.split('--> statement-breakpoint').slice(1))
+      sqlite.exec(stmt)
+    const rows = sqlite
+      .prepare(`SELECT id, engine, params, loras FROM styles ORDER BY id`)
+      .all() as Array<{ id: number; engine: string; params: string | null }>
+    const view = rows.map((r) => ({
+      id: r.id,
+      engine: r.engine,
+      params: r.params == null ? null : JSON.parse(r.params),
+    }))
+    expect(view).toEqual([
+      {
+        id: 1,
+        engine: 'comfyui',
+        params: {
+          steps: 20,
+          comfySampler: 'res_multistep',
+          comfyScheduler: 'simple',
+        },
+      },
+      { id: 2, engine: 'comfyui', params: { comfyScheduler: 'karras' } },
+      // an empty ComfyUI name does not count
+      {
+        id: 3,
+        engine: 'nai',
+        params: { sampler: 'k_euler', scheduler: 'native' },
+      },
+      { id: 4, engine: 'nai', params: null },
+    ])
   })
 })

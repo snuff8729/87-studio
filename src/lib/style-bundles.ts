@@ -9,10 +9,6 @@
  */
 import type { BundleDef, WildcardEntry } from '@/lib/wildcard'
 import { replaceBundleRefs } from '@/lib/wildcard'
-import {
-  comfySamplerNameFor,
-  comfySchedulerNameFor,
-} from '@/lib/comfy-samplers'
 
 export interface StyleParams {
   width?: number
@@ -20,16 +16,43 @@ export interface StyleParams {
   steps?: number
   scale?: number
   cfgRescale?: number
-  /** NovelAI sampler / scheduler names (NovelAI jobs) */
+  /** NovelAI sampler / scheduler names (NovelAI styles only) */
   sampler?: string
   scheduler?: string
-  /** ComfyUI KSampler names (ComfyUI jobs; unset → the NovelAI name mapped) */
+  /** ComfyUI KSampler names (ComfyUI styles only) */
   comfySampler?: string
   comfyScheduler?: string
 }
 
-/** Which engine a job / form uses (which sampler names apply) */
+/** The engine a style belongs to / a job or form uses */
 export type StyleEngine = 'nai' | 'comfyui'
+
+/** Untrusted engine value: 'comfyui' or else 'nai' */
+export function sanitizeStyleEngine(v: unknown): StyleEngine {
+  return v === 'comfyui' ? 'comfyui' : 'nai'
+}
+
+type SamplerKey = 'sampler' | 'scheduler' | 'comfySampler' | 'comfyScheduler'
+
+/** The sampler / scheduler keys a style of this engine keeps */
+export function samplerKeysFor(
+  engine: StyleEngine,
+): readonly [SamplerKey, SamplerKey] {
+  return engine === 'comfyui'
+    ? ['comfySampler', 'comfyScheduler']
+    : ['sampler', 'scheduler']
+}
+
+/** Params with only this engine's sampler / scheduler keys */
+export function paramsForEngine(
+  params: StyleParams,
+  engine: StyleEngine,
+): StyleParams {
+  const out = { ...params }
+  for (const k of samplerKeysFor(engine === 'comfyui' ? 'nai' : 'comfyui'))
+    delete out[k]
+  return out
+}
 
 export interface StyleInfo {
   bundleId: number
@@ -145,21 +168,18 @@ export interface AppliedStyle {
   applied: Array<StyleFollowKey>
 }
 
-/**
- * Does the style have a sampler / scheduler for this engine? ComfyUI also
- * counts the NovelAI names (mapped when the ComfyUI ones are unset).
- */
+/** Does the style have a sampler / scheduler for this engine? */
 export function hasStyleSampler(p: StyleParams, engine: StyleEngine): boolean {
-  if (p.sampler || p.scheduler) return true
-  return engine === 'comfyui' && !!(p.comfySampler || p.comfyScheduler)
+  const [s, sc] = samplerKeysFor(engine)
+  return !!(p[s] || p[sc])
 }
 
 /**
  * Overwrite the followed parameters with the style's values. Resolution is
  * left alone while Random resolution is on (the explicit choice wins); items
  * the style has no value for keep the project value. Sampler: NovelAI jobs
- * take `sampler`/`scheduler` here; ComfyUI jobs only mark it applied — the
- * run picks the ComfyUI names (`styleComfySampler`, needs the lists).
+ * take `sampler`/`scheduler`, ComfyUI jobs `comfySampler`/`comfyScheduler`
+ * (names of the other engine are never used).
  */
 export function applyStyleToParams(
   params: Record<string, unknown>,
@@ -194,10 +214,7 @@ export function applyStyleToParams(
     applied.push('cfgRescale')
   }
   if (follow.sampler && hasStyleSampler(p, engine)) {
-    if (engine === 'nai') {
-      if (p.sampler) out.sampler = p.sampler
-      if (p.scheduler) out.scheduler = p.scheduler
-    }
+    for (const k of samplerKeysFor(engine)) if (p[k]) out[k] = p[k]
     applied.push('sampler')
   }
   return { parameters: out, applied }
@@ -223,8 +240,13 @@ export function jitterDelay(
   return enabled ? Math.round(ms * (0.5 + rng())) : ms
 }
 
-/** NovelAI `Euler a / karras` ('' when neither is set) */
-function naiSamplerText(params: StyleParams): string {
+/** `Euler a / karras` (NovelAI) or `euler / simple` (ComfyUI); '' when unset */
+function samplerText(params: StyleParams, engine: StyleEngine): string {
+  if (engine === 'comfyui') {
+    return [params.comfySampler, params.comfyScheduler]
+      .filter(Boolean)
+      .join(' / ')
+  }
   const s = params.sampler
     ? (SAMPLER_LABELS[params.sampler] ?? params.sampler)
     : ''
@@ -232,26 +254,13 @@ function naiSamplerText(params: StyleParams): string {
 }
 
 /**
- * ComfyUI `euler_ancestral / karras` ('' when neither is set). With
- * `fallback`, an unset item shows the NovelAI name as ComfyUI gets it.
+ * `832×1216 · 28 steps · CFG 5 · Rescale 0 · Euler a / karras` — only the
+ * sampler names of the style's own engine
  */
-function comfySamplerText(params: StyleParams, fallback: boolean): string {
-  const s =
-    params.comfySampler ??
-    (fallback && params.sampler ? comfySamplerNameFor(params.sampler) : '')
-  const sc =
-    params.comfyScheduler ??
-    (fallback && params.scheduler
-      ? comfySchedulerNameFor(params.scheduler)
-      : '')
-  return [s, sc].filter(Boolean).join(' / ')
-}
-
-/**
- * `832×1216 · 28 steps · CFG 5 · Rescale 0 · Euler a / karras`; ComfyUI
- * names are added as `ComfyUI euler / karras` (both when both are set)
- */
-export function formatStyleSummary(params: StyleParams): string {
+export function formatStyleSummary(
+  params: StyleParams,
+  engine: StyleEngine = 'nai',
+): string {
   const parts: Array<string> = []
   if (finite(params.width) && finite(params.height)) {
     parts.push(`${params.width}×${params.height}`)
@@ -259,10 +268,8 @@ export function formatStyleSummary(params: StyleParams): string {
   if (finite(params.steps)) parts.push(`${params.steps} steps`)
   if (finite(params.scale)) parts.push(`CFG ${params.scale}`)
   if (finite(params.cfgRescale)) parts.push(`Rescale ${params.cfgRescale}`)
-  const nai = naiSamplerText(params)
-  if (nai) parts.push(nai)
-  const comfy = comfySamplerText(params, false)
-  if (comfy) parts.push(`ComfyUI ${comfy}`)
+  const sampler = samplerText(params, engine)
+  if (sampler) parts.push(sampler)
   return parts.join(' · ')
 }
 
@@ -284,12 +291,7 @@ export function styleItemValue(
     case 'cfgRescale':
       return finite(params.cfgRescale) ? String(params.cfgRescale) : undefined
     case 'sampler':
-      // ComfyUI: its own names, an unset item = the NovelAI name mapped
-      return (
-        (engine === 'comfyui'
-          ? comfySamplerText(params, true)
-          : naiSamplerText(params)) || undefined
-      )
+      return samplerText(params, engine) || undefined
   }
 }
 

@@ -218,6 +218,7 @@ const SCENARIOS = {
       {
         tc: call('create_style', (v) => ({
           name: v.styleName,
+          engine: v.styleEngine ?? 'nai',
           prompt: v.stylePrompt,
           negative: v.styleNegative,
           params: v.styleParams,

@@ -163,15 +163,16 @@ describe('styles', () => {
     const name = uniq('Water')
     const { rows, llm } = await h.apply('create_style', {
       name,
+      engine: 'nai',
       prompt: 'watercolor',
       negative: 'photo',
       params: { steps: 30, scale: 6 },
     })
     const id = llm.styleId as number
     expect(style(id)).toMatchObject({ prompt: 'watercolor', negative: 'photo' })
-    await expect(h.preview('create_style', { name })).rejects.toThrow(
-      /already exists/,
-    )
+    await expect(
+      h.preview('create_style', { name, engine: 'nai' }),
+    ).rejects.toThrow(/already exists/)
     const up = await h.apply('update_style', {
       name,
       params: { set: { steps: 40 }, unset: ['scale'] },
@@ -189,6 +190,7 @@ describe('styles', () => {
   it("delete_style → undo recreates and restores the project's parameters.style", async () => {
     const { llm } = await h.apply('create_style', {
       name: uniq('Ink'),
+      engine: 'nai',
       prompt: 'ink',
     })
     const sid = llm.styleId as number
@@ -220,11 +222,61 @@ describe('styles', () => {
   })
 
   it('create-undo is blocked while a project uses the style', async () => {
-    const { rows, llm } = await h.apply('create_style', { name: uniq('Oil') })
+    const { rows, llm } = await h.apply('create_style', {
+      name: uniq('Oil'),
+      engine: 'nai',
+    })
     makeProject({
       style: { mode: 'single', ids: [llm.styleId], pick: 'random' },
     })
     expect(await h.undoAll(rows)).toMatchObject([{ result: 'skip-in-use' }])
+  })
+
+  it('one engine per style: engine is required and keys are checked', async () => {
+    const name = uniq('Eng')
+    await expect(h.preview('create_style', { name })).rejects.toThrow(/engine/)
+    await expect(
+      h.preview('create_style', {
+        name,
+        engine: 'nai',
+        params: { comfySampler: 'euler' },
+      }),
+    ).rejects.toThrow(/ComfyUI setting/)
+    await expect(
+      h.preview('create_style', {
+        name,
+        engine: 'comfyui',
+        params: { sampler: 'k_euler' },
+      }),
+    ).rejects.toThrow(/NovelAI setting/)
+    await expect(
+      h.preview('create_style', {
+        name,
+        engine: 'nai',
+        loras: [{ name: 'a.safetensors', strength: 1 }],
+      }),
+    ).rejects.toThrow(/LoRA/)
+    const { llm } = await h.apply('create_style', {
+      name,
+      engine: 'comfyui',
+      params: { steps: 20, comfySampler: 'euler', comfyScheduler: 'simple' },
+      loras: [{ name: 'a.safetensors', strength: 0.8 }],
+    })
+    const id = llm.styleId as number
+    expect(style(id)?.engine).toBe('comfyui')
+    // switching to NovelAI clears the ComfyUI sampler and the LoRAs; undo restores
+    const sw = await h.apply('update_style', { name, engine: 'nai' })
+    expect(style(id)?.engine).toBe('nai')
+    expect(JSON.parse(style(id)?.params ?? '{}')).toEqual({ steps: 20 })
+    expect(JSON.parse(style(id)?.loras ?? '[]')).toEqual([])
+    await h.undoAll(sw.rows)
+    expect(style(id)?.engine).toBe('comfyui')
+    expect(JSON.parse(style(id)?.params ?? '{}')).toEqual({
+      steps: 20,
+      comfySampler: 'euler',
+      comfyScheduler: 'simple',
+    })
+    expect(JSON.parse(style(id)?.loras ?? '[]')).toHaveLength(1)
   })
 })
 

@@ -45,9 +45,14 @@ import type { Json, Locale, Obj } from './write-helpers'
 import type { ChangeRecordInput, WriteTool } from './write-types'
 import type { WildcardMode } from '@/lib/wildcard'
 import type { LoraEntry } from '@/lib/loras'
-import type { StyleParams } from '@/lib/style-bundles'
-import { sanitizeLoras } from '@/lib/loras'
-import { parseStyleParams, sanitizeStyleParams } from '@/lib/style-bundles'
+import type { StyleEngine, StyleParams } from '@/lib/style-bundles'
+import { parseLoras, sanitizeLoras } from '@/lib/loras'
+import {
+  parseStyleParams,
+  samplerKeysFor,
+  sanitizeStyleEngine,
+  sanitizeStyleParams,
+} from '@/lib/style-bundles'
 
 const noChange = (l: Locale) => tr(l, 'No change', '바뀌는 것 없음')
 
@@ -331,14 +336,46 @@ const PARAM_KEYS = [
   'comfyScheduler',
 ] as const
 
-function paramsArg(v: Obj | undefined): StyleParams | undefined {
+/** Setting keys a style of this engine can hold */
+function paramKeysFor(engine: StyleEngine): Array<string> {
+  const other = samplerKeysFor(engine === 'comfyui' ? 'nai' : 'comfyui')
+  return PARAM_KEYS.filter((k) => !(other as ReadonlyArray<string>).includes(k))
+}
+
+function checkParamKey(k: string, engine: StyleEngine) {
+  if (paramKeysFor(engine).includes(k)) return
+  if ((PARAM_KEYS as ReadonlyArray<string>).includes(k))
+    throw new ToolError(
+      engine === 'comfyui'
+        ? `"${k}" is a NovelAI setting; a ComfyUI style uses comfySampler / comfyScheduler`
+        : `"${k}" is a ComfyUI setting; a NovelAI style uses sampler / scheduler`,
+    )
+  throw new ToolError(
+    `Unknown style setting "${k}". Allowed: ${paramKeysFor(engine).join(', ')}`,
+  )
+}
+
+function paramsArg(
+  v: Obj | undefined,
+  engine: StyleEngine,
+): StyleParams | undefined {
   if (!v) return undefined
-  for (const k of Object.keys(v))
-    if (!(PARAM_KEYS as ReadonlyArray<string>).includes(k))
-      throw new ToolError(
-        `Unknown style setting "${k}". Allowed: ${PARAM_KEYS.join(', ')}`,
-      )
+  for (const k of Object.keys(v)) checkParamKey(k, engine)
   return sanitizeStyleParams(v)
+}
+
+function engineArg(o: Obj, required: boolean): StyleEngine | undefined {
+  const v = o.engine
+  if (v === undefined || v === null) {
+    if (required)
+      throw new ToolError(
+        'Pass "engine": "nai" (NovelAI) or "comfyui" (ComfyUI)',
+      )
+    return undefined
+  }
+  if (v !== 'nai' && v !== 'comfyui')
+    throw new ToolError('"engine" must be "nai" or "comfyui"')
+  return v
 }
 
 function lorasArg(v: unknown): Array<LoraEntry> | undefined {
@@ -357,7 +394,7 @@ const styleHref = (id: number) => `/styles?style=${id}`
 const PARAMS_SCHEMA = {
   type: 'object',
   description:
-    'Style settings applied with the style: width, height, steps, scale (CFG), cfgRescale, sampler/scheduler (NovelAI names, used by NovelAI jobs), comfySampler/comfyScheduler (ComfyUI KSampler names, used by ComfyUI jobs; unset = the NovelAI name mapped)',
+    'Style settings applied with the style: width, height, steps, scale (CFG), cfgRescale, and the sampler of the style\'s engine — sampler/scheduler for a NovelAI ("nai") style, comfySampler/comfyScheduler for a ComfyUI style (the other engine\'s keys are rejected)',
   properties: {
     width: { type: 'integer' },
     height: { type: 'integer' },
@@ -367,28 +404,30 @@ const PARAMS_SCHEMA = {
     sampler: {
       type: 'string',
       description:
-        'NovelAI sampler: k_euler_ancestral, k_euler, k_dpmpp_2s_ancestral, k_dpmpp_2m, k_dpmpp_sde, ddim_v3',
+        'NovelAI styles only. Sampler: k_euler_ancestral, k_euler, k_dpmpp_2s_ancestral, k_dpmpp_2m, k_dpmpp_sde, ddim_v3',
     },
     scheduler: {
       type: 'string',
       description:
-        'NovelAI scheduler: native, karras, exponential, polyexponential',
+        'NovelAI styles only. Scheduler: native, karras, exponential, polyexponential',
     },
     comfySampler: {
       type: 'string',
       description:
-        'ComfyUI KSampler sampler_name, e.g. euler_ancestral, dpmpp_2m',
+        'ComfyUI styles only. KSampler sampler_name, e.g. euler_ancestral, dpmpp_2m',
     },
     comfyScheduler: {
       type: 'string',
-      description: 'ComfyUI KSampler scheduler, e.g. normal, karras',
+      description:
+        'ComfyUI styles only. KSampler scheduler, e.g. normal, karras',
     },
   },
 }
 
 const LORAS_SCHEMA = {
   type: 'array',
-  description: 'ComfyUI LoRAs: [{name, strength}] (ComfyUI engine only)',
+  description:
+    'LoRAs: [{name, strength}] — ComfyUI styles only (a NovelAI style has none)',
   items: {
     type: 'object',
     properties: { name: { type: 'string' }, strength: { type: 'number' } },
@@ -399,16 +438,22 @@ const LORAS_SCHEMA = {
 const createStyle = defineWriteTool({
   name: 'create_style',
   description:
-    'Create a style (그림체): a prompt + negative + generation settings (+ ComfyUI LoRAs) preset that projects, scenes and Quick Generate can pick (set_project_style / set_scene_style / quick_update style). Names are unique. Returns the new styleId.',
+    'Create a style (그림체): a prompt + negative + generation settings (+ LoRAs for ComfyUI) preset that projects, scenes and Quick Generate can pick (set_project_style / set_scene_style / quick_update style). A style belongs to ONE engine ("nai" = NovelAI or "comfyui" = ComfyUI) and only applies to generations of that engine — pick the engine of the project / Quick screen that will use it. Names are unique. Returns the new styleId.',
   parameters: schema(
     {
       name: S.str('Style name'),
+      engine: {
+        type: 'string',
+        enum: ['nai', 'comfyui'],
+        description:
+          'Engine the style is for: "nai" (NovelAI) or "comfyui" (ComfyUI). Decides which sampler keys and whether LoRAs are allowed',
+      },
       prompt: S.str('Style prompt (artist / medium / quality tags…)'),
       negative: S.str('Style negative prompt'),
       params: PARAMS_SCHEMA,
       loras: LORAS_SCHEMA,
     },
-    ['name'],
+    ['name', 'engine'],
   ),
   grade: 'write',
   planKind: 'style',
@@ -416,10 +461,15 @@ const createStyle = defineWriteTool({
     const l = localeOf(ctx)
     const name = reqName(o, 'name')
     assertFreeStyleName(name)
+    const engine = engineArg(o, true)!
     const prompt = optText(o, 'prompt') ?? ''
     const negative = optText(o, 'negative') ?? ''
-    const params = paramsArg(objArg(o, 'params')) ?? {}
+    const params = paramsArg(objArg(o, 'params'), engine) ?? {}
     const loras = lorasArg(o.loras) ?? []
+    if (engine === 'nai' && loras.length > 0)
+      throw new ToolError(
+        'A NovelAI style has no LoRAs (LoRAs need engine "comfyui")',
+      )
     const target = kindLabel(l, 'style', name)
     return Promise.resolve({
       display: { verb: 'create' as const, target, summary: '' },
@@ -427,6 +477,7 @@ const createStyle = defineWriteTool({
         l,
         {},
         {
+          engine,
           prompt,
           negative,
           ...flat('params', params as Obj),
@@ -438,6 +489,7 @@ const createStyle = defineWriteTool({
         try {
           row = await styleWrites.createStyle({
             name,
+            engine,
             prompt,
             negative,
             params,
@@ -470,11 +522,16 @@ const createStyle = defineWriteTool({
 const updateStyle = defineWriteTool({
   name: 'update_style',
   description:
-    'Change a style (find it by "id" or "name"): newName, prompt / negative (REPLACE the text), params {set, unset} (merged into the settings), loras (replaces the list).',
+    'Change a style (find it by "id" or "name"): newName, engine (switching clears the other engine\'s sampler/scheduler and, to "nai", the LoRAs), prompt / negative (REPLACE the text), params {set, unset} (merged into the settings; only keys of the style\'s engine), loras (replaces the list; ComfyUI styles only).',
   parameters: schema({
     id: S.int('Style id'),
     name: S.str('Style name (to find it)'),
     newName: S.str('New name'),
+    engine: {
+      type: 'string',
+      enum: ['nai', 'comfyui'],
+      description: 'Switch the engine the style is for',
+    },
     prompt: S.str('Full new prompt'),
     negative: S.str('Full new negative'),
     params: {
@@ -501,9 +558,19 @@ const updateStyle = defineWriteTool({
       const v = optText(o, k)
       if (v !== undefined) next[k] = v
     }
+    const curEngine = sanitizeStyleEngine(s.engine)
+    const engine = engineArg(o, false) ?? curEngine
+    if (engine !== curEngine) {
+      next.engine = engine
+      // what the other engine can't use is cleared with the switch
+      const curParams = parseStyleParams(s.params) as Obj
+      for (const k of samplerKeysFor(curEngine))
+        if (curParams[k] !== undefined) next[`params.${k}`] = null
+      if (engine === 'nai' && parseLoras(s.loras).length > 0) next.loras = []
+    }
     const p = objArg(o, 'params')
     if (p) {
-      const set = paramsArg(objArg(p, 'set')) ?? {}
+      const set = paramsArg(objArg(p, 'set'), engine) ?? {}
       const unset = strList(p, 'unset') ?? []
       for (const k of unset)
         if (!(PARAM_KEYS as ReadonlyArray<string>).includes(k))
@@ -512,7 +579,13 @@ const updateStyle = defineWriteTool({
       for (const k of unset) next[`params.${k}`] = null
     }
     const loras = lorasArg(o.loras)
-    if (loras) next.loras = toJson(loras)
+    if (loras) {
+      if (engine === 'nai' && loras.length > 0)
+        throw new ToolError(
+          'A NovelAI style has no LoRAs (switch engine to "comfyui" first)',
+        )
+      next.loras = toJson(loras)
+    }
     if (Object.keys(next).length === 0) throw new ToolError('Nothing to change')
     const cur = styleSnapshot(s.id) ?? {}
     const keys = changedKeys(pick(cur, Object.keys(next)), next)
@@ -543,6 +616,9 @@ const updateStyle = defineWriteTool({
           }
           await styleWrites.updateStyle({
             id: s.id,
+            ...('engine' in after && {
+              engine: sanitizeStyleEngine(after.engine),
+            }),
             ...('name' in after && { name: String(after.name) }),
             ...('prompt' in after && { prompt: String(after.prompt) }),
             ...('negative' in after && { negative: String(after.negative) }),

@@ -45,9 +45,13 @@ import {
   WorkflowStatusBadge,
 } from '@/components/comfy/workflow-status-badge'
 import { useSelectedWorkflow } from '@/components/comfy/comfy-generate'
-import { LoraListEditor } from '@/components/loras/lora-list-editor'
+import { LoraListEditor, LoraRow } from '@/components/loras/lora-list-editor'
 import { sanitizeLoras } from '@/lib/loras'
-import { sanitizeStyleChoice } from '@/lib/styles'
+import {
+  paramsEngine,
+  sanitizeStyleChoice,
+  styleFitsEngine,
+} from '@/lib/styles'
 import { StyleChoicePicker } from '@/components/styles/style-choice-picker'
 import { useStyleMap } from '@/components/styles/use-styles'
 
@@ -247,11 +251,13 @@ export function ParameterForm({
   const activePreset = RESOLUTION_PRESETS.find((p) => p.w === w && p.h === h)
 
   // --- Style (그림체): `parameters.style`, none = no key ---
+  const engine = paramsEngine(localParams)
   const styleChoice = sanitizeStyleChoice(localParams.style)
   const styleMap = useStyleMap()
+  // styles made for the other engine stay in the choice but are skipped
   const chosenStyles = styleChoice.ids.flatMap((id) => {
     const s = styleMap.get(id)
-    return s ? [s] : []
+    return s && styleFitsEngine(s.engine, engine) ? [s] : []
   })
   const style: { perImage: boolean; params: StyleParams | null } | null =
     chosenStyles.length === 0
@@ -265,13 +271,9 @@ export function ParameterForm({
   const follow = normalizeStyleFollow(localParams.styleFollow)
   const styleItem = (key: StyleFollowKey) => {
     if (!style) return null
-    // sampler: the names of the engine chosen above (NovelAI / ComfyUI)
+    // sampler: the names of the style's engine (= the engine chosen above)
     const own = style.params
-      ? styleItemValue(
-          style.params,
-          key,
-          localParams.engine === 'comfyui' ? 'comfyui' : 'nai',
-        )
+      ? styleItemValue(style.params, key, engine)
       : undefined
     // The style has nothing for this item: the project value is used
     if (!style.perImage && own === undefined) return null
@@ -347,7 +349,7 @@ export function ParameterForm({
 
   // --- Engine (spec §2.4): ComfyUI values are stored apart from NAI ones ---
   const qc = useQueryClient()
-  const comfy = localParams.engine === 'comfyui'
+  const comfy = engine === 'comfyui'
   const sel = useSelectedWorkflow(localParams)
   const samplerLists = useComfySamplers(comfy).data
   const connected = comfy ? sel.workflow?.connectedPins : undefined
@@ -370,6 +372,8 @@ export function ParameterForm({
   }
 
   const loras = sanitizeLoras(localParams.loras)
+  /** Chosen styles (this engine) with LoRAs, shown under the LoRA list */
+  const styleLoraGroups = chosenStyles.filter((s) => s.loras.length > 0)
   const noLoraNode =
     comfy &&
     !!sel.workflow &&
@@ -406,6 +410,37 @@ export function ParameterForm({
           {t('loras.noLoraNode')}
         </p>
       )}
+      {/* The chosen style's LoRAs (read-only): they come with the style */}
+      {comfy && styleLoraGroups.length > 0 && (
+        <div className="space-y-2 pt-1" data-style-loras>
+          <p className="text-xs text-muted-foreground">
+            {styleLoraGroups.length > 1
+              ? t('loras.styleLorasPerImage')
+              : t('loras.styleLorasHint')}
+          </p>
+          {styleLoraGroups.map((g) => (
+            <div
+              key={g.id}
+              className="space-y-1.5"
+              data-style-loras-group={g.id}
+            >
+              <Link
+                to="/styles"
+                search={{ style: g.id, imageDetail: undefined }}
+                className="block truncate text-xs font-medium text-muted-foreground hover:text-foreground"
+                data-style-loras-source
+              >
+                {t('loras.fromStyle', { name: g.name })}
+              </Link>
+              <div className="space-y-1.5">
+                {g.loras.map((entry) => (
+                  <LoraRow key={entry.name} entry={entry} dimmed />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   )
 
@@ -437,6 +472,7 @@ export function ParameterForm({
           onChange={(next) =>
             set('style', next.mode === 'none' ? undefined : next)
           }
+          engine={engine}
         />
       </section>
 

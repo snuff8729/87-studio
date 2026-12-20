@@ -1074,7 +1074,6 @@ const ko: DeepStringify<typeof en> = {
     textDesc: '참조한 자리에 그대로 들어가는 고정 문구예요.',
     styleClear: '비우기 (프로젝트 값 사용)',
     styleCustomSize: '직접 입력',
-    styleComfyFromNai: 'NovelAI 값 · {{value}}',
     descriptionPlaceholder: '설명 (선택)',
     usage: '사용법: @{{{name}}}',
     tags: '태그',
@@ -1088,6 +1087,9 @@ const ko: DeepStringify<typeof en> = {
   styles: {
     search: '그림체 검색…',
     newShort: '새로',
+    newFor: '어느 엔진용 그림체인가요?',
+    newNai: 'NovelAI 그림체',
+    newComfy: 'ComfyUI 그림체',
     defaultName: '새 그림체',
     noStyles: '아직 그림체가 없어요',
     noStylesDesc:
@@ -1131,6 +1133,13 @@ const ko: DeepStringify<typeof en> = {
         '이 그림체를 쓰는 프로젝트 {{projects}}개, 씬 {{scenes}}개는 그림체 없음으로 바뀌어요. 이미 생성 대기 중인 이미지는 이 그림체로 그대로 만들어져요.',
       deleted: '그림체를 삭제했어요',
       deleteFailed: '그림체를 삭제하지 못했어요',
+      engine: '엔진',
+      engineHint: '이 엔진으로 생성할 때만 적용돼요.',
+      engineSwitchTitle: '{{engine}}(으)로 바꿀까요?',
+      engineSwitchDesc: '{{engine}}에서 쓸 수 없는 값이라 지워져요:',
+      engineSwitchSampler: '샘플러·스케줄러',
+      engineSwitchLoras: '로라 {{count}}개',
+      engineSwitchAction: '바꾸기',
     },
     save: {
       open: '그림체로 저장',
@@ -1157,6 +1166,7 @@ const ko: DeepStringify<typeof en> = {
       createdBundle: '번들 "{{name}}"을(를) 만들었어요',
       openBundle: '번들 열기',
       failed: '저장하지 못했어요',
+      engine: '{{engine}}용 (이 이미지의 엔진)',
     },
     filter: {
       menu: '그림체',
@@ -1772,6 +1782,9 @@ const ko: DeepStringify<typeof en> = {
   },
   styleChoice: {
     title: '그림체',
+    otherEngine: '다른 엔진용 — 적용 안 됨',
+    otherEngineHint: '{{engine}}용 그림체라 이 엔진으로 생성할 땐 건너뛰어요.',
+    noneForEngine: '{{engine}}용 그림체가 아직 없어요.',
     none: '없음',
     single: '하나',
     multi: '여러 개',
@@ -1832,6 +1845,10 @@ const ko: DeepStringify<typeof en> = {
     openInfo: '로라 정보 열기',
     empty: '로라 없음',
     projectTitle: '프로젝트 로라',
+    fromStyle: '그림체 · {{name}}',
+    styleLorasHint:
+      '고른 그림체와 함께 적용돼요 (여기선 볼 수만 있어요 — 그림체에서 편집).',
+    styleLorasPerImage: '이미지마다 뽑힌 그림체 하나의 로라만 들어가요.',
     projectHint: '이 프로젝트의 모든 이미지에 적용돼요.',
     quickHint: '모든 이미지에 적용돼요.',
     characterTitle: '캐릭터 로라',

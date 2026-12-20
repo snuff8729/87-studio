@@ -502,6 +502,7 @@ export function SceneView({
           sceneId={sceneId}
           storedStyle={scene.style}
           projectStyle={projectStyle}
+          engine={engine}
           onSaved={onPlaceholdersChange}
         />
 

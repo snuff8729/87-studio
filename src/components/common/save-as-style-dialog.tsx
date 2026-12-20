@@ -25,6 +25,7 @@ import { createStyleFromImage } from '@/server/functions/styles'
 import { STYLES_KEY, useStyles } from '@/components/styles/use-styles'
 import { useBundleNames } from '@/lib/use-bundles'
 import { useTranslation } from '@/lib/i18n'
+import { EngineBadge } from '@/components/styles/engine-badge'
 import { formatStrength } from '@/components/loras/use-loras'
 import { loraDisplayName } from '@/lib/loras'
 import {
@@ -82,14 +83,10 @@ function valueText(
     case 'cfgRescale':
       return String(p.cfgRescale)
     case 'sampler':
-      return [
-        [p.sampler, p.scheduler].filter(Boolean).join(' · '),
-        p.comfySampler || p.comfyScheduler
-          ? `ComfyUI ${[p.comfySampler, p.comfyScheduler].filter(Boolean).join(' · ')}`
-          : '',
-      ]
+      // only the image engine's names are in the draft
+      return [p.sampler ?? p.comfySampler, p.scheduler ?? p.comfyScheduler]
         .filter(Boolean)
-        .join(' / ')
+        .join(' · ')
   }
 }
 
@@ -202,6 +199,7 @@ function SaveAsStyleBody({
         const result = await createStyleFromImage({
           data: {
             name: trimmed,
+            engine: source.engine,
             prompt,
             negative,
             params: pickStyleParams(source.params, [...checked]),
@@ -259,6 +257,17 @@ function SaveAsStyleBody({
             {asText ? t('styles.save.descText') : t('styles.save.desc')}
             {image.type === 'gallery' && ` ${t('styles.save.imageHint')}`}
           </DialogDescription>
+          {!asText && (
+            <p
+              className="flex items-center gap-1.5 text-xs text-muted-foreground"
+              data-save-style-engine={source.engine}
+            >
+              <EngineBadge engine={source.engine} />
+              {t('styles.save.engine', {
+                engine: source.engine === 'comfyui' ? 'ComfyUI' : 'NovelAI',
+              })}
+            </p>
+          )}
         </DialogHeader>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-4">
