@@ -7,6 +7,7 @@ import {
   FileExportIcon,
   Layers01Icon,
   MoreVerticalIcon,
+  PaintBrush02Icon,
   PuzzleIcon,
   RotateLeft01Icon,
   UserMultiple02Icon,
@@ -26,7 +27,9 @@ import type {
   BulkCastCharacter,
 } from './bulk-characters-dialog'
 import type { ScenePositionSpec } from '@/lib/character-positions'
+import type { StyleChoice } from '@/lib/styles'
 import { BulkLorasDialog } from '@/components/loras/bulk-loras-dialog'
+import { BulkStyleDialog } from '@/components/styles/bulk-style-dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -70,6 +73,7 @@ export function SceneSelectionHeader({
   positions,
   cast,
   loras,
+  style,
   end,
   className,
 }: {
@@ -109,6 +113,12 @@ export function SceneSelectionHeader({
     sceneLoraNames: Array<string>
     onApply: (change: BulkLorasChange) => Promise<void>
   }
+  /** Bulk scene style (omitted = no action) */
+  style?: {
+    projectStyle: StyleChoice
+    /** null = follow the project */
+    onApply: (style: StyleChoice | null) => Promise<void>
+  }
   /** Trailing slot (e.g. the card size slider) */
   end?: ReactNode
   className?: string
@@ -121,6 +131,7 @@ export function SceneSelectionHeader({
   const [positionsOpen, setPositionsOpen] = useState(false)
   const [castOpen, setCastOpen] = useState(false)
   const [lorasOpen, setLorasOpen] = useState(false)
+  const [styleOpen, setStyleOpen] = useState(false)
   const empty = count === 0
   const state = selectAllState(count, total)
 
@@ -259,6 +270,15 @@ export function SceneSelectionHeader({
               {t('loras.bulk.menu')}
             </DropdownMenuItem>
           )}
+          {style && (
+            <DropdownMenuItem
+              data-bulk-style-item
+              onSelect={() => setTimeout(() => setStyleOpen(true), 0)}
+            >
+              <HugeiconsIcon icon={PaintBrush02Icon} />
+              {t('styleChoice.bulk.menu')}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onSelect={onResetCount}>
             <HugeiconsIcon icon={RotateLeft01Icon} />
             {t('scene.resetCount')}
@@ -298,6 +318,16 @@ export function SceneSelectionHeader({
           projectLoras={loras.projectLoras}
           sceneLoraNames={loras.sceneLoraNames}
           onApply={loras.onApply}
+        />
+      )}
+
+      {style && (
+        <BulkStyleDialog
+          open={styleOpen}
+          onOpenChange={setStyleOpen}
+          count={count}
+          projectStyle={style.projectStyle}
+          onApply={style.onApply}
         />
       )}
 

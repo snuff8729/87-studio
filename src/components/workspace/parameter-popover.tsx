@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { Alert02Icon } from '@hugeicons/core-free-icons'
 import type { ReactNode } from 'react'
-import type { PromptStyleInfo, StyleFollowKey } from '@/lib/style-bundles'
+import type { StyleFollowKey, StyleParams } from '@/lib/style-bundles'
 import type { InputPin } from '@/lib/comfy-types'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
@@ -47,6 +47,9 @@ import {
 import { useSelectedWorkflow } from '@/components/comfy/comfy-generate'
 import { LoraListEditor } from '@/components/loras/lora-list-editor'
 import { sanitizeLoras } from '@/lib/loras'
+import { sanitizeStyleChoice } from '@/lib/styles'
+import { StyleChoicePicker } from '@/components/styles/style-choice-picker'
+import { useStyleMap } from '@/components/styles/use-styles'
 
 // --- Resolution presets ---
 export const RESOLUTION_PRESETS = [
@@ -206,18 +209,15 @@ const STATUS_DOT: Record<string, string> = {
 export interface ParameterFormProps {
   localParams: Record<string, unknown>
   set: (key: string, value: unknown) => void
-  /** Style bundle the general prompt brings (null / absent = none) */
-  style?: PromptStyleInfo | null
   /** LoRA section title: project LoRAs (workspace) or Quick Generate LoRAs */
   loraScope?: 'project' | 'quick'
-  /** Characters / scenes / style bundles carry LoRAs (no-87-LoRA-node warning) */
+  /** Characters / scenes / scene styles carry LoRAs (no-87-LoRA-node warning; the chosen style is counted here) */
   hasOtherLoras?: boolean
 }
 
 export function ParameterForm({
   localParams,
   set,
-  style,
   loraScope = 'project',
   hasOtherLoras = false,
 }: ParameterFormProps) {
@@ -245,6 +245,21 @@ export function ParameterForm({
   const showDecrisp = supportsDecrisp(model)
 
   const activePreset = RESOLUTION_PRESETS.find((p) => p.w === w && p.h === h)
+
+  // --- Style (그림체): `parameters.style`, none = no key ---
+  const styleChoice = sanitizeStyleChoice(localParams.style)
+  const styleMap = useStyleMap()
+  const chosenStyles = styleChoice.ids.flatMap((id) => {
+    const s = styleMap.get(id)
+    return s ? [s] : []
+  })
+  const style: { perImage: boolean; params: StyleParams | null } | null =
+    chosenStyles.length === 0
+      ? null
+      : chosenStyles.length === 1
+        ? { perImage: false, params: chosenStyles[0].params }
+        : { perImage: true, params: null }
+  const styleHasLoras = chosenStyles.some((s) => s.loras.length > 0)
 
   // "Follow the style" per item (rule 7: show what is followed, dim the rest)
   const follow = normalizeStyleFollow(localParams.styleFollow)
@@ -352,7 +367,7 @@ export function ParameterForm({
     comfy &&
     !!sel.workflow &&
     !sel.workflow.hasLoraNode &&
-    (loras.length > 0 || hasOtherLoras)
+    (loras.length > 0 || hasOtherLoras || styleHasLoras)
   // NovelAI: the section only shows when LoRAs are already set (kept, unused)
   const loraSection = (comfy || loras.length > 0) && (
     <section className="space-y-1.5">
@@ -377,7 +392,10 @@ export function ParameterForm({
           className="flex items-start gap-1.5 text-xs text-amber-400"
           data-comfy-no-lora-node
         >
-          <HugeiconsIcon icon={Alert02Icon} className="mt-0.5 size-3.5 shrink-0" />
+          <HugeiconsIcon
+            icon={Alert02Icon}
+            className="mt-0.5 size-3.5 shrink-0"
+          />
           {t('loras.noLoraNode')}
         </p>
       )}
@@ -402,6 +420,17 @@ export function ParameterForm({
             className="w-full"
           />
         </div>
+      </section>
+
+      {/* Style (그림체) — right under the engine */}
+      <section className="space-y-1.5" data-style-section>
+        <Label className="text-sm">{t('styleChoice.title')}</Label>
+        <StyleChoicePicker
+          value={styleChoice}
+          onChange={(next) =>
+            set('style', next.mode === 'none' ? undefined : next)
+          }
+        />
       </section>
 
       {comfy ? (

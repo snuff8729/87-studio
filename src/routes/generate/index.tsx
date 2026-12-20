@@ -45,7 +45,7 @@ import { ImageViewer } from '@/components/quick-generate/image-viewer'
 import { HistoryStrip } from '@/components/quick-generate/history-strip'
 import { ImportMetadataDialog } from '@/components/quick-generate/import-metadata-dialog'
 import { useTranslation } from '@/lib/i18n'
-import { usePromptStyle, usePromptStyleHasLoras } from '@/lib/use-bundles'
+import { useQuickStylesMigration } from '@/components/styles/use-quick-styles-migration'
 import { getLibrary } from '@/server/functions/library'
 import { duplicateName, moveItem, nextCharacterName } from '@/lib/characters'
 import { parseMetadataFromFile } from '@/lib/nai-metadata'
@@ -137,8 +137,8 @@ function QuickGeneratePage() {
 
   // ── State ──
   const [state, setState] = useState<QuickGenerateState>(loadState)
-  const promptStyle = usePromptStyle(state.generalPrompt)
-  // Character / style-bundle LoRAs (no-87-LoRA-node warning in Params)
+  useQuickStylesMigration(setState)
+  // Character LoRAs (no-87-LoRA-node warning in Params; the style is counted by the form)
   const anyLinked = state.characters.some(
     (c) => (c.libraryCharacterId ?? null) !== null,
   )
@@ -147,20 +147,17 @@ function QuickGeneratePage() {
     queryFn: () => getLibrary({ data: { projectId: null } }),
     enabled: anyLinked,
   })
-  const styleHasLoras = usePromptStyleHasLoras(state.generalPrompt)
-  const quickHasOtherLoras =
-    styleHasLoras ||
-    state.characters.some((c) => {
-      const libId = c.libraryCharacterId ?? null
-      const libChar =
-        libId !== null
-          ? library?.characters.find((x) => x.id === libId)
-          : undefined
-      // a deleted library character → own LoRAs apply again
-      if (libId !== null && (!library || libChar))
-        return (libChar?.loras?.length ?? 0) > 0
-      return (c.loras ?? []).length > 0
-    })
+  const quickHasOtherLoras = state.characters.some((c) => {
+    const libId = c.libraryCharacterId ?? null
+    const libChar =
+      libId !== null
+        ? library?.characters.find((x) => x.id === libId)
+        : undefined
+    // a deleted library character → own LoRAs apply again
+    if (libId !== null && (!library || libChar))
+      return (libChar?.loras?.length ?? 0) > 0
+    return (c.loras ?? []).length > 0
+  })
   const [generating, setGenerating] = useState(false)
   const [mobilePane, setMobilePane] = useState<MobilePane>('edit')
 
@@ -663,7 +660,6 @@ function QuickGeneratePage() {
               <ParameterForm
                 localParams={state.parameters}
                 set={setParam}
-                style={promptStyle}
                 loraScope="quick"
                 hasOtherLoras={quickHasOtherLoras}
               />
