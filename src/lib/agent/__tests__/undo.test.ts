@@ -70,6 +70,9 @@ describe('helpers', () => {
     expect(matchesAfter({ a: 1, b: 2 }, { a: 1 })).toBe(true)
     expect(matchesAfter({ a: 1 }, { a: 1, b: undefined as never })).toBe(true)
     expect(matchesAfter({ a: 2 }, { a: 1 })).toBe(false)
+    // a key missing from current = null (flattened map keys that were removed)
+    expect(matchesAfter({ a: 1 }, { 'p.x': null })).toBe(true)
+    expect(matchesAfter({ a: 1 }, { 'p.x': 'v' })).toBe(false)
     expect(matchesAfter(['x'], ['x'])).toBe(true)
   })
 
