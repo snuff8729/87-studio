@@ -47,11 +47,7 @@ import {
 import { useSelectedWorkflow } from '@/components/comfy/comfy-generate'
 import { LoraListEditor, LoraRow } from '@/components/loras/lora-list-editor'
 import { sanitizeLoras } from '@/lib/loras'
-import {
-  paramsEngine,
-  sanitizeStyleChoice,
-  styleFitsEngine,
-} from '@/lib/styles'
+import { paramsEngine, sanitizeStyleChoice } from '@/lib/styles'
 import { StyleChoicePicker } from '@/components/styles/style-choice-picker'
 import { useStyleMap } from '@/components/styles/use-styles'
 
@@ -257,7 +253,7 @@ export function ParameterForm({
   // styles made for the other engine stay in the choice but are skipped
   const chosenStyles = styleChoice.ids.flatMap((id) => {
     const s = styleMap.get(id)
-    return s && styleFitsEngine(s.engine, engine) ? [s] : []
+    return s && s.engine === engine ? [s] : []
   })
   const style: { perImage: boolean; params: StyleParams | null } | null =
     chosenStyles.length === 0

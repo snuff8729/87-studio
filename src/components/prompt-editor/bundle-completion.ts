@@ -5,7 +5,6 @@ import type {
   CompletionResult,
 } from '@codemirror/autocomplete'
 import type { BundleDef } from '@/lib/wildcard'
-import type { StyleParams } from '@/lib/style-bundles'
 import { extractTagQuery } from '@/lib/tag-query'
 import {
   normalizeKind,
@@ -15,15 +14,12 @@ import {
   parseWildcardOptions,
 } from '@/lib/wildcard'
 
-/** Bundle info the editor needs (kind / mode are absent for older callers) */
+/** Bundle info the editor needs */
 export interface EditorBundle {
   name: string
   content: string
   kind?: string
   wildcardMode?: string
-  /** Style bundles only */
-  negative?: string
-  styleParams?: StyleParams
 }
 
 // Module-level cache, updated externally
@@ -45,8 +41,6 @@ export function toBundleDef(b: EditorBundle): BundleDef {
     content: b.content,
     kind: normalizeKind(b.kind),
     wildcardMode: normalizeMode(b.wildcardMode),
-    negative: b.negative,
-    styleParams: b.styleParams,
   }
 }
 

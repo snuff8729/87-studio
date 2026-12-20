@@ -257,23 +257,14 @@ const SCENE_IMAGES_PAGE_SIZE = 50
 
 export const getSceneDetail = createServerFn({ method: 'GET' })
   .inputValidator(
-    (
-      input:
-        | number
-        | {
-            sceneId: number
-            sortBy?: 'newest' | 'tournament_winrate' | 'tournament_wins'
-          },
-    ) =>
-      typeof input === 'number'
-        ? { sceneId: input, sortBy: 'newest' as const }
-        : input,
+    (input: {
+      sceneId: number
+      sortBy?: 'newest' | 'tournament_winrate' | 'tournament_wins'
+    }) => input,
   )
   .handler(async ({ data }) => {
-    const projectSceneId = typeof data === 'number' ? data : data.sceneId
-    const sortBy =
-      (typeof data === 'object' && 'sortBy' in data ? data.sortBy : 'newest') ??
-      'newest'
+    const projectSceneId = data.sceneId
+    const sortBy = data.sortBy ?? 'newest'
 
     const scene = db
       .select()

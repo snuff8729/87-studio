@@ -5,7 +5,6 @@ import { dataPath } from '../data-dir'
 import '../services/nai-mock'
 import { mkdirSync } from '../data-fs'
 import { createLogger, initLogDirectory } from '../services/logger'
-import { runStyleMigration } from '../services/style-migration-runner'
 import * as schema from './schema'
 import { metadataHasPromptTag } from '@/lib/prompt-tags'
 
@@ -37,6 +36,3 @@ sqlite.function(
 log.info('init', 'Database initialized', { path: DB_PATH })
 
 export const db = drizzle(sqlite, { schema })
-
-// Style bundles → styles, once (before anything reads prompts or the queue)
-runStyleMigration(db)

@@ -51,7 +51,6 @@ import {
   useLocalStateListener,
 } from '@/components/common/external-change-bar'
 import { mergeChangedKeys, sameValue, syncFields } from '@/lib/agent/sync-draft'
-import { useQuickStylesMigration } from '@/components/styles/use-quick-styles-migration'
 import { getLibrary } from '@/server/functions/library'
 import { duplicateName, moveItem, nextCharacterName } from '@/lib/characters'
 import { parseMetadataFromFile } from '@/lib/nai-metadata'
@@ -143,7 +142,6 @@ function QuickGeneratePage() {
 
   // ── State ──
   const [state, setState] = useState<QuickGenerateState>(loadState)
-  useQuickStylesMigration(setState)
   // Character LoRAs (no-87-LoRA-node warning in Params; the style is counted by the form)
   const anyLinked = state.characters.some(
     (c) => (c.libraryCharacterId ?? null) !== null,

@@ -27,7 +27,7 @@ describe('isEditorRoute', () => {
   it.each([
     ['/generate', true],
     ['/workspace/1', true],
-    ['/workspace/1/scenes/3', true],
+    ['/workspace/12', true],
     ['/gallery', false],
     ['/', false],
   ])('%s → %s', (p, v) => expect(isEditorRoute(p)).toBe(v))
@@ -39,9 +39,7 @@ describe('shouldAutoCollapse', () => {
     expect(shouldAutoCollapse(null, '/workspace/1')).toBe(true)
   })
   it('does not re-collapse between editor routes', () => {
-    expect(shouldAutoCollapse('/workspace/1', '/workspace/1/scenes/3')).toBe(
-      false,
-    )
+    expect(shouldAutoCollapse('/workspace/1', '/generate')).toBe(false)
     expect(shouldAutoCollapse('/generate', '/workspace/2')).toBe(false)
   })
   it('does nothing for non-editor targets', () => {

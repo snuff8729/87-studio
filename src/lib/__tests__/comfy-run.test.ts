@@ -302,7 +302,7 @@ describe('buildComfyImageMeta', () => {
     const wildcards = [
       { bundle: 'hair', mode: 'random' as const, option: 'red', index: 0 },
     ]
-    const style = { bundle: 'Soft', applied: ['steps' as const] }
+    const style = { id: 3, name: 'Soft', applied: ['steps' as const] }
     const meta = buildComfyImageMeta({
       ...base(),
       positions,

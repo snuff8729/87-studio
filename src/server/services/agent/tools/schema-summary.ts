@@ -23,7 +23,7 @@ const JSON_NOTES: Record<string, string> = {
     'resolved_prompts (generation_jobs): JSON composed prompts of a job {generalPrompt, negativePrompt, characterPrompts:[…]}',
   axis_values: 'axis_values: JSON {axisId: valueId}',
   outfit_item_ids:
-    'outfit_item_ids / item_ids: JSON [{id: outfitItemId, vars?: {name: value}}] (legacy: [id]); NULL in overrides = slot default',
+    'outfit_item_ids / item_ids: JSON [{id: outfitItemId, vars?: {name: value}}]; NULL in overrides = slot default',
 }
 
 export function buildSchemaSummary(): string {

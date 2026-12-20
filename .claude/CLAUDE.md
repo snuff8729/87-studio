@@ -25,7 +25,7 @@ NAI(NovelAI) 4/4.5를 활용하여 캐릭터 이미지 세트를 효율적으로
 
 - **SQLite** (better-sqlite3) — 로컬 파일 DB (`data/studio.db`)
 - **Drizzle ORM** 0.45.1 — 타입 세이프 ORM
-  - drizzle-kit 0.31.9으로 마이그레이션 관리 (0000~0030)
+  - drizzle-kit 0.31.9으로 마이그레이션 관리 (0000~0031)
   - 스키마 파일에서 TypeScript 타입 자동 추론
 
 ### UI
@@ -114,9 +114,7 @@ src/
 │   ├── workspace/
 │   │   └── $projectId/
 │   │       ├── route.tsx      # 워크스페이스 레이아웃
-│   │       ├── index.tsx      # 프로젝트 워크스페이스 (EditorShell: 씬 탭 + 선택 씬 뷰 + 히스토리, ?scene=)
-│   │       └── scenes/
-│   │           └── $sceneId.tsx  # 레거시 URL → /workspace/$projectId?scene=$sceneId 리다이렉트
+│   │       └── index.tsx      # 프로젝트 워크스페이스 (EditorShell: 씬 탭 + 선택 씬 뷰 + 히스토리, ?scene=)
 │   ├── gallery/
 │   │   ├── route.tsx          # 갤러리 레이아웃
 │   │   ├── index.tsx          # 갤러리 (필터링, 즐겨찾기, 다운로드)
@@ -189,7 +187,7 @@ src/
 │   │   ├── tag-gallery-dialog.tsx   # 태그 갤러리 다이얼로그 (container 지정 시 Radix 다이얼로그 내부에 렌더)
 │   │   └── use-tag-gallery.tsx      # useTagGallery() 훅 + appendTag (모든 프롬프트 입력의 태그 버튼 공용)
 │   ├── loras/                 # 로라 UI: lora-list-editor(공용 줄 편집기 LoraListEditor/LoraRow/StrengthControl/TriggerChips), lora-picker(＋ Popover+Command), lora-detail(/loras 상세), scene-loras-section(SceneView), character-loras-field(Chars 탭), bulk-loras-dialog(선택 헤더 ⋯ "로라…"), applied-loras-list(생성 정보), lora-thumb, use-loras(쿼리 훅), use-lora-draft(디바운스 저장)
-│   ├── styles/                # 그림체 UI: style-detail(/styles 상세, 800ms 자동 저장), style-choice-picker(공용 선택기 없음/하나/여러 개 + 랜덤/순서대로, StyleThumb), scene-style-row(SceneView 그림체 줄), bulk-style-dialog(선택 헤더 ⋯ "그림체…"), use-styles(쿼리 훅), use-quick-styles-migration(Quick 로컬 상태 1회 변환)
+│   ├── styles/                # 그림체 UI: style-detail(/styles 상세, 800ms 자동 저장), style-choice-picker(공용 선택기 없음/하나/여러 개 + 랜덤/순서대로, StyleThumb), scene-style-row(SceneView 그림체 줄), bulk-style-dialog(선택 헤더 ⋯ "그림체…"), use-styles(쿼리 훅)
 │   ├── comfy/                 # ComfyUI 엔진 UI: comfy-settings-card(설정 카드), folder-browser-dialog(서버 폴더 찾아보기), workflow-browser-dialog(워크플로 등록), workflow-status-badge, comfy-generate(Generate 차단 이유·토스트·Refs 안내), use-comfy(쿼리 훅)
 │   ├── agent/                 # 스튜디오 에이전트 UI: agent-provider(전역 상태·단축키·스트림), agent-window(플로팅 창)/agent-sheet(모바일), agent-body·session-list(세션), timeline·agent-row·agent-details·system-rows·turn-footer(타임라인), composer·composer-toolbar(모델·effort·모드)·slash-menu·attachment-tray·queued-panel·context-ring·gallery-picker-dialog(입력), agent-settings-card(설정), screen-reporter(현재 화면 보고)
 │   ├── queue/                 # 큐 컴포넌트
@@ -229,7 +227,7 @@ src/
 │   ├── db/
 │   │   ├── schema.ts          # Drizzle 스키마 정의 (37개 테이블)
 │   │   ├── index.ts           # DB 연결 (better-sqlite3)
-│   │   └── migrations/        # drizzle-kit 마이그레이션 파일 (0000~0030)
+│   │   └── migrations/        # drizzle-kit 마이그레이션 파일 (0000~0031)
 │   ├── services/
 │   │   ├── prompt.ts          # 프롬프트 합성 로직
 │   │   ├── nai.ts             # NAI API 클라이언트 (모델 선택 지원)
@@ -239,7 +237,6 @@ src/
 │   │   ├── reference.ts       # 참조 이미지 처리 (Vibe 인코딩, Precise 리사이즈/레터박싱)
 │   │   ├── lora-library.ts    # 로라 라이브러리 (이름 목록 = ComfyUI object_info 또는 models/loras 스캔, loras 행 자동 생성·트리거 읽기, 썸네일 캐시) + lora-files.ts(safetensors 헤더·폴더 스캔, fs만)
 │   │   ├── comfy-*.ts         # ComfyUI 엔진: comfy-files(폴더·트리·읽기, fs만), comfy-http(HTTP·오류 문구, DB 없음), comfy-client(설정 URL·object_info 캐시·샘플러 목록), comfy-workflows(등록·검사·id 추적), comfy-nodes(노드 묶음 설치·상태), comfy-snapshot(Generate/Retry 사본), comfy-generate(1회 실행)
-│   │   ├── style-migration-runner.ts # 그림체 번들 → 그림체 1회 이전 (DB init 시, 설정 키 `styles_migrated`)
 │   │   ├── preview-image.ts   # 업로드 이미지 → 장변 512px webp 미리보기 (그림체로 저장)
 │   │   └── logger.ts          # 구조화된 JSON 로깅 (로테이션)
 │   └── functions/             # Server Functions (22개)
@@ -258,8 +255,8 @@ src/
 │       ├── inspect.ts         # 이미지 메타데이터 → 프로젝트 생성
 │       ├── download.ts        # 이미지 다운로드 (ZIP, 필터링, 템플릿 파일명)
 │       ├── storage.ts         # 스토리지 통계, 고아 파일 정리
-│       ├── bundles.ts         # 프롬프트 번들 CRUD (텍스트·와일드카드만, style 종류 거부), 번들 태그 관리
-│       ├── styles.ts          # 그림체 CRUD·복제·삭제(사용처 none 처리)·그림체로 저장(createStyleFromImage)·이전 대응표(Quick용)
+│       ├── bundles.ts         # 프롬프트 번들 CRUD (텍스트·와일드카드), 번들 태그 관리
+│       ├── styles.ts          # 그림체 CRUD·복제·삭제(사용처 none 처리)·그림체로 저장(createStyleFromImage)
 │       ├── danbooru.ts        # Danbooru API 연동 (태그 조회, 검색)
 │       ├── quick-generation.ts  # 빠른 생성 워크플로우
 │       ├── queue.ts           # 큐 상태 조회 및 관리
@@ -273,10 +270,9 @@ src/
 │   ├── project-packs.ts       # 프로젝트 팩 순수 헬퍼 (이름 중복, " (2)" 접미사, 순서 교환)
 │   ├── scene-templates.ts     # 씬 템플릿 다이얼로그 순수 로직 (복제 이름, 이동, 키 추천/이름 변경, 레이아웃 파싱)
 │   ├── bundle.ts              # @{bundle:name} 참조 추출/치환 유틸
-│   ├── style-bundles.ts       # 그림체 설정 순수 로직 (StyleParams, applyStyleToParams, appendStyleNegative, normalizeStyleFollow, jitterDelay; 옛 job용 pickImageStyle; 테스트)
+│   ├── style-bundles.ts       # 그림체 설정 순수 로직 (StyleParams, applyStyleToParams, appendStyleNegative, normalizeStyleFollow, jitterDelay; 테스트)
 │   ├── styles.ts              # 그림체 선택 순수 로직 (StyleChoice, sanitizeStyleChoice, effectiveStyleChoice, snapshotChoice, resolveStyleForImage, prependStylePrompt, styleChoiceSummary; 테스트)
-│   ├── style-migration.ts     # 그림체 번들 이전 플래너 (planStyleMigration, migrateQuickState; 테스트)
-│   ├── loras.ts               # 로라 순수 로직 (LoraEntry, sanitizeLoras, mergeLoras, applyLorasToImage, @{sl:N} 마커, prependTriggers, buildA1111Parameters; 테스트) + lora-meta.ts(safetensors 메타 → 트리거·기본 모델·썸네일) + png-text.ts(PNG iTXt 청크 삽입)
+│   ├── loras.ts               # 로라 순수 로직 (LoraEntry, sanitizeLoras, mergeLoras, applyLorasToImage, @{sl:s<id>} 마커, prependTriggers, buildA1111Parameters; 테스트) + lora-meta.ts(safetensors 메타 → 트리거·기본 모델·썸네일) + png-text.ts(PNG iTXt 청크 삽입)
 │   ├── comfy-*.ts             # ComfyUI 순수 로직 (comfy-types, comfy-workflow-check, comfy-sync, comfy-run, comfy-samplers, comfy-fingerprint, comfy-issue-text; 테스트) + nai-to-sd.ts(NAI → SD 문법)
 │   ├── wildcard.ts            # 와일드카드 번들 순수 로직 (참조·모드·고정 옵션 파싱, 이미지별 선택, 마커 치환, 미리보기; 테스트)
 │   ├── use-bundles.ts         # 번들 데이터 React Query 훅
@@ -327,7 +323,7 @@ scripts/smoke/sd-paste.mjs     # SD→NAI 붙여넣기 변환 스모크 (NAI_MOC
 scripts/smoke/quick-parts.mjs  # Quick Generate 파츠 스모크 (NAI_MOCK 서버 전용, 새 seed 필요: 라이브러리 데이터는 DB에 직접 삽입, 연결·의상·글로벌 축·미리보기·Empty 배지·생성 resolved_prompts·image_axis_values/links·라이브러리 Images(N)·새로고침 유지·연결 끊김·일반 캐릭터)
 scripts/smoke/parts.mjs        # 캐릭터 파츠 스모크 (중첩 부위·조각 부위·변수·코디 이미지 포함; NAI_MOCK 서버 전용, 새로 seed한 DB 필요: 라이브러리 CRUD·조건·미리보기·Chars 탭 연결·씬 Parts·일괄 축·생성 resolved_prompts·분리)
 scripts/smoke/queue.mjs        # 생성 큐 스모크 (NAI_MOCK 서버 전용, 실제 쓰기: 배치 생성·진행 카드·일시정지·드래그 재정렬·취소·실패/재시도·결과 이미지 검증, DB 읽기전용 교차검증)
-scripts/smoke/styles.mjs       # 그림체 스모크 (NAI_MOCK 서버 전용, 새 seed + 서버 시작 전 `--prepare <db>`(옛 그림체 번들·참조를 DB에 직접 넣음) 필요, 실제 쓰기: 시작 시 이전(그림체 행·프로젝트/씬 선택·프롬프트 글·미리보기·image_styles·안내 대화상자 없음)·/styles ＋ New 엔진 선택(NovelAI/ComfyUI)·엔진 전환 확인·다른 엔진 그림체 안 보임/"다른 엔진용" 표시 + 생성에서 건너뜀·생성/이름 중복/자동 저장/A→B→A/복제/삭제(사용처 안내)·Params 하나 → 생성 prompt/negative/설정/metadata.style/image_styles·여러 개 순서대로·씬 "이 씬만"/되돌리기/고르기 전 하나·여러 개는 따름 유지·일괄 "그림체…"·그림체로 저장(갤러리/메타데이터 업로드/텍스트 번들 전환)·갤러리 ?style=·이미지 상세·/styles에서 연 오버레이 detailStyle 순회·Quick 로컬 상태 1회 변환, 1440/390)
+scripts/smoke/styles.mjs       # 그림체 스모크 (NAI_MOCK 서버 전용, 새 seed 필요(시작 시 그림체 sm-water/sm-oil/sm-ink·프로젝트/씬 선택·미리보기·image_styles를 DB에 직접 넣음), 실제 쓰기: /styles ＋ New 엔진 선택(NovelAI/ComfyUI)·엔진 전환 확인·다른 엔진 그림체 안 보임/"다른 엔진용" 표시 + 생성에서 건너뜀·생성/이름 중복/자동 저장/A→B→A/복제/삭제(사용처 안내)·Params 하나 → 생성 prompt/negative/설정/metadata.style/image_styles·여러 개 순서대로·씬 "이 씬만"/되돌리기/고르기 전 하나·여러 개는 따름 유지·일괄 "그림체…"·그림체로 저장(갤러리/메타데이터 업로드/텍스트 번들 전환)·갤러리 ?style=·이미지 상세·/styles에서 연 오버레이 detailStyle 순회·Quick 여러 개 순서대로, 1440/390)
 scripts/smoke/wildcard.mjs     # 와일드카드 번들 스모크 (NAI_MOCK 서버 전용, 실제 쓰기: 번들 에디터(스위치·모드·개수·배지·Add bundle)·워크스페이스 순차 4장·Quick :random/:seq/고정 옵션/번들 참조 줄·갤러리 promptTag, DB 읽기전용 교차검증)
 scripts/smoke/fake-comfy.mjs   # 가짜 ComfyUI 서버 (`--port 8199 [--fail-validation] [--fail-exec] [--history-delay ms] [--images n] [--log file]`; /system_stats·/object_info(픽스처)·/prompt(본문을 jsonl에 기록, COMBO 값 검증)·/history·/view(sharp PNG)·/interrupt; `GET /queue`(아직 안 끝난 프롬프트); `POST /__control`로 down·실패·지연·장수 토글 + 진행 중 프롬프트에 `interruptExternal`(ComfyUI에서 중단) / `vanish`(대기열에서 삭제), `GET /__state`)
 scripts/smoke/comfy.mjs        # ComfyUI 엔진 스모크 (NAI_MOCK 서버 + fake-comfy 전용, 새 seed 필요, 실제 쓰기; `FAKE_COMFY`, `COMFY_FIXTURE_DIR`(픽스처 복사 위치): 설정·노드 설치·등록·배지, 워크스페이스 2씬×2·Quick, 시드/본문/metadata 교차검증, 2장 실행, 연결 끊김·node_errors·재저장 Retry·준비 안 됨 Retry, 없는 값 경고(등록·배지·Params, Generate 허용) → 2씬 중 1씬 검증 실패 → 고친 저장본 → 재시도 시 대기 씬까지 새 사본, ComfyUI에서 중단/삭제 문구 + 재시도, 재설치 시 옛 파일 제거, extra_pnginfo, 실행 중 일시정지/취소 interrupt, 이름 변경/삭제/복원, 1440/390)
@@ -423,7 +419,7 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 - **이미지 기록**: 생성 이미지마다 `image_axis_values`(글로벌 축), `image_library_links`(연결 캐릭터 + 실제로 조각이 들어간 아이템). 이전 이미지는 기록 없음. 갤러리 `?axis=<axisId>:<valueId>,…`, `?libraryCharacter=`, `?outfitItem=` 필터(내보내기에도 적용). 라이브러리 상세 "Images (N)" + 썸네일 지정/초기화(자동 = 최신 연결 이미지)
 - `@{char}` / `@{outfit}` 토큰은 워크스페이스 캐릭터 프롬프트 에디터에서만 자동완성·유효 처리 (`partsTokens` prop)
 - **중첩 부위 + 조각 부위**: `library_areas.parent_id`(한 단계만, 시드 Neck·Chest·Arms ⊂ Top). 부모를 가리면 자식도 가려짐(반대는 아님). `fragments.area_ids`(의상 조각만, 비면 아이템 부위 상속) — 조각의 유효 부위가 모두 가려지면 그 조각만 숨김. 아이템은 맞는 조각이 모두 숨겨졌을 때만 "가려짐", 일부면 "일부 가려짐"(툴팁에 조각 — 가린 아이템). 부위 삭제 시 자식은 최상위로
-- **의상 변수**: `outfit_items.variables` `[{name, default}]`, 조각 텍스트의 `@{var:name}`(캐릭터 조각에서는 제거). 의상 목록은 **엔트리** `[{id, vars?}]`(`characters.outfit_item_ids`, `character_scene_overrides.outfit_item_ids`, `outfit_presets.item_ids`; 예전 `number[]`도 읽음). 값 = 엔트리 값 → 아이템 기본값 → ''. 합성 안에서 번들/슬롯보다 먼저 치환. 이름 변경 시 조각 토큰과 저장된 엔트리 값 키도 함께 변경. 프롬프트 에디터: `@{var:…}` 하이라이트·자동완성·미지정 변수 경고(`var-ref.ts`, `varNames` prop)
+- **의상 변수**: `outfit_items.variables` `[{name, default}]`, 조각 텍스트의 `@{var:name}`(캐릭터 조각에서는 제거). 의상 목록은 **엔트리** `[{id, vars?}]`(`characters.outfit_item_ids`, `character_scene_overrides.outfit_item_ids`, `outfit_presets.item_ids`). 값 = 엔트리 값 → 아이템 기본값 → ''. 합성 안에서 번들/슬롯보다 먼저 치환. 이름 변경 시 조각 토큰과 저장된 엔트리 값 키도 함께 변경. 프롬프트 에디터: `@{var:…}` 하이라이트·자동완성·미지정 변수 경고(`var-ref.ts`, `varNames` prop)
 - **코디 ↔ 이미지**: `image_library_links` kind `'preset'` — 생성 시 캐릭터의 유효 의상(가림 전)이 코디와 아이템 순서·변수 값(기본값 해석 후)까지 같으면 연결. `outfit_presets.thumbnail_image_id`, 갤러리 `?outfitPreset=`(내보내기 포함), 오버레이 `detailPreset`
 - **비어 있음 표시**: 아이템이 의상에 있고 완전히 가려지지 않았는데 현재 축 값에서 조각이 하나도 안 나오면(아이템 조건 불통과 / 맞는 조각 없음 / 내용이 빈 조각만) "비어 있음". `composeParts`가 `emptyItemIds` 반환, `summarizeEmptyItems`가 "가려지지 않은 아이템이 전부 비면 의상 전체 비어 있음 한 줄"로 합침. `synthesizePrompts` 슬롯 결과에 `emptyItemIds`/`charEmpty`(연결 캐릭터 조각 없음) 추가(생성 동작 무변화). 씬 Parts: 칩에 회색 점선 "Empty" 배지(`EmptyBadge`, 툴팁에 씬 축 값) + 최종 프롬프트 위 안내 줄(`parts-empty-info`). 라이브러리 상세: 조합 확인 그리드(`combination-grid.tsx`, 조건이 참조하는 전역 축 1개 = 한 줄, 2개 이상 = 첫 축 행 × 둘째 축 열, 칸 클릭 = 미리보기 선택, 현재 칸 강조) + 빈 미리보기 문구에 선택 값 표시
 - **Quick Generate 파츠**: 로컬 캐릭터(localStorage)가 `libraryCharacterId`(실시간 연결)·`outfit`(엔트리 `[{id, vars?}]`)·`axisValues`(로컬 축)를 가질 수 있고, 글로벌 축(View·Framing…)은 상태의 `globalAxisValues`(모든 캐릭터 공통, Chars 탭 상단 `AxisSegmented`, 파츠 캐릭터가 있을 때만 표시). 분리(detach) 없음. 삭제된 라이브러리 캐릭터/아이템은 "연결 끊김" 표시 + 합성에서 무시. 합성은 서버 `composeQuickPrompts`(`prompt.ts`, 워크스페이스와 같은 `composeSlotParts` 공유, 글로벌 라이브러리만) — 생성 시 `createQuickGenerationJob`, 미리보기 `previewQuickPrompts`. 이미지 기록(`image_axis_values`/`image_library_links` 캐릭터·아이템·글로벌 코디)은 워크스페이스와 같은 경로. UI는 `CharacterPartsView`(`character-parts-panel.tsx`, 저장 방식과 무관)를 워크스페이스(`CharacterPartsPanel`, DB 저장)와 공유하고 `quick-characters-tab.tsx`가 최종 프롬프트 미리보기 + Covered/Partly covered/Empty 배지를 붙임. 순수 로직 `src/lib/quick-parts.ts`
@@ -441,7 +437,7 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
   - 합성(`BundleResolver`)은 프롬프트에 `@{wc:N}` 마커를 남기고 옵션 목록을 `ResolvedPrompts.wildcards`에 저장(와일드카드 선택이 번들/슬롯 치환보다 먼저). **선택은 `generation.ts` 루프에서 이미지마다**(sequential = 루프 인덱스 `i` % 개수 → 재시작 복구 유지, 여러 sequential은 함께 진행). 이미지 metadata는 선택이 반영된 최종 `prompts` + `wildcards: [{bundle, mode(random|sequential|fixed), option, index}]`(promptTag 필터가 선택 결과에 일치), `image_bundles`는 와일드카드 번들만 연결. 미리보기/큐 프롬프트 보기는 `{a | b | c}` / `{seq: a | b | c}`
   - 에디터: 와일드카드 참조는 보라 점선 하이라이트, 알 수 없는 번들/옵션은 invalid-ref 경고, 호버에 타입·모드·옵션 목록, 자동완성 `wildcard · n options` 및 `bundle:name:` 뒤 `random`/`seq`/옵션 이름. 목록 행에 옵션 수 배지
   - 순수 로직 `src/lib/wildcard.ts`(테스트 있음), 스모크 `scripts/smoke/wildcard.mjs`
-- 번들 종류는 `Text · Wildcard`만. 옛 그림체 번들(`kind='style'`)은 그림체로 이전됨(아래 "그림체 (Styles)", `prompt_bundles`의 style 관련 컬럼은 남아 있지만 읽지 않음)
+- 번들 종류는 `Text · Wildcard`만 (그림체는 번들이 아님 — 아래 "그림체 (Styles)")
 
 ### 그림체 (Styles, `/styles`)
 
@@ -452,15 +448,13 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
   - **엔진별**: 선택기(`engine` prop 필수)는 지금 엔진의 그림체만 보여 줌(`stylesForEngine`; Params = Params 엔진, 씬 줄·일괄 = 프로젝트 엔진). 이미 고른 다른 엔진 그림체는 선택에 남지만 흐린 주황 "다른 엔진용 — 적용 안 됨"(`otherEngineIds`; 하나 = Select 아래 안내 줄, 여러 개 = 점선 칩), 생성에서는 건너뜀(Generate는 막지 않음). Params의 따르기 스위치·로라 표시는 엔진이 맞는 그림체만 셈
   - Params(워크스페이스·Quick 공용 `ParameterForm`, 엔진 바로 아래 `data-style-section`): `parameters.style`(none = 키 삭제; Quick은 로컬 상태). "그림체 값 따르기" 스위치(`parameters.styleFollow`, 없는 키 = true)는 고른 그림체 기준: 하나 = `Style · 값`, 여러 개 = `Style · per image`, 켜진 항목은 컨트롤 흐림. ComfyUI 엔진이면 고른 그림체의 로라를 로라 목록 아래 읽기 전용 흐린 줄로 표시(`data-style-loras`, 그림체마다 묶음 `data-style-loras-group=<id>` + 라벨 "그림체 · 이름"(→ `/styles`), 여러 개면 "이미지마다 뽑힌 그림체 하나의 로라만 들어가요"), NovelAI면 숨김
   - 씬(SceneView 맨 위 줄 `scene-style-row.tsx`): `프로젝트 따름 · <요약>` 또는 씬 값 + 배지 "이 씬만", [바꾸기 ▾] = 같은 선택기 + "프로젝트 따름으로 되돌리기". 저장 `project_scenes.style`(JSON, NULL = 따름; `updateSceneStyle`, 디바운스). 선택 헤더 ⋯ "그림체…"(`bulk-style-dialog.tsx`: 프로젝트 따름 / 지정, 한 트랜잭션 `bulkSetSceneStyle`). 씬 복제·"현재 씬 값 복사"·프로젝트 복제는 복사, 씬 템플릿에는 없음, 레일/보드 카드 표시 없음
-- **생성** (이미지마다): 유효 선택 = 씬 값 ?? 프로젝트 값(Quick은 parameters). Generate 시 `synthesizePrompts`/`composeQuickPrompts`가 그림체들을 **사본** `ResolvedPrompts.styleChoice = {pick: single|random|sequential, styles: StyleSnapshot[]}`(삭제된 id 제외, 사본마다 `engine`; `snapshotForEngine`으로 작업 엔진과 다른 그림체는 빼고, 남는 게 없으면 그림체 없음 — 생성 루프도 한 번 더 거름, `engine` 없는 옛 사본은 맞는 것으로 침)로 job에 저장 → 이후 그림체를 고쳐도 대기 작업은 그대로, Retry도 사본 유지. 생성 루프 `resolveStyleForImage`: single = 그것, random = 무작위, sequential = 작업 안 이미지 인덱스 `i % n`(재시작 복구 유지). 적용: 프롬프트를 일반 프롬프트 **맨 앞**에(`prependStylePrompt`, 빈 조각 정리), 네거티브는 최종 네거티브 뒤 `, 그림체 네거티브`(`appendStyleNegative`), 설정은 `applyStyleToParams(…, engine)`(따르기 켜진 항목만, Rnd Res가 켜지면 해상도는 랜덤이 이김, 값 없는 항목은 프로젝트 값). 샘플러(따르기 키 `sampler`): NovelAI 작업 = 그림체의 `sampler`/`scheduler`, ComfyUI 작업 = `comfySampler`/`comfyScheduler`(`applyStyleToParams`가 parameters에 넣고 `runComfyImage`가 그대로 씀; NovelAI 이름 → ComfyUI 이름 변환은 없음), 값이 없는 항목은 프로젝트 값(아무것도 안 쓰였으면 metadata `style.applied`에서 빠짐). Params의 "그림체 · 값" 표시(`styleItemValue(…, engine)`)와 목록 요약(`formatStyleSummary(params, engine)`)은 그 엔진의 이름만. 로라가 있는 그림체는 앞에 `@{sl:s<id>}` 마커 + `styleLoras['s<id>']`로 기존 로라 합치기(`from: 'style'`)에 태움 → 조립 순서 `프로젝트 키워드, 씬 키워드, 그림체 키워드, 그림체 프롬프트, 일반 프롬프트`(NAI·87 LoRA 노드 없는 워크플로는 키워드 없이). 미리보기/큐 프롬프트 보기는 그림체 프롬프트를 앞에(여러 개면 `{그림체: a | b}`)
-  - 옛 job(`styleSlots`/`styleLoras`/`@{sl:N}`, 와일드카드 `optionStyles`)은 기존 `pickImageStyle` 경로 그대로. 새 job은 그 필드를 만들지 않음
-- **기록**: metadata `style: {id, name, applied}`(옛 이미지는 `{bundle, applied}`, 계속 표시), `image_styles` 행(옛 job은 이전 기록의 이름 → id로 연결), 그림체는 `image_bundles`에 안 넣음. 이미지 상세 "Style: 이름"(`data-image-style`, 클릭 → `/styles?style=`). 갤러리 `?style=<id>`(칩 + ＋ Filter "그림체" `gallery/style-filter-dialog.tsx`, 다운로드/내보내기 필터 포함)
+- **생성** (이미지마다): 유효 선택 = 씬 값 ?? 프로젝트 값(Quick은 parameters). Generate 시 `synthesizePrompts`/`composeQuickPrompts`가 그림체들을 **사본** `ResolvedPrompts.styleChoice = {pick: single|random|sequential, styles: StyleSnapshot[]}`(삭제된 id 제외, 사본마다 `engine`; `snapshotForEngine`으로 작업 엔진과 다른 그림체는 빼고, 남는 게 없으면 그림체 없음 — 생성 루프도 한 번 더 거름)로 job에 저장 → 이후 그림체를 고쳐도 대기 작업은 그대로, Retry도 사본 유지. 생성 루프 `resolveStyleForImage`: single = 그것, random = 무작위, sequential = 작업 안 이미지 인덱스 `i % n`(재시작 복구 유지). 적용: 프롬프트를 일반 프롬프트 **맨 앞**에(`prependStylePrompt`, 빈 조각 정리), 네거티브는 최종 네거티브 뒤 `, 그림체 네거티브`(`appendStyleNegative`), 설정은 `applyStyleToParams(…, engine)`(따르기 켜진 항목만, Rnd Res가 켜지면 해상도는 랜덤이 이김, 값 없는 항목은 프로젝트 값). 샘플러(따르기 키 `sampler`): NovelAI 작업 = 그림체의 `sampler`/`scheduler`, ComfyUI 작업 = `comfySampler`/`comfyScheduler`(`applyStyleToParams`가 parameters에 넣고 `runComfyImage`가 그대로 씀; NovelAI 이름 → ComfyUI 이름 변환은 없음), 값이 없는 항목은 프로젝트 값(아무것도 안 쓰였으면 metadata `style.applied`에서 빠짐). Params의 "그림체 · 값" 표시(`styleItemValue(…, engine)`)와 목록 요약(`formatStyleSummary(params, engine)`)은 그 엔진의 이름만. 로라가 있는 그림체는 앞에 `@{sl:s<id>}` 마커 + `styleLoras['s<id>']`로 기존 로라 합치기(`from: 'style'`)에 태움 → 조립 순서 `프로젝트 키워드, 씬 키워드, 그림체 키워드, 그림체 프롬프트, 일반 프롬프트`(NAI·87 LoRA 노드 없는 워크플로는 키워드 없이). 미리보기/큐 프롬프트 보기는 그림체 프롬프트를 앞에(여러 개면 `{그림체: a | b}`)
+- **기록**: metadata `style: {id, name, applied}`, `image_styles` 행, 그림체는 `image_bundles`에 안 넣음. 이미지 상세 "Style: 이름"(`data-image-style`, 클릭 → `/styles?style=`). 갤러리 `?style=<id>`(칩 + ＋ Filter "그림체" `gallery/style-filter-dialog.tsx`, 다운로드/내보내기 필터 포함)
 - **그림체로 저장** (`components/common/save-as-style-dialog.tsx`, 순수 `src/lib/save-as-bundle.ts` + 테스트, 서버 `createStyleFromImage` in `functions/styles.ts` / 텍스트는 `createBundleFromImage`): 진입 = `/metadata` 헤더, 이미지 상세 오버레이, `/gallery/$imageId` 헤더(`data-save-as-style="open"`). 대화상자: 이름(자동 포커스, 중복은 인라인 오류 + Save 비활성) · 프롬프트(이미지 일반 프롬프트, 캐릭터 제외) · 네거티브 · 엔진 표시(그림체 엔진 = 이미지 엔진, `data-save-style-engine`) · 설정 체크 목록(값 있는 것만, 기본 모두 체크; ComfyUI 이미지의 sampler/scheduler는 `comfySampler`/`comfyScheduler`로 — 갤러리는 metadata `engine`, /metadata 업로드는 `87studio` 청크의 `engine`·`parameters`) · 로라 체크 목록(ComfyUI 이미지, 캐릭터 출처 제외, 켠 키워드 함께) · "텍스트 번들로 저장" 스위치(프롬프트만 → 텍스트 번들). 값 출처: 갤러리 = `generated_images.metadata`(`draftFromStoredMetadata`), /metadata = 파서 결과(`draftFromNaiMetadata`). 저장 후 토스트 "Open style" → `/styles?style=<id>`. 갤러리 이미지는 `thumbnail_image_id` + `image_styles`, 업로드 이미지는 장변 512px webp `data/style-previews/<id>.webp`(`preview-image.ts`; 실패 시 미리보기 없이 생성, 로그)
-- **이전** (마이그레이션 0026 = 테이블/컬럼만, 텍스트 이전은 앱 코드): `src/server/db/index.ts`가 DB init 직후(큐 복구보다 먼저) `runStyleMigration` 1회 — 설정 키 `styles_migrated`(요약 JSON `{styles, projects, scenes, lostLoraRefs, seen}`)가 없을 때만, 한 트랜잭션(실패 = 롤백 + 에러 로그, 다음 시작에 재시도, 그동안 그림체 번들은 번들로 동작). 그림체 번들 → `styles`(같은 이름, 미리보기 파일 복사), `image_bundles` → `image_styles`, `planStyleMigration`(`src/lib/style-migration.ts`): 씬마다 일반 프롬프트를 플레이스홀더 값까지 펼친 텍스트 순서의 첫 후보(그림체 참조 → single, "모든 옵션 줄이 그림체 참조 하나"인 와일드카드 → multi, pick = 참조의 유효 모드; 고정 옵션은 그 그림체 single) → 프로젝트 = 최빈값(동률 = 첫 씬), 다른 씬은 씬 값. 채택된 참조는 제거(쉼표 정리), 나머지 위치(네거티브·캐릭터·씬 오버라이드·템플릿 씬·텍스트 번들·섞인 와일드카드 줄·파츠 조각/의상 변수)는 그림체 프롬프트 글로 치환(로라 있는 그림체면 `lostLoraRefs` +1). 그 뒤 그림체 번들 삭제, 대응표 `styles_migration_record`(`{styles: {번들이름 → {styleId, prompt}}, wildcards: {…}}`) 저장. 이전은 조용히 진행(안내 대화상자 없음; 요약 JSON의 `seen`은 옛 값으로 남아 있지만 읽지 않음)
-  - Quick 로컬 상태: `/generate` 첫 로드에 서버 대응표(`getStyleMigrationRecord`)로 `migrateQuickState` 1회(첫 후보 → `parameters.style`, 나머지 글 치환), 표시 키 localStorage `87studio-quick-styles-migrated`(대응표가 아직 없으면 다음 로드에 재시도)
 - 선택자(스모크): 목록 `data-style-item`, 상세 `data-style-detail`, `data-style-name(-error)`, `data-style-menu`/`-duplicate`/`-delete`, `data-style-usage`, `data-style-image`/`data-style-set-thumb`, Params `data-style-section` · `data-style-choice` · `data-style-select`/`data-style-option` · `data-style-chip`/`data-style-add`/`data-style-picker` · `data-style-pick`, 엔진 `data-style-engine="nai|comfyui"`(Segmented `[data-segment]`) · 확인 `data-style-engine-confirm` · 지울 항목 `data-style-engine-loss="sampler|loras"` · ＋ New `data-new-style` → `data-new-style-popover` · `data-new-style-engine="nai|comfyui"` · 목록 배지 `data-style-engine-badge`, 다른 엔진 `data-style-other-engine`(Select·칩) · `data-style-other-engine-note`, Params 그림체 로라 `data-style-loras` · `data-style-loras-group` · `data-style-loras-source`, 그림체 설정 샘플러 `data-style-sampler`/`data-style-scheduler`(보이는 엔진의 한 줄) · 안내 `data-style-comfy-no-samplers`, 씬 `data-scene-style="follow|scene"` · `data-scene-style-change`/`-popover`/`-own`/`-reset`, 일괄 `data-bulk-style-item`/`data-bulk-style`/`data-bulk-style-apply`, 저장 `data-save-as-style="open|dialog"`/`data-save-as-text`, 갤러리 `data-filter-option="style"`/`data-style-filter-option`/`data-filter-chip="style"`, 상세 `data-image-style`
-- 테스트: `src/lib/__tests__/{styles,style-bundles,style-migration}.test.ts`, `src/server/services/__tests__/style-migration-runner.test.ts`(0030 채움 포함).
-- **0030 채움**: 로라가 있거나 `comfySampler`/`comfyScheduler`(빈 문자열 제외)가 있는 그림체 = `comfyui`, 나머지 = `nai`, 그 뒤 다른 엔진의 샘플러 키 삭제. 옛 그림체 번들 이전(`runStyleMigration`)도 같은 규칙(`inferStyleEngine`). 스모크 `scripts/smoke/styles.mjs`(위 스모크 목록)
+- 테스트: `src/lib/__tests__/{styles,style-bundles}.test.ts`.
+- **0030 채움**: 로라가 있거나 `comfySampler`/`comfyScheduler`(빈 문자열 제외)가 있는 그림체 = `comfyui`, 나머지 = `nai`, 그 뒤 다른 엔진의 샘플러 키 삭제. 스모크 `scripts/smoke/styles.mjs`(위 스모크 목록)
+- **0031** (`0031_remove_legacy.sql`, 옛 형식 정리): `prompt_bundles`의 `negative`·`style_params`·`loras` 컬럼 삭제, 남은 `kind='style'` 번들 → `text`, 설정 키 `styles_migrated`·`styles_migration_record`·`migration_001_syntax_v1` 삭제, 이미지 metadata `style: {bundle}` → `{name}`(id 없음 = 링크 없는 글), 의상 목록의 숫자 id → `{id}` 엔트리. 앱에는 옛 job(`styleSlots`·숫자 `@{sl:N}`·`optionStyles`)·옛 그림체 번들 이전·옛 URL `/workspace/$projectId/scenes/$sceneId`를 읽는 코드가 없음
 
 ### Reference Image (참조 이미지)
 
@@ -617,7 +611,6 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 - Ctrl/Cmd+K: 씬 팔레트 (이름·팩 검색, Enter로 선택; 프롬프트 에디터 안에서도 동작, 다른 다이얼로그가 열려 있으면 무시)
 - 모바일: Result 패널 상단 "Scenes ▾ {현재 씬}" → 하단 Sheet에 전체 레일(선택 시 닫힘, 헤더에서 보드 진입)
 - 우측: 프로젝트 히스토리 (클릭 → 이미지 상세 오버레이), 갤러리 링크
-- 기존 `/workspace/$projectId/scenes/$sceneId`는 `?scene=`로 리다이렉트
 - 이미지 비교 (같은 씬 이미지 나란히 비교)
 - 씬 팩 변환 (프로젝트 씬 → 글로벌 템플릿)
 - SD Studio JSON 임포트
@@ -936,13 +929,10 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 | id                 | integer (PK, autoincrement) |                   |
 | name               | text (NOT NULL, UNIQUE)     |                   |
 | description        | text                        |                   |
-| kind               | text (NOT NULL, DEFAULT 'text') | 'text' | 'wildcard' (마이그레이션 0021; 옛 'style'은 0026 이후 그림체로 이전) |
-| negative           | text (NOT NULL, DEFAULT '') | 옛 그림체 번들 네거티브 (0023, 이전 후 읽지 않음) |
-| style_params       | text                        | 옛 그림체 번들 설정 (이전 후 읽지 않음) |
-| preview_path       | text                        | 옛 그림체 번들 미리보기 (이전 시 `data/style-previews/`로 복사) |
+| kind               | text (NOT NULL, DEFAULT 'text') | 'text' | 'wildcard' (마이그레이션 0021) |
+| preview_path       | text                        | "텍스트 번들로 저장" 업로드 미리보기 `data/bundle-previews/<id>.webp` |
 | wildcard_mode      | text (NOT NULL, DEFAULT 'random') | 와일드카드 기본 모드 'random' / 'sequential' |
 | content            | text (NOT NULL, DEFAULT '') | 번들 프롬프트     |
-| loras              | text (NOT NULL, DEFAULT '[]') | JSON LoraEntry[] (옛 그림체 번들 로라; 0025, 이전 후 읽지 않음) |
 | thumbnail_image_id | integer                     | 대표 썸네일       |
 | created_at         | text                        |                   |
 | updated_at         | text                        |                   |
@@ -1058,7 +1048,7 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 | lora_name | text (NOT NULL)                          | 복합 PK, 인덱스 (갤러리 `?lora=`) |
 | strength  | real (NOT NULL)                          | 실제 적용 강도               |
 
-- ComfyUI 이미지만 기록. 그 외 0025 컬럼: `library_characters.loras`(라이브러리 캐릭터 로라), 위 표의 `characters.loras`·`scenes.loras`·`project_scenes.loras`/`lora_off`·`prompt_bundles.loras`. 프로젝트·Quick 로라는 컬럼 없이 `parameters.loras`
+- ComfyUI 이미지만 기록. 그 외 0025 컬럼: `library_characters.loras`(라이브러리 캐릭터 로라), 위 표의 `characters.loras`·`scenes.loras`·`project_scenes.loras`/`lora_off`. 프로젝트·Quick 로라는 컬럼 없이 `parameters.loras`
 
 ### styles (마이그레이션 0026, engine 0030)
 
@@ -1089,7 +1079,7 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 
 | 컬럼       | 타입            | 설명                                            |
 | ---------- | --------------- | ----------------------------------------------- |
-| key        | text (PK)       | 설정 키 (예: 'nai_api_key', 'generation_delay', 'generation_delay_jitter', 'comfy_dir', 'comfy_url', 'comfy_samplers_cache', 'styles_migrated', 'styles_migration_record') |
+| key        | text (PK)       | 설정 키 (예: 'nai_api_key', 'generation_delay', 'generation_delay_jitter', 'comfy_dir', 'comfy_url', 'comfy_samplers_cache') |
 | value      | text (NOT NULL) | 설정 값                                         |
 | updated_at | text            |                                                 |
 
@@ -1144,13 +1134,13 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 
 ## ComfyUI 로라 (LoRA)
 
-- 스펙: `docs/superpowers/specs/2026-12-20-comfy-loras-design.md`, 계획 `docs/superpowers/plans/2026-12-20-comfy-loras.md` (gitignored). **ComfyUI 엔진에서만 적용**, NovelAI(또는 `engine` 없음)이면 요청·metadata·파일은 이전과 같음(로라·트리거 없음, `@{sl:N}` 마커만 제거)
+- 스펙: `docs/superpowers/specs/2026-12-20-comfy-loras-design.md`, 계획 `docs/superpowers/plans/2026-12-20-comfy-loras.md` (gitignored). **ComfyUI 엔진에서만 적용**, NovelAI(또는 `engine` 없음)이면 요청·metadata·파일은 이전과 같음(로라·트리거 없음, `@{sl:s<id>}` 마커만 제거)
 - **로라 줄** (모든 위치 공통 `LoraEntry = {name, strength(-2~2, 소수 2자리), triggers(켠 키워드, 로라 정보의 키워드 순서)}`, `src/lib/loras.ts`): 공용 `LoraListEditor`(헤더 ＋ 로라 추가 = Popover+Command(폴더 그룹·썸네일·키워드), 줄 = 썸네일·이름·강도 Popover(숫자+슬라이더)·⋯(위/아래·정보 열기·삭제), 키워드 칩: 켠 것 = primary 소프트, 로라 정보에서 지운 켠 키워드는 흐린 "목록에 없음"(누르면 끔), `getLoraNames`가 목록을 알 때 없는 이름은 "파일 없음" 칩(모르면 경고 안 함)). 새 줄 = 기본 강도 + `defaultOn` 키워드 켬. 엔진 NovelAI면 섹션 흐림 + "ComfyUI 엔진에서만 적용돼요"(편집 가능)
-- **위치**: 프로젝트(Params "프로젝트 로라", `parameters.loras`; Quick은 로컬 상태 parameters) · 캐릭터(Chars 탭 "캐릭터 로라" `characters.loras`, 라이브러리 연결 캐릭터는 `library_characters.loras` 읽기 전용 + "라이브러리에서 편집" → `/characters` 상세의 로라 칸; Quick 로컬 캐릭터도 같음) · 씬(SceneView "로라" 접이식 섹션 — 기본 접힘, localStorage `87studio-scene-loras-open:<projectId>`; 프로젝트 로라 흐린 목록 + 줄마다 "이 씬에서 끄기"(`lora_off`) + "이 씬 전용" `project_scenes.loras`; 선택 헤더 ⋯ "로라…" 일괄 `bulkSetSceneLoras`(추가·제거·프로젝트 로라 켬/끔, 한 트랜잭션)) · 씬 템플릿(Editor 키 목록 아래 접이식 "씬 로라" `scenes.loras`, 800ms 자동 저장/flush, 적용 시 `project_scenes.loras`로 복사, 변환은 반대) · 그림체(`/styles` 상세 접이식 "로라" `styles.loras`, ComfyUI 그림체만; 옛 `prompt_bundles.loras`는 이전 시 복사; Params에 고른 그림체의 로라를 읽기 전용으로 표시). 복제/복사(씬 복제·"현재 씬 값 복사"·캐릭터/프로젝트 복제·라이브러리 복제/분리)도 함께 복사, `lora_off`는 템플릿 제외
-- **합치기** (이미지마다, `applyLorasToImage`/`mergeLoras`, 와일드카드 pick 뒤 생성 루프): 순서 = 프로젝트(씬에서 끈 것 제외) → 등장 캐릭터(Chars 순서, Off·Replace 제외) → 씬 → 그림체(이미지에 뽑힌 그림체 하나). 같은 이름은 처음 자리에 한 번, 강도 우선순위 씬 > 캐릭터 > 그림체 > 프로젝트. 로라가 있는 그림체는 일반 프롬프트 맨 앞에 `@{sl:s<styleId>}` 마커를 남겨 그 그림체의 로라만 들어감(옛 job의 그림체 번들 `@{sl:<bundleId>}` 마커도 그대로 처리)
+- **위치**: 프로젝트(Params "프로젝트 로라", `parameters.loras`; Quick은 로컬 상태 parameters) · 캐릭터(Chars 탭 "캐릭터 로라" `characters.loras`, 라이브러리 연결 캐릭터는 `library_characters.loras` 읽기 전용 + "라이브러리에서 편집" → `/characters` 상세의 로라 칸; Quick 로컬 캐릭터도 같음) · 씬(SceneView "로라" 접이식 섹션 — 기본 접힘, localStorage `87studio-scene-loras-open:<projectId>`; 프로젝트 로라 흐린 목록 + 줄마다 "이 씬에서 끄기"(`lora_off`) + "이 씬 전용" `project_scenes.loras`; 선택 헤더 ⋯ "로라…" 일괄 `bulkSetSceneLoras`(추가·제거·프로젝트 로라 켬/끔, 한 트랜잭션)) · 씬 템플릿(Editor 키 목록 아래 접이식 "씬 로라" `scenes.loras`, 800ms 자동 저장/flush, 적용 시 `project_scenes.loras`로 복사, 변환은 반대) · 그림체(`/styles` 상세 접이식 "로라" `styles.loras`, ComfyUI 그림체만; Params에 고른 그림체의 로라를 읽기 전용으로 표시). 복제/복사(씬 복제·"현재 씬 값 복사"·캐릭터/프로젝트 복제·라이브러리 복제/분리)도 함께 복사, `lora_off`는 템플릿 제외
+- **합치기** (이미지마다, `applyLorasToImage`/`mergeLoras`, 와일드카드 pick 뒤 생성 루프): 순서 = 프로젝트(씬에서 끈 것 제외) → 등장 캐릭터(Chars 순서, Off·Replace 제외) → 씬 → 그림체(이미지에 뽑힌 그림체 하나). 같은 이름은 처음 자리에 한 번, 강도 우선순위 씬 > 캐릭터 > 그림체 > 프로젝트. 로라가 있는 그림체는 일반 프롬프트 맨 앞에 `@{sl:s<styleId>}` 마커를 남겨 그 그림체의 로라만 들어감
 - **트리거 자리**: 프로젝트·씬 키워드 → 일반 프롬프트 맨 앞(프로젝트, 씬 순), 캐릭터 → 그 캐릭터 프롬프트 맨 앞, 그림체 → 마커 자리 = 씬 키워드 뒤(`키워드, 그림체 프롬프트, 일반 프롬프트`). 같은 프롬프트에 이미 있는 키워드는 건너뜀(trim + 소문자 비교)
 - **전송**: `buildRunPrompt`가 스냅샷 api의 모든 `Studio87Lora` 노드 `inputs.loras`(링크가 아니면)를 `JSON.stringify([{name, strength}])`로. 87 LoRA 노드가 없는 워크플로는 `WorkflowCheck.hasLoraNode = false` → 로라가 있으면 Params에 노란 경고 "이 워크플로엔 87 LoRA 노드가 없어 로라가 적용되지 않아요"(Generate는 막지 않음; 프로젝트·씬·등장 캐릭터(라이브러리 연결 포함)·Params에서 고른 그림체 로라를 모두 셈). 실행 시 스냅샷 api에 `Studio87Lora`가 없으면(`apiHasLoraNode`) NAI처럼 처리: 마커만 제거, 키워드·로라·`image_loras`·`<lora:…>` 없음 + 경고 로그. 실행 오류 `LoRA not found: x` → "로라 'x'를 ComfyUI에서 찾을 수 없어요"
-- **기록**: metadata `loras`, `image_loras` 행, PNG 파일에 iTXt(UTF-8, 압축 없음) `parameters`(A1111 형식: 프롬프트 + 캐릭터 프롬프트, ` <lora:표시이름:강도>`…, `Negative prompt:`, Steps/Sampler/Schedule type/CFG scale/Seed/Size/Workflow) + `87studio`(metadata JSON) — `addPngTextChunks`(실패 시 원본 저장 + 경고 로그). `/metadata` 인스펙터는 `87studio` 청크가 있으면 그 `prompts`(87 문법, 캐릭터 분리·이름)를 프롬프트 출처로 씀(`applyStudio87Prompts` — 표시·프로젝트 생성·Quick 가져오기·그림체로 저장 공통) + 엔진·워크플로·로라 표시, A1111 경로는 `<lora:…>` 제거(`stripA1111LoraTags`). 와일드카드 pick·옵션(metadata `wildcards`, `prompts.wildcards`)에는 `@{sl:N}` 마커를 남기지 않음(`stripPickMarkers`/`stripWildcardOptionMarkers`). 이미지 상세 "로라" 목록(이름 → /loras, 강도, 출처 배지 프로젝트/씬/캐릭터 이름/그림체 이름, 켠 키워드) + "ComfyUI로 보낸 프롬프트" 접이식. 그림체로 저장(ComfyUI 이미지): 캐릭터 출처를 뺀 로라 체크 목록(기본 체크, 켠 키워드 함께) → 그림체 `loras`. 갤러리 `?lora=<name>`(칩 + ＋ Filter "로라"; 다운로드/내보내기 필터 포함)
+- **기록**: metadata `loras`, `image_loras` 행, PNG 파일에 iTXt(UTF-8, 압축 없음) `parameters`(A1111 형식: 프롬프트 + 캐릭터 프롬프트, ` <lora:표시이름:강도>`…, `Negative prompt:`, Steps/Sampler/Schedule type/CFG scale/Seed/Size/Workflow) + `87studio`(metadata JSON) — `addPngTextChunks`(실패 시 원본 저장 + 경고 로그). `/metadata` 인스펙터는 `87studio` 청크가 있으면 그 `prompts`(87 문법, 캐릭터 분리·이름)를 프롬프트 출처로 씀(`applyStudio87Prompts` — 표시·프로젝트 생성·Quick 가져오기·그림체로 저장 공통) + 엔진·워크플로·로라 표시, A1111 경로는 `<lora:…>` 제거(`stripA1111LoraTags`). 이미지 상세 "로라" 목록(이름 → /loras, 강도, 출처 배지 프로젝트/씬/캐릭터 이름/그림체 이름, 켠 키워드) + "ComfyUI로 보낸 프롬프트" 접이식. 그림체로 저장(ComfyUI 이미지): 캐릭터 출처를 뺀 로라 체크 목록(기본 체크, 켠 키워드 함께) → 그림체 `loras`. 갤러리 `?lora=<name>`(칩 + ＋ Filter "로라"; 다운로드/내보내기 필터 포함)
 - **로라 목록 `/loras`** (사이드바 Library, MasterDetail, `?lora=`): 이름 목록 = ComfyUI 연결 시 `object_info.LoraLoader.lora_name`, 아니면 `<comfy_dir>/models/loras` 재귀 스캔(`.safetensors .ckpt .pt .bin .pth .sft`, 안내 한 줄), 폴더도 없으면 설정 안내. DB 행만 있고 목록에 없으면 "파일 없음"(정보 유지). 처음 보는 파일은 safetensors 헤더만 읽어(8바이트 길이 + JSON, 상한 64MB) 행 생성: `modelspec.trigger_phrase` → 기본 켬, 없으면 `ss_tag_frequency` 상위 20(빈도순, 꺼짐). 상세: 키워드(누르면 기본 켬 토글, 드래그 순서, 추가(`source: 'user'`)·삭제, "파일에서 다시 읽기" = user 키워드 유지), 기본 강도, 메모, 이 로라를 쓴 이미지(핀 = 썸네일 지정, "갤러리에서 보기"). 썸네일 = 지정 이미지 → 헤더 `modelspec.thumbnail` → 같은 폴더 `<base>.preview.png|.png|.jpg|.jpeg|.webp`, 파일 썸네일은 장변 256 webp로 `data/lora-thumbs/<sha1(name)>.webp` 캐시(`/api/lora-thumbs/`)
 - 선택자(스모크): 줄 `data-lora-row`, 칩 `data-lora-trigger` + `data-on`, 섹션 `data-lora-section="project|character|scene|style|template"`, ＋ `data-lora-add` / 옵션 `data-lora-option`, 강도 `data-lora-strength(-input)`, 씬 끄기 `data-lora-off`, 목록 `data-lora-item`, 상세 `data-lora-detail`/`data-lora-keyword`+`data-default-on`, 생성 정보 `data-image-lora`/`data-lora-from`, 그림체로 저장 `data-save-lora`, 경고 `data-comfy-no-lora-node`
 - 테스트: `src/lib/__tests__/{loras,png-text,lora-meta}.test.ts`, `comfy-run`/`comfy-workflow-check`/`nai-metadata` 케이스, `src/server/services/__tests__/lora-library.test.ts`. 스모크 `scripts/smoke/loras.mjs`(comfy.mjs와 같은 준비: NAI_MOCK 서버 + fake-comfy; 같은 데이터로 재실행 가능)

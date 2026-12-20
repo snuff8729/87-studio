@@ -255,9 +255,8 @@ export function ImageGenerationInfo({
 }
 
 /**
- * "Style: name" of the image (`metadata.style`). New images link to the
- * style (`{id, name}`); older ones only carry the style bundle name
- * (`{bundle}`), shown as plain text.
+ * "Style: name" of the image (`metadata.style` `{id, name}`), linking to the
+ * style (plain text once the style is deleted).
  */
 function ImageStyleLine({ meta }: { meta: any }) {
   const { t } = useTranslation()
@@ -265,12 +264,7 @@ function ImageStyleLine({ meta }: { meta: any }) {
   const s = meta?.style
   if (!s || typeof s !== 'object') return null
   const id = typeof s.id === 'number' ? s.id : null
-  const name =
-    typeof s.name === 'string'
-      ? s.name
-      : typeof s.bundle === 'string'
-        ? s.bundle
-        : ''
+  const name = typeof s.name === 'string' ? s.name : ''
   if (!name) return null
   // a deleted style → plain text (once the style list has loaded)
   const deleted =
@@ -506,11 +500,6 @@ function StoredFallback({ detail }: { detail: DetailLike }) {
           {meta.parameters.steps && (
             <p>
               {t('imageDetail.steps')}: {meta.parameters.steps}
-            </p>
-          )}
-          {meta.parameters.cfg_scale && (
-            <p>
-              {t('imageDetail.cfg')}: {meta.parameters.cfg_scale}
             </p>
           )}
           {meta.parameters.sampler && (

@@ -510,20 +510,25 @@ describe('nested areas + fragment areas', () => {
 })
 
 describe('outfit entries + variables', () => {
-  it('parses legacy number[] and entries tolerantly', () => {
-    expect(parseOutfitEntries('[1,2]')).toEqual([{ id: 1 }, { id: 2 }])
+  it('parses entries, dropping invalid items', () => {
+    expect(parseOutfitEntries('[1,2]')).toEqual([])
+    expect(parseOutfitEntries('[{"id":1},{"id":2}]')).toEqual([
+      { id: 1 },
+      { id: 2 },
+    ])
     expect(
       parseOutfitEntries([
         { id: 3, vars: { color: 'red', x: '' } },
         4,
         'z',
         {},
+        { id: 4 },
       ]),
     ).toEqual([{ id: 3, vars: { color: 'red' } }, { id: 4 }])
     expect(parseOutfitEntries('bad')).toEqual([])
-    expect(stringifyOutfitEntries([1, { id: 2, vars: { a: 'b' } }])).toBe(
-      '[{"id":1},{"id":2,"vars":{"a":"b"}}]',
-    )
+    expect(
+      stringifyOutfitEntries([{ id: 1 }, { id: 2, vars: { a: 'b' } }]),
+    ).toBe('[{"id":1},{"id":2,"vars":{"a":"b"}}]')
   })
 
   it('parseVariables trims, dedupes, defaults to empty string', () => {

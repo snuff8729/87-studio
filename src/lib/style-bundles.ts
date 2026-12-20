@@ -1,14 +1,8 @@
 /**
- * Style bundles (kind 'style'): a prompt + negative prompt + generation
- * settings. Pure logic shared by synthesis, the generation loop and the UI.
- *
- * A style reference works like a text bundle (its prompt is inlined). Only
- * styles in the *general* prompt become "the image's style": their negative
- * is appended to the negative prompt and their settings are applied to the
- * parameters (per item, see `StyleFollow`).
+ * Style (그림체) settings: params, the negative and the followed settings an
+ * image's style applies (per item, see `StyleFollow`). Pure logic shared by
+ * synthesis, the generation loop and the UI (the choice is in `@/lib/styles`).
  */
-import type { BundleDef, WildcardEntry } from '@/lib/wildcard'
-import { replaceBundleRefs } from '@/lib/wildcard'
 
 export interface StyleParams {
   width?: number
@@ -55,7 +49,7 @@ export function paramsForEngine(
 }
 
 export interface StyleInfo {
-  bundleId: number
+  id: number
   name: string
   negative: string
   params: StyleParams
@@ -79,11 +73,6 @@ export function normalizeStyleFollow(value: unknown): StyleFollow {
     STYLE_FOLLOW_KEYS.map((k) => [k, v[k] !== false]),
   ) as StyleFollow
 }
-
-/** A style in the general prompt, in text order */
-export type StyleSlot =
-  | { kind: 'static'; style: StyleInfo }
-  | { kind: 'wildcard'; wildcardId: number }
 
 const SAMPLER_LABELS: Record<string, string> = {
   k_euler_ancestral: 'Euler a',
@@ -141,25 +130,6 @@ export function parseStyleParams(json: string | null | undefined): StyleParams {
   } catch {
     return {}
   }
-}
-
-/** The image's style: first slot (text order) that yields a style */
-export function pickImageStyle(
-  slots: ReadonlyArray<StyleSlot>,
-  wildcards: ReadonlyArray<WildcardEntry>,
-  picks: ReadonlyArray<{ id: number; index: number }>,
-): StyleInfo | null {
-  for (const slot of slots) {
-    if (slot.kind === 'static') return slot.style
-    const entry = wildcards.find((w) => w.id === slot.wildcardId)
-    const pick = picks.find((p) => p.id === slot.wildcardId)
-    if (!entry || !pick) continue
-    // A fixed wildcard holds just the chosen option
-    const idx = entry.mode === 'fixed' ? 0 : pick.index
-    const style = idx >= 0 ? entry.optionStyles?.[idx] : null
-    if (style) return style
-  }
-  return null
 }
 
 export interface AppliedStyle {
@@ -293,26 +263,4 @@ export function styleItemValue(
     case 'sampler':
       return samplerText(params, engine) || undefined
   }
-}
-
-export function toStyleInfo(bundle: BundleDef): StyleInfo {
-  return {
-    bundleId: bundle.id,
-    name: bundle.name,
-    negative: bundle.negative ?? '',
-    params: bundle.styleParams ?? {},
-  }
-}
-
-/** First style bundle referenced in a text (null when none) */
-export function firstStyleIn(
-  text: string,
-  lookup: (name: string) => BundleDef | undefined,
-): StyleInfo | null {
-  let found: StyleInfo | null = null
-  replaceBundleRefs(text, lookup, (ref) => {
-    if (!found && ref.bundle.kind === 'style') found = toStyleInfo(ref.bundle)
-    return ''
-  })
-  return found
 }
