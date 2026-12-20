@@ -5,6 +5,7 @@
  */
 import { GALLERY_WRITE_TOOLS } from './write-gallery'
 import { LIBRARY_TEXT_WRITE_TOOLS } from './write-library-text'
+import { PARTS_WRITE_TOOLS } from './write-parts'
 import { PROJECT_WRITE_TOOLS } from './write-project'
 import { QUICK_WRITE_TOOLS } from './write-quick'
 import { SCENE_WRITE_TOOLS } from './write-scenes'
@@ -16,4 +17,5 @@ export const WRITE_TOOLS: Array<WriteTool> = [
   ...LIBRARY_TEXT_WRITE_TOOLS,
   ...GALLERY_WRITE_TOOLS,
   ...QUICK_WRITE_TOOLS,
+  ...PARTS_WRITE_TOOLS,
 ]
