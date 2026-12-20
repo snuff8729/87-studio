@@ -31,11 +31,11 @@ export const AGENT_LIST_KEY = '87studio-agent-list'
 export interface AgentDraft {
   text: string
   attachments: Array<Attachment>
-  /** The user removed the auto screen chip for this message */
-  screenOff: boolean
+  /** Current-screen chip: auto = follow the setting, on = added via 📎, off = removed (✕) */
+  screen: 'auto' | 'on' | 'off'
 }
 
-const EMPTY_DRAFT: AgentDraft = { text: '', attachments: [], screenOff: false }
+const EMPTY_DRAFT: AgentDraft = { text: '', attachments: [], screen: 'auto' }
 
 interface AgentContextValue {
   open: boolean
