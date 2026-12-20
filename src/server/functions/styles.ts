@@ -168,34 +168,7 @@ export const updateStyle = createServerFn({ method: 'POST' })
 
 export const duplicateStyle = createServerFn({ method: 'POST' })
   .inputValidator((data: { id: number }) => data)
-  .handler(async ({ data }) => {
-    const src = db.select().from(styles).where(eq(styles.id, data.id)).get()
-    if (!src) throw new Error('STYLE_NOT_FOUND')
-    const taken = new Set(
-      db
-        .select({ name: styles.name })
-        .from(styles)
-        .all()
-        .map((r) => r.name),
-    )
-    let name = `${src.name} (Copy)`
-    for (let n = 2; taken.has(name); n++) name = `${src.name} (Copy ${n})`
-    const r = db
-      .insert(styles)
-      .values({
-        name,
-        prompt: src.prompt,
-        negative: src.negative,
-        params: src.params,
-        loras: src.loras,
-        engine: src.engine,
-        sortOrder: src.sortOrder,
-      })
-      .returning()
-      .get()
-    log.info('duplicate', 'Style duplicated', { from: src.id, styleId: r.id })
-    return toRow(r)
-  })
+  .handler(async ({ data }) => styleWrites.duplicateStyle(data))
 
 /**
  * Delete a style: it is removed from every project / scene choice (single →

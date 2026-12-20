@@ -16,6 +16,7 @@ import {
   fieldLabel,
   localeOf,
   objArg,
+  optInt,
   optName,
   optText,
   reqName,
@@ -152,7 +153,7 @@ const STYLE_SCHEMA = {
 
 const quickUpdate = defineWriteTool({
   name: 'quick_update',
-  description: `Change Quick Generate (/generate) values in the user's open app tab: generalPrompt / negativePrompt (REPLACE the text), parameters {set, unset} (keys: ${PARAMETER_KEYS.filter((k) => k !== 'style').join(', ')}), style (style choice by name), globalAxes {axisName: valueName} (e.g. {"View": "Back"}). Needs an open app tab.`,
+  description: `Change Quick Generate (/generate) values in the user's open app tab: generalPrompt / negativePrompt (REPLACE the text), parameters {set, unset} (keys: ${PARAMETER_KEYS.filter((k) => k !== 'style').join(', ')}), style (style choice by name), globalAxes {axisName: valueName} (e.g. {"View": "Back"}), count (how many images Generate makes, 1–100). Needs an open app tab.`,
   parameters: schema({
     generalPrompt: S.str('Full new prompt'),
     negativePrompt: S.str('Full new negative'),
@@ -165,6 +166,7 @@ const quickUpdate = defineWriteTool({
     },
     style: STYLE_SCHEMA,
     globalAxes: S.textMap('global axis name → value name'),
+    count: S.int('Number of images Generate makes (1–100)'),
   }),
   grade: 'write',
   planKind: 'quick',
@@ -202,6 +204,12 @@ const quickUpdate = defineWriteTool({
     if (st) action.style = styleChoiceArg(st)
     const axes = textMap(o, 'globalAxes')
     if (Object.keys(axes).length) action.globalAxisValues = globalAxisIds(axes)
+    const count = optInt(o, 'count')
+    if (count !== undefined) {
+      if (count < 1 || count > 100)
+        throw new ToolError('"count" must be 1–100')
+      action.count = count
+    }
     const fields: QuickFields = {
       ...(set.generalPrompt !== undefined && { generalPrompt: true }),
       ...(set.negativePrompt !== undefined && { negativePrompt: true }),
@@ -213,10 +221,11 @@ const quickUpdate = defineWriteTool({
         ],
       }),
       ...(action.globalAxisValues && { globalAxisValues: true }),
+      ...(action.count !== undefined && { count: true }),
     }
     if (Object.keys(fields).length === 0)
       throw new ToolError(
-        'Nothing to change: pass generalPrompt, negativePrompt, parameters, style or globalAxes',
+        'Nothing to change: pass generalPrompt, negativePrompt, parameters, style, globalAxes or count',
       )
     const cur = await readQuick(fields)
     const entries: Array<DiffEntry> = []
@@ -252,6 +261,12 @@ const quickUpdate = defineWriteTool({
         after: Object.entries(axes)
           .map(([a, v]) => `${a}: ${v}`)
           .join(', '),
+      })
+    if (action.count !== undefined)
+      entries.push({
+        label: fieldLabel(l, 'count'),
+        before: cellText(cur.count),
+        after: String(action.count),
       })
     const summary = entries.map((e) => e.label).join(', ')
     return {

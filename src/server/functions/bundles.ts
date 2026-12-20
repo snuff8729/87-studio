@@ -267,16 +267,7 @@ export const deleteBundle = createServerFn({ method: 'POST' })
 
 export const setBundleThumbnail = createServerFn({ method: 'POST' })
   .inputValidator((data: { bundleId: number; imageId: number }) => data)
-  .handler(async ({ data }) => {
-    db.update(promptBundles)
-      .set({
-        thumbnailImageId: data.imageId,
-        updatedAt: new Date().toISOString(),
-      })
-      .where(eq(promptBundles.id, data.bundleId))
-      .run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => bundleWrites.setBundleThumbnail(data))
 
 export const listBundleImages = createServerFn({ method: 'GET' })
   .inputValidator(

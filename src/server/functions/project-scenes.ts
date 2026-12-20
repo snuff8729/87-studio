@@ -49,14 +49,7 @@ export const updateProjectScene = createServerFn({ method: 'POST' })
       thumbnailImageId?: number | null
     }) => data,
   )
-  .handler(async ({ data }) => {
-    const { id, ...updates } = data
-    db.update(projectScenes)
-      .set({ ...updates, updatedAt: new Date().toISOString() })
-      .where(eq(projectScenes.id, id))
-      .run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => sceneWrites.updateProjectScene(data))
 
 export const getCharacterOverrides = createServerFn({ method: 'GET' })
   .inputValidator((projectSceneId: number) => projectSceneId)

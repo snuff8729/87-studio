@@ -66,6 +66,8 @@ export function bundleSnapshot(id: number): Snap | null {
     content: b.content,
     kind: b.kind,
     wildcardMode: b.wildcardMode,
+    tags: bundleTagNames(id),
+    thumbnailImageId: b.thumbnailImageId ?? null,
   }
 }
 
@@ -78,6 +80,15 @@ export function bundleTagNames(id: number): Array<string> {
     .all()
     .map((r) => r.name)
     .sort()
+}
+
+/** A gallery image still exists (thumbnails / links to put back). */
+export function imageExists(id: number): boolean {
+  return !!db
+    .select({ id: generatedImages.id })
+    .from(generatedImages)
+    .where(eq(generatedImages.id, id))
+    .get()
 }
 
 export function bundleImageCount(id: number): number {
@@ -182,6 +193,16 @@ async function restoreBundle(id: number, b: Obj): Promise<void> {
     }),
     ...('kind' in b && { kind: b.kind as 'text' | 'wildcard' }),
   })
+  if ('tags' in b && Array.isArray(b.tags))
+    await bundleWrites.setBundleTags({
+      bundleId: id,
+      tagNames: b.tags as Array<string>,
+    })
+  if ('thumbnailImageId' in b)
+    await bundleWrites.setBundleThumbnail({
+      bundleId: id,
+      imageId: (b.thumbnailImageId ?? null) as number | null,
+    })
 }
 
 async function recreateBundle(before: Obj): Promise<string> {
@@ -203,6 +224,11 @@ async function recreateBundle(before: Obj): Promise<string> {
   })
   if (tagNames.length)
     await bundleWrites.setBundleTags({ bundleId: created.id, tagNames })
+  if (row.thumbnailImageId !== null && imageExists(row.thumbnailImageId))
+    await bundleWrites.setBundleThumbnail({
+      bundleId: created.id,
+      imageId: row.thumbnailImageId,
+    })
   return String(created.id)
 }
 
@@ -230,6 +256,7 @@ export function styleSnapshot(id: number): Snap | null {
     negative: s.negative,
     ...flat('params', parseStyleParams(s.params) as Obj),
     loras: toJson(parseLoras(s.loras)),
+    thumbnailImageId: s.thumbnailImageId ?? null,
   }
 }
 
@@ -271,6 +298,9 @@ async function restoreStyle(id: number, b: Obj): Promise<void> {
       ),
     }),
     ...('loras' in b && { loras: parseLoras(JSON.stringify(b.loras ?? [])) }),
+    ...('thumbnailImageId' in b && {
+      thumbnailImageId: (b.thumbnailImageId ?? null) as number | null,
+    }),
   })
 }
 

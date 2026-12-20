@@ -211,6 +211,11 @@ const KINDS = {
   outfitItem: ['Outfit item', '의상'],
   fragment: ['Fragment', '조각'],
   axisValue: ['Axis value', '축 값'],
+  pack: ['Pack', '팩'],
+  reference: ['Reference', '참조 이미지'],
+  bookmark: ['Bookmark', '북마크'],
+  bookmarkImage: ['Bookmark image', '북마크 이미지'],
+  match: ['Match', '대결'],
 } as const
 
 /** `씬 "웃음"` / `Scene "웃음"` */
@@ -249,6 +254,16 @@ const FIELDS: Record<string, [string, string]> = {
   areaIds: ['Areas', '부위'],
   characters: ['Characters', '캐릭터'],
   globalAxisValues: ['Axes', '축'],
+  thumbnailImageId: ['Thumbnail', '썸네일'],
+  index: ['Order', '순서'],
+  sortOrder: ['Order', '순서'],
+  strength: ['Strength', '강도'],
+  informationExtracted: ['Information extracted', '정보 추출량'],
+  fidelity: ['Fidelity', '충실도'],
+  referenceMode: ['Reference mode', '참조 모드'],
+  enabled: ['On', '사용'],
+  result: ['Result', '결과'],
+  count: ['Images', '장수'],
 }
 
 /** Human label of a (possibly flattened) field: `expression`, `Parameters · steps`. */
@@ -415,7 +430,7 @@ export function defineWriteTool(def: {
   name: string
   description: string
   parameters: Record<string, unknown>
-  grade: 'write' | 'delete'
+  grade: 'write' | 'delete' | 'cost'
   planKind: PlanKind
   plan: (args: Obj, ctx: ToolCtx) => Promise<WritePlan>
 }): WriteTool {

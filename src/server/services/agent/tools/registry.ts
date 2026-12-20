@@ -1,5 +1,6 @@
 /** Agent tool registry: read tools, `propose_plan` and the write tools. */
 import { READ_TOOLS } from './read-tools'
+import { MISC_READ_TOOLS } from './read-misc'
 import { PROPOSE_PLAN, PROPOSE_PLAN_TOOL } from './plan-tool'
 import { WRITE_TOOLS } from './write-tools'
 import type { AnyTool } from './write-types'
@@ -22,7 +23,7 @@ export function truncateForLlm(text: string, max = LLM_RESULT_CAP): string {
 
 /** Every tool (whatever the mode). */
 export function getTools(): Array<AnyTool> {
-  return [...READ_TOOLS, PROPOSE_PLAN_TOOL, ...WRITE_TOOLS]
+  return [...READ_TOOLS, ...MISC_READ_TOOLS, PROPOSE_PLAN_TOOL, ...WRITE_TOOLS]
 }
 
 export function findTool(name: string): AnyTool | undefined {

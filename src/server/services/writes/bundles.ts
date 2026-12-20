@@ -150,6 +150,21 @@ export async function updateBundle(data: {
   return { success: true }
 }
 
+/** Thumbnail image of a bundle (null = automatic / none). */
+export async function setBundleThumbnail(data: {
+  bundleId: number
+  imageId: number | null
+}) {
+  db.update(promptBundles)
+    .set({
+      thumbnailImageId: data.imageId,
+      updatedAt: new Date().toISOString(),
+    })
+    .where(eq(promptBundles.id, data.bundleId))
+    .run()
+  return { success: true }
+}
+
 export async function deleteBundle(id: number) {
   log.info('delete', 'Bundle deleted', { bundleId: id })
   const row = db
