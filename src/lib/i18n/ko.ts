@@ -1074,6 +1074,7 @@ const ko: DeepStringify<typeof en> = {
     textDesc: '참조한 자리에 그대로 들어가는 고정 문구예요.',
     styleClear: '비우기 (프로젝트 값 사용)',
     styleCustomSize: '직접 입력',
+    styleComfyFromNai: 'NovelAI 값 · {{value}}',
     descriptionPlaceholder: '설명 (선택)',
     usage: '사용법: @{{{name}}}',
     tags: '태그',

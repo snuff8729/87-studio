@@ -25,7 +25,20 @@ const GROUP_FIELDS: Record<SaveStyleSettingKey, Array<keyof StyleParams>> = {
   steps: ['steps'],
   scale: ['scale'],
   cfgRescale: ['cfgRescale'],
-  sampler: ['sampler', 'scheduler'],
+  sampler: ['sampler', 'scheduler', 'comfySampler', 'comfyScheduler'],
+}
+
+/**
+ * A ComfyUI image's sampler / scheduler are ComfyUI names: keep them as the
+ * style's ComfyUI values (the NovelAI ones stay unset)
+ */
+function comfyNames(params: StyleParams): StyleParams {
+  const { sampler, scheduler, ...rest } = params
+  return {
+    ...rest,
+    ...(sampler && { comfySampler: sampler }),
+    ...(scheduler && { comfyScheduler: scheduler }),
+  }
 }
 
 export interface BundleDraftSource {
@@ -60,10 +73,21 @@ export function draftFromNaiMetadata(metadata: NAIMetadata): BundleDraftSource {
   const { parameters } = naiMetadataToParams(metadata)
   // 87 Studio ComfyUI image: LoRAs from its `87studio` chunk
   const loras = styleLorasFromMetadata(metadata.studio87?.loras)
+  let params = sanitizeStyleParams(parameters)
+  // …and its ComfyUI sampler / scheduler names (the A1111 text has no
+  // NovelAI names for them)
+  if (metadata.studio87?.engine === 'comfyui') {
+    const stored = sanitizeStyleParams(metadata.studio87.parameters)
+    params = comfyNames({
+      ...params,
+      sampler: stored.sampler,
+      scheduler: stored.scheduler,
+    })
+  }
   return {
     prompt: prompts.generalPrompt,
     negative: prompts.negativePrompt,
-    params: sanitizeStyleParams(parameters),
+    params,
     ...(loras.length > 0 && { loras }),
   }
 }
@@ -79,13 +103,9 @@ export function draftFromStoredMetadata(stored: unknown): BundleDraftSource {
     }
   }
   const prompts = meta?.prompts ?? {}
-  const params = sanitizeStyleParams(meta?.parameters)
-  // ComfyUI images store ComfyUI sampler/scheduler names, which don't fit a
-  // NovelAI style bundle (spec 2.7)
-  if (meta?.engine === 'comfyui') {
-    delete params.sampler
-    delete params.scheduler
-  }
+  const all = sanitizeStyleParams(meta?.parameters)
+  // ComfyUI images store ComfyUI sampler/scheduler names
+  const params = meta?.engine === 'comfyui' ? comfyNames(all) : all
   const loras = styleLorasFromMetadata(meta?.loras)
   return {
     prompt:

@@ -51,14 +51,21 @@ describe('draftFromStoredMetadata', () => {
     expect(draftFromStoredMetadata(null).prompt).toBe('')
   })
 
-  it('leaves out sampler/scheduler of ComfyUI images (ComfyUI names)', () => {
+  it('keeps a ComfyUI image sampler/scheduler as the ComfyUI names', () => {
     const d = draftFromStoredMetadata({
       engine: 'comfyui',
       parameters: { sampler: 'euler', scheduler: 'karras', steps: 20 },
     })
-    expect(d.params.sampler).toBeUndefined()
-    expect(d.params.scheduler).toBeUndefined()
-    expect(d.params.steps).toBe(20)
+    expect(d.params).toEqual({
+      steps: 20,
+      comfySampler: 'euler',
+      comfyScheduler: 'karras',
+    })
+    expect(availableStyleSettings(d.params)).toEqual(['steps', 'sampler'])
+    expect(pickStyleParams(d.params, ['sampler'])).toEqual({
+      comfySampler: 'euler',
+      comfyScheduler: 'karras',
+    })
   })
 })
 
@@ -92,6 +99,26 @@ describe('draftFromNaiMetadata', () => {
       sampler: 'k_euler',
       scheduler: 'native',
     })
+  })
+})
+
+describe('draftFromNaiMetadata (87 Studio ComfyUI image)', () => {
+  it('takes the ComfyUI names from the 87studio chunk', () => {
+    const d = draftFromNaiMetadata({
+      prompt: 'p',
+      negativePrompt: '',
+      steps: 20,
+      sampler: 'euler',
+      scheduler: 'karras',
+      studio87: {
+        engine: 'comfyui',
+        parameters: { sampler: 'dpmpp_2m', scheduler: 'karras', steps: 20 },
+      },
+    })
+    expect(d.params.sampler).toBeUndefined()
+    expect(d.params.scheduler).toBeUndefined()
+    expect(d.params.comfySampler).toBe('dpmpp_2m')
+    expect(d.params.comfyScheduler).toBe('karras')
   })
 })
 

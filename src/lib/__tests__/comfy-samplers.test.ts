@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { naiSamplerToComfy, naiSchedulerToComfy } from '../comfy-samplers'
+import {
+  naiSamplerToComfy,
+  naiSchedulerToComfy,
+  styleComfySampler,
+} from '../comfy-samplers'
 
 const SAMPLERS = [
   'euler',
@@ -41,5 +45,39 @@ describe('naiSchedulerToComfy', () => {
   it('undefined when not available', () => {
     expect(naiSchedulerToComfy('polyexponential', SCHEDULERS)).toBeUndefined()
     expect(naiSchedulerToComfy('karras', ['simple'])).toBeUndefined()
+  })
+})
+
+describe('styleComfySampler', () => {
+  const lists = { samplers: SAMPLERS, schedulers: SCHEDULERS }
+  it('prefers the style ComfyUI names', () => {
+    expect(
+      styleComfySampler(
+        {
+          sampler: 'k_euler',
+          scheduler: 'native',
+          comfySampler: 'dpmpp_2m',
+          comfyScheduler: 'karras',
+        },
+        lists,
+      ),
+    ).toEqual({ sampler: 'dpmpp_2m', scheduler: 'karras' })
+  })
+  it('falls back to the NovelAI names mapped, per item', () => {
+    expect(
+      styleComfySampler(
+        { sampler: 'k_euler', scheduler: 'native', comfySampler: 'ddim' },
+        lists,
+      ),
+    ).toEqual({ sampler: 'ddim', scheduler: 'normal' })
+  })
+  it('ComfyUI names need no list; unmapped NovelAI names are dropped', () => {
+    expect(styleComfySampler({ comfySampler: 'x_new' }, null)).toEqual({
+      sampler: 'x_new',
+    })
+    expect(styleComfySampler({ sampler: 'k_euler' }, null)).toEqual({})
+    expect(styleComfySampler({ scheduler: 'polyexponential' }, lists)).toEqual(
+      {},
+    )
   })
 })

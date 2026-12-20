@@ -9,6 +9,10 @@
  */
 import type { BundleDef, WildcardEntry } from '@/lib/wildcard'
 import { replaceBundleRefs } from '@/lib/wildcard'
+import {
+  comfySamplerNameFor,
+  comfySchedulerNameFor,
+} from '@/lib/comfy-samplers'
 
 export interface StyleParams {
   width?: number
@@ -16,9 +20,16 @@ export interface StyleParams {
   steps?: number
   scale?: number
   cfgRescale?: number
+  /** NovelAI sampler / scheduler names (NovelAI jobs) */
   sampler?: string
   scheduler?: string
+  /** ComfyUI KSampler names (ComfyUI jobs; unset → the NovelAI name mapped) */
+  comfySampler?: string
+  comfyScheduler?: string
 }
+
+/** Which engine a job / form uses (which sampler names apply) */
+export type StyleEngine = 'nai' | 'comfyui'
 
 export interface StyleInfo {
   bundleId: number
@@ -87,11 +98,14 @@ export function sanitizeStyleParams(value: unknown): StyleParams {
     out.cfgRescale =
       Math.round(Math.min(1, Math.max(0, v.cfgRescale)) * 100) / 100
   }
-  if (typeof v.sampler === 'string' && v.sampler.trim()) {
-    out.sampler = v.sampler.trim()
-  }
-  if (typeof v.scheduler === 'string' && v.scheduler.trim()) {
-    out.scheduler = v.scheduler.trim()
+  for (const k of [
+    'sampler',
+    'scheduler',
+    'comfySampler',
+    'comfyScheduler',
+  ] as const) {
+    const s = v[k]
+    if (typeof s === 'string' && s.trim()) out[k] = s.trim()
   }
   return out
 }
@@ -132,14 +146,26 @@ export interface AppliedStyle {
 }
 
 /**
+ * Does the style have a sampler / scheduler for this engine? ComfyUI also
+ * counts the NovelAI names (mapped when the ComfyUI ones are unset).
+ */
+export function hasStyleSampler(p: StyleParams, engine: StyleEngine): boolean {
+  if (p.sampler || p.scheduler) return true
+  return engine === 'comfyui' && !!(p.comfySampler || p.comfyScheduler)
+}
+
+/**
  * Overwrite the followed parameters with the style's values. Resolution is
  * left alone while Random resolution is on (the explicit choice wins); items
- * the style has no value for keep the project value.
+ * the style has no value for keep the project value. Sampler: NovelAI jobs
+ * take `sampler`/`scheduler` here; ComfyUI jobs only mark it applied — the
+ * run picks the ComfyUI names (`styleComfySampler`, needs the lists).
  */
 export function applyStyleToParams(
   params: Record<string, unknown>,
   style: StyleInfo | null,
   follow: StyleFollow,
+  engine: StyleEngine = 'nai',
 ): AppliedStyle {
   if (!style) return { parameters: params, applied: [] }
   const out = { ...params }
@@ -167,9 +193,11 @@ export function applyStyleToParams(
     out.cfgRescale = p.cfgRescale
     applied.push('cfgRescale')
   }
-  if (follow.sampler && (p.sampler || p.scheduler)) {
-    if (p.sampler) out.sampler = p.sampler
-    if (p.scheduler) out.scheduler = p.scheduler
+  if (follow.sampler && hasStyleSampler(p, engine)) {
+    if (engine === 'nai') {
+      if (p.sampler) out.sampler = p.sampler
+      if (p.scheduler) out.scheduler = p.scheduler
+    }
     applied.push('sampler')
   }
   return { parameters: out, applied }
@@ -195,7 +223,34 @@ export function jitterDelay(
   return enabled ? Math.round(ms * (0.5 + rng())) : ms
 }
 
-/** `832×1216 · 28 steps · CFG 5 · Rescale 0 · Euler a / karras` */
+/** NovelAI `Euler a / karras` ('' when neither is set) */
+function naiSamplerText(params: StyleParams): string {
+  const s = params.sampler
+    ? (SAMPLER_LABELS[params.sampler] ?? params.sampler)
+    : ''
+  return [s, params.scheduler].filter(Boolean).join(' / ')
+}
+
+/**
+ * ComfyUI `euler_ancestral / karras` ('' when neither is set). With
+ * `fallback`, an unset item shows the NovelAI name as ComfyUI gets it.
+ */
+function comfySamplerText(params: StyleParams, fallback: boolean): string {
+  const s =
+    params.comfySampler ??
+    (fallback && params.sampler ? comfySamplerNameFor(params.sampler) : '')
+  const sc =
+    params.comfyScheduler ??
+    (fallback && params.scheduler
+      ? comfySchedulerNameFor(params.scheduler)
+      : '')
+  return [s, sc].filter(Boolean).join(' / ')
+}
+
+/**
+ * `832×1216 · 28 steps · CFG 5 · Rescale 0 · Euler a / karras`; ComfyUI
+ * names are added as `ComfyUI euler / karras` (both when both are set)
+ */
 export function formatStyleSummary(params: StyleParams): string {
   const parts: Array<string> = []
   if (finite(params.width) && finite(params.height)) {
@@ -204,12 +259,10 @@ export function formatStyleSummary(params: StyleParams): string {
   if (finite(params.steps)) parts.push(`${params.steps} steps`)
   if (finite(params.scale)) parts.push(`CFG ${params.scale}`)
   if (finite(params.cfgRescale)) parts.push(`Rescale ${params.cfgRescale}`)
-  if (params.sampler || params.scheduler) {
-    const s = params.sampler
-      ? (SAMPLER_LABELS[params.sampler] ?? params.sampler)
-      : ''
-    parts.push([s, params.scheduler].filter(Boolean).join(' / '))
-  }
+  const nai = naiSamplerText(params)
+  if (nai) parts.push(nai)
+  const comfy = comfySamplerText(params, false)
+  if (comfy) parts.push(`ComfyUI ${comfy}`)
   return parts.join(' · ')
 }
 
@@ -217,6 +270,7 @@ export function formatStyleSummary(params: StyleParams): string {
 export function styleItemValue(
   params: StyleParams,
   key: StyleFollowKey,
+  engine: StyleEngine = 'nai',
 ): string | undefined {
   switch (key) {
     case 'resolution':
@@ -229,13 +283,13 @@ export function styleItemValue(
       return finite(params.scale) ? String(params.scale) : undefined
     case 'cfgRescale':
       return finite(params.cfgRescale) ? String(params.cfgRescale) : undefined
-    case 'sampler': {
-      if (!params.sampler && !params.scheduler) return undefined
-      const s = params.sampler
-        ? (SAMPLER_LABELS[params.sampler] ?? params.sampler)
-        : ''
-      return [s, params.scheduler].filter(Boolean).join(' / ')
-    }
+    case 'sampler':
+      // ComfyUI: its own names, an unset item = the NovelAI name mapped
+      return (
+        (engine === 'comfyui'
+          ? comfySamplerText(params, true)
+          : naiSamplerText(params)) || undefined
+      )
   }
 }
 

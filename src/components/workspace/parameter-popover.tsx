@@ -265,7 +265,14 @@ export function ParameterForm({
   const follow = normalizeStyleFollow(localParams.styleFollow)
   const styleItem = (key: StyleFollowKey) => {
     if (!style) return null
-    const own = style.params ? styleItemValue(style.params, key) : undefined
+    // sampler: the names of the engine chosen above (NovelAI / ComfyUI)
+    const own = style.params
+      ? styleItemValue(
+          style.params,
+          key,
+          localParams.engine === 'comfyui' ? 'comfyui' : 'nai',
+        )
+      : undefined
     // The style has nothing for this item: the project value is used
     if (!style.perImage && own === undefined) return null
     const blocked = key === 'resolution' && randomRes

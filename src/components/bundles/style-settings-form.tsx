@@ -1,6 +1,11 @@
 import { HugeiconsIcon } from '@hugeicons/react'
 import { Cancel01Icon } from '@hugeicons/core-free-icons'
 import type { StyleParams } from '@/lib/style-bundles'
+import { useComfySamplers } from '@/components/comfy/use-comfy'
+import {
+  comfySamplerNameFor,
+  comfySchedulerNameFor,
+} from '@/lib/comfy-samplers'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -28,6 +33,8 @@ import { useTranslation } from '@/lib/i18n'
 /**
  * Generation settings stored in a style bundle. Same controls and ranges as
  * the Params tab; an unset item (shown as "—") means the project value is used.
+ * Sampler / scheduler names differ per engine: a NovelAI row (NovelAI jobs) and
+ * a ComfyUI row (KSampler names; unset = the NovelAI value mapped).
  */
 export function StyleSettingsForm({
   value,
@@ -44,6 +51,20 @@ export function StyleSettingsForm({
     onChange(next)
   }
   const unset = '—'
+  const comfyLists = useComfySamplers().data ?? null
+  /** ComfyUI list + the stored value when the list doesn't have it */
+  const comfyOptions = (list: Array<string> | undefined, current?: string) => {
+    const items = [...(list ?? [])]
+    if (current && !items.includes(current)) items.unshift(current)
+    return items
+  }
+  // An unset ComfyUI item uses the NovelAI value as ComfyUI gets it
+  const comfySamplerFallback = value.sampler
+    ? comfySamplerNameFor(value.sampler)
+    : undefined
+  const comfySchedulerFallback = value.scheduler
+    ? comfySchedulerNameFor(value.scheduler)
+    : undefined
 
   const w = value.width
   const h = value.height
@@ -189,48 +210,126 @@ export function StyleSettingsForm({
         </div>
       </section>
 
-      <section className="grid grid-cols-2 gap-3">
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
-            <Label className="text-sm">{t('params.sampler')}</Label>
-            {clearBtn(['sampler'], value.sampler != null)}
+      <section className="space-y-3">
+        <div className="space-y-2" data-style-engine-row="nai">
+          <p className="text-xs font-medium text-muted-foreground">NovelAI</p>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label className="text-sm">{t('params.sampler')}</Label>
+                {clearBtn(['sampler'], value.sampler != null)}
+              </div>
+              <Select
+                value={value.sampler ?? ''}
+                onValueChange={(v) => patch({ sampler: v })}
+              >
+                <SelectTrigger
+                  className="h-8 w-full text-sm"
+                  data-style-sampler
+                >
+                  <SelectValue placeholder={unset} />
+                </SelectTrigger>
+                <SelectContent>
+                  {SAMPLER_OPTIONS.map((o) => (
+                    <SelectItem key={o.value} value={o.value}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label className="text-sm">{t('params.scheduler')}</Label>
+                {clearBtn(['scheduler'], value.scheduler != null)}
+              </div>
+              <Select
+                value={value.scheduler ?? ''}
+                onValueChange={(v) => patch({ scheduler: v })}
+              >
+                <SelectTrigger
+                  className="h-8 w-full text-sm"
+                  data-style-scheduler
+                >
+                  <SelectValue placeholder={unset} />
+                </SelectTrigger>
+                <SelectContent>
+                  {SCHEDULER_OPTIONS.map((o) => (
+                    <SelectItem key={o.value} value={o.value}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
-          <Select
-            value={value.sampler ?? ''}
-            onValueChange={(v) => patch({ sampler: v })}
-          >
-            <SelectTrigger className="h-8 text-sm" data-style-sampler>
-              <SelectValue placeholder={unset} />
-            </SelectTrigger>
-            <SelectContent>
-              {SAMPLER_OPTIONS.map((o) => (
-                <SelectItem key={o.value} value={o.value}>
-                  {o.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
         </div>
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
-            <Label className="text-sm">{t('params.scheduler')}</Label>
-            {clearBtn(['scheduler'], value.scheduler != null)}
+
+        <div className="space-y-2" data-style-engine-row="comfyui">
+          <p className="text-xs font-medium text-muted-foreground">ComfyUI</p>
+          <div className="grid grid-cols-2 gap-3">
+            {(
+              [
+                {
+                  key: 'comfySampler',
+                  label: t('params.sampler'),
+                  list: comfyLists?.samplers,
+                  fallback: comfySamplerFallback,
+                  attr: { 'data-style-comfy-sampler': '' },
+                },
+                {
+                  key: 'comfyScheduler',
+                  label: t('params.scheduler'),
+                  list: comfyLists?.schedulers,
+                  fallback: comfySchedulerFallback,
+                  attr: { 'data-style-comfy-scheduler': '' },
+                },
+              ] as const
+            ).map((f) => {
+              const current = value[f.key]
+              const options = comfyOptions(f.list, current)
+              return (
+                <div key={f.key} className="min-w-0 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-sm">{f.label}</Label>
+                    {clearBtn([f.key], current != null)}
+                  </div>
+                  <Select
+                    value={current ?? ''}
+                    disabled={options.length === 0}
+                    onValueChange={(v) => patch({ [f.key]: v })}
+                  >
+                    <SelectTrigger className="h-8 w-full text-sm" {...f.attr}>
+                      <SelectValue
+                        placeholder={
+                          f.fallback
+                            ? t('bundles.styleComfyFromNai', {
+                                value: f.fallback,
+                              })
+                            : unset
+                        }
+                      />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {options.map((o) => (
+                        <SelectItem key={o} value={o}>
+                          {o}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )
+            })}
           </div>
-          <Select
-            value={value.scheduler ?? ''}
-            onValueChange={(v) => patch({ scheduler: v })}
-          >
-            <SelectTrigger className="h-8 text-sm" data-style-scheduler>
-              <SelectValue placeholder={unset} />
-            </SelectTrigger>
-            <SelectContent>
-              {SCHEDULER_OPTIONS.map((o) => (
-                <SelectItem key={o.value} value={o.value}>
-                  {o.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {!comfyLists && (
+            <p
+              className="text-xs text-muted-foreground"
+              data-style-comfy-no-samplers
+            >
+              {t('params.comfyNoSamplers')}
+            </p>
+          )}
         </div>
       </section>
     </div>
