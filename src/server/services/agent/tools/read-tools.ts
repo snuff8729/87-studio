@@ -269,8 +269,8 @@ const listProjects: AgentTool = {
         id: projects.id,
         name: projects.name,
         updatedAt: projects.updatedAt,
-        sceneCount: sql<number>`(SELECT count(*) FROM project_scenes ps JOIN project_scene_packs pp ON ps.project_scene_pack_id = pp.id WHERE pp.project_id = ${projects.id})`,
-        imageCount: sql<number>`(SELECT count(*) FROM generated_images gi WHERE gi.project_id = ${projects.id})`,
+        sceneCount: sql<number>`(SELECT count(*) FROM project_scenes ps JOIN project_scene_packs pp ON ps.project_scene_pack_id = pp.id WHERE pp.project_id = "projects"."id")`,
+        imageCount: sql<number>`(SELECT count(*) FROM generated_images gi WHERE gi.project_id = "projects"."id")`,
       })
       .from(projects)
       .orderBy(desc(projects.updatedAt))

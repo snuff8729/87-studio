@@ -35,6 +35,7 @@ import {
   whenIdle,
 } from '../services/agent/runner'
 import { listModels, testConnection } from '../services/agent/llm-client'
+import { saveAgentAttachment } from '../services/agent/attachments'
 import type {
   AgentSessionRow,
   Attachment,
@@ -311,6 +312,32 @@ export const listAgentModels = createServerFn({ method: 'POST' })
     const cfg = connectionConfig(data)
     if (!cfg.baseUrl) return []
     return listModels(cfg)
+  })
+
+// ─── Attachments ───────────────────────────────────────────────────────────
+
+/**
+ * Upload a pasted/dropped image (PNG/JPEG/WebP → PNG, long side ≤ 2048).
+ * `sessionId: null` creates a session first. Use the result as
+ * `{type:'upload', path, width, height}`; the file is served at
+ * `/api/agent-attachments/<sessionId>/<file>.png`.
+ */
+export const uploadAgentAttachment = createServerFn({ method: 'POST' })
+  .inputValidator(
+    (d: { sessionId: number | null; dataBase64: string; mime: string }) => d,
+  )
+  .handler(async ({ data }) => {
+    let sessionId = data.sessionId
+    if (sessionId == null || !getSession(sessionId)) {
+      sessionId = createSession().id
+      publishSessionChange(sessionId)
+    }
+    const saved = await saveAgentAttachment(
+      sessionId,
+      data.dataBase64,
+      data.mime,
+    )
+    return { ...saved, sessionId }
   })
 
 function publishSessionChange(id: number) {
