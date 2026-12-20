@@ -8,6 +8,7 @@ import {
   MoreVerticalIcon,
 } from '@hugeicons/core-free-icons'
 import { CharacterPositionField } from './character-position-field'
+import { setAgentCharacterFocus } from '@/components/agent/selection-store'
 import type { PositionSpec } from '@/lib/character-positions'
 import type { SortableId } from '@/components/common/sortable-list/sortable-list'
 import { PromptEditorHeader } from '@/components/prompt-editor/prompt-editor-header'
@@ -130,6 +131,17 @@ export function CharactersEditor<TId extends string | number>({
 
   const selected = characters.find((c) => c.id === selectedId) ?? null
   const selectedIndex = selected ? characters.indexOf(selected) : -1
+
+  // "This character" for the Studio Agent's current-screen context
+  const agentFocusName = selected?.name ?? null
+  useEffect(() => {
+    setAgentCharacterFocus(
+      selected && agentFocusName !== null
+        ? { id: selected.id, name: agentFocusName, index: selectedIndex }
+        : null,
+    )
+  }, [selected?.id, agentFocusName, selectedIndex])
+  useEffect(() => () => setAgentCharacterFocus(null), [])
 
   useEffect(() => {
     if (

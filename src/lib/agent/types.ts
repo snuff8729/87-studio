@@ -58,6 +58,15 @@ export interface ScreenContext {
   workspaceTab?: string
   libraryTab?: string
   libraryId?: number
+  /** /characters detail open on a library character / outfit item / preset */
+  libraryCharacterId?: number
+  outfitItemId?: number
+  presetId?: number
+  /** Project character selected in the workspace Chars tab ("this character") */
+  characterId?: number
+  characterName?: string
+  /** Quick Generate character selected in its Chars tab (0-based) */
+  quickCharacterIndex?: number
   bundle?: string
   styleId?: number
   galleryFilters?: Record<string, string>
@@ -147,6 +156,7 @@ export const PLAN_KINDS = [
   'gallery',
   'quick',
   'reserve',
+  'lora',
 ] as const
 export type PlanKind = (typeof PLAN_KINDS)[number]
 
@@ -186,6 +196,10 @@ export type TargetType =
   | 'image'
   | 'quick'
   | 'reserve'
+  | 'outfit-preset'
+  | 'axis'
+  | 'area'
+  | 'lora'
 
 /** A target of a `changed` broadcast: open tabs refresh the matching data. */
 export interface ChangedTarget {

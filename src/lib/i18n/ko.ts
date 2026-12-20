@@ -2013,6 +2013,7 @@ const ko: DeepStringify<typeof en> = {
         gallery: '갤러리',
         quick: 'Quick Generate',
         reserve: '예약 장수',
+        lora: '로라',
       },
     },
     undo: {

@@ -35,7 +35,14 @@ export function screenFromLocation(
     const tab = toStr(search.tab)
     if (tab) s.libraryTab = tab
     const id = toId(search.id)
-    if (id) s.libraryId = id
+    if (id) {
+      s.libraryId = id
+      // Name the open detail so "this character / item / preset" resolves
+      const kind = tab ?? 'characters'
+      if (kind === 'characters') s.libraryCharacterId = id
+      else if (kind === 'outfits') s.outfitItemId = id
+      else if (kind === 'presets') s.presetId = id
+    }
     const pid = toId(search.projectId)
     if (pid) s.projectId = pid
   } else if (path === '/bundles') {
