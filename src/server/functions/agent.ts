@@ -40,11 +40,15 @@ import {
   stopTurn,
 } from '../services/agent/runner'
 import { listModels, testConnection } from '../services/agent/llm-client'
+import { listChanges } from '../services/agent/changes'
+import { undoChange, undoSession } from '../services/agent/undo/engine'
 import { saveAgentAttachment } from '../services/agent/attachments'
 import type {
+  AgentChange,
   AgentSessionRow,
   Attachment,
   ScreenContext,
+  UndoOutcome,
 } from '@/lib/agent/types'
 
 import type { AgentEffort } from '@/lib/agent/options'
@@ -373,6 +377,35 @@ export const rejectAgentTool = createServerFn({ method: 'POST' })
       ok: rejectToolCall(data.sessionId, data.itemId, data.reason),
     }
   })
+
+// ─── Changes / undo (phase 2) ──────────────────────────────────────────────
+
+/** Change records of a session (undo buttons, `undone` state). */
+export const listAgentChanges = createServerFn({ method: 'GET' })
+  .inputValidator((d: { sessionId: number }) => ({
+    sessionId: posInt(obj(d).sessionId, 'session id'),
+  }))
+  .handler(
+    async ({ data }): Promise<Array<AgentChange>> =>
+      listChanges(data.sessionId),
+  )
+
+/** Undo one change (skipped when the value changed since or the target is in use). */
+export const undoAgentChange = createServerFn({ method: 'POST' })
+  .inputValidator((d: { changeId: number }) => ({
+    changeId: posInt(obj(d).changeId, 'change id'),
+  }))
+  .handler(async ({ data }): Promise<UndoOutcome> => undoChange(data.changeId))
+
+/** Undo every change of a session, newest first. */
+export const undoAgentSession = createServerFn({ method: 'POST' })
+  .inputValidator((d: { sessionId: number }) => ({
+    sessionId: posInt(obj(d).sessionId, 'session id'),
+  }))
+  .handler(
+    async ({ data }): Promise<Array<UndoOutcome>> =>
+      undoSession(data.sessionId),
+  )
 
 export const stopAgentTurn = createServerFn({ method: 'POST' })
   .inputValidator((d: { sessionId: number }) => ({

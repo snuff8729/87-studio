@@ -2070,6 +2070,7 @@ const ko: DeepStringify<typeof en> = {
         items: '{{v}}개',
         favorites: '즐겨찾기',
         none: '받은 화면 없음',
+        steps: '{{v}}단계',
       },
       group: {
         read: '{{n}}개 읽음',

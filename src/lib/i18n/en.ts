@@ -2074,6 +2074,7 @@ const en = {
         items: '{{v}} items',
         favorites: 'favorites',
         none: 'nothing reported',
+        steps: '{{v}} steps',
       },
       group: {
         read: 'read {{n}}',

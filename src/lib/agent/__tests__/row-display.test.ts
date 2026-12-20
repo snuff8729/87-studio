@@ -217,3 +217,99 @@ describe('liveImageIds', () => {
     expect(imageSentState(true, 5, live, a.id)).toBe('not-sent')
   })
 })
+
+describe('write and plan rows', () => {
+  const display = {
+    verb: 'update' as const,
+    target: 'Scene "Smile"',
+    summary: 'expression',
+    href: '/workspace/1?scene=2',
+  }
+
+  it('uses the write display (done and awaiting)', () => {
+    const done = buildRowDisplay(
+      tp('update_scene', {}, { display, changes: [1] }),
+      'done',
+    )
+    expect(done).toMatchObject({
+      icon: 'pencil',
+      verb: 'update',
+      labelKey: 'update',
+      parts: ['Scene "Smile"', 'expression'],
+      href: '/workspace/1?scene=2',
+      badge: undefined,
+    })
+    const waiting = buildRowDisplay(
+      tp(
+        'delete_scene',
+        {},
+        {
+          approval: {
+            preview: {
+              display: { verb: 'delete', target: 'Scene "Angry"', summary: '' },
+              ui: { type: 'kv', entries: [] },
+              irreversible: false,
+            },
+          },
+        },
+      ),
+      'awaiting',
+    )
+    expect(waiting).toMatchObject({
+      icon: 'trash',
+      labelKey: 'delete',
+      parts: ['Scene "Angry"'],
+      badge: { k: 'status', v: 'awaiting' },
+    })
+    expect(
+      buildRowDisplay(
+        tp('update_scene', {}, { display, rejected: { reason: 'no' } }),
+        'canceled',
+      ).badge,
+    ).toEqual({ k: 'status', v: 'rejected' })
+  })
+
+  it('plan rows show the summary, step count and plan status', () => {
+    const d = buildRowDisplay(
+      tp(
+        'propose_plan',
+        {},
+        {
+          plan: {
+            summary: 'Rename two scenes',
+            status: 'executed',
+            steps: [
+              { kind: 'scene', target: 'A', description: 'rename' },
+              { kind: 'scene', target: 'B', description: 'rename' },
+            ],
+          },
+        },
+      ),
+      'done',
+    )
+    expect(d).toMatchObject({
+      icon: 'list',
+      verb: 'plan',
+      parts: ['Rename two scenes', { k: 'steps', v: 2 }],
+      badge: { k: 'plan', v: 'executed' },
+    })
+  })
+
+  it('group sentences count write verbs by target', () => {
+    const items = [
+      toolItem(tp('update_scene', {}, { display })),
+      toolItem(tp('update_scene', {}, { display })),
+      toolItem(
+        tp(
+          'add_scene',
+          {},
+          { display: { ...display, verb: 'create', target: 'X' } },
+        ),
+      ),
+    ]
+    expect(groupSentenceCounts(items)).toEqual([
+      { verb: 'update', count: 1 },
+      { verb: 'create', count: 1 },
+    ])
+  })
+})

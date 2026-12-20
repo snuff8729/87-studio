@@ -23,6 +23,7 @@ import { reportScreenNow, useClientScreen } from './screen-reporter'
 import { AttachmentTray } from './attachment-tray'
 import { SlashMenu } from './slash-menu'
 import { QueuedPanel } from './queued-panel'
+import { useRequestUndoAll } from './undo-all'
 import { ContextRing } from './context-ring'
 import { GalleryPickerDialog } from './gallery-picker-dialog'
 import { EffortPicker, ModePicker, ModelPicker } from './composer-toolbar'
@@ -200,9 +201,10 @@ export function Composer() {
     )
   }
 
+  const requestUndoAll = useRequestUndoAll()
   /** `/undo`: undo every change of this session (confirm dialog). */
   function onUndoAll() {
-    toast.info(t('agent.undo.nothing'))
+    requestUndoAll(activeSessionId)
   }
 
   async function runSlash(cmd: SlashCommandName, arg: string) {

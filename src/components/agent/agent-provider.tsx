@@ -18,6 +18,7 @@ import { ScreenReporter } from './screen-reporter'
 import { AgentWindow } from './agent-window'
 import { AgentSheet } from './agent-sheet'
 import { useAgentStream } from './use-agent-stream'
+import { UndoAllDialog } from './undo-all'
 import type { AgentItem, AgentSessionRow, Attachment } from '@/lib/agent/types'
 import type { TimelineMode } from '@/lib/agent/timeline'
 import type { AgentEffort } from '@/lib/agent/options'
@@ -306,6 +307,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
     <AgentContext.Provider value={value}>
       {children}
       <ScreenReporter />
+      <UndoAllDialog />
       {visible && !isMobile && <AgentWindow />}
       {ready && isMobile && <AgentSheet />}
     </AgentContext.Provider>

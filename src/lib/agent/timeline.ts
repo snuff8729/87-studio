@@ -2,7 +2,16 @@
 import type { AgentItem } from './types'
 
 /** Verb of a tool row; phase 2 extends this with write verbs. */
-export type RowVerb = 'read' | 'query' | 'image' | 'screen' | 'search'
+export type RowVerb =
+  | 'read'
+  | 'query'
+  | 'image'
+  | 'screen'
+  | 'search'
+  | 'update'
+  | 'create'
+  | 'delete'
+  | 'plan'
 
 export type TimelineMode = 'full' | 'tools' | 'turns'
 

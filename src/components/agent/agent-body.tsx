@@ -14,6 +14,7 @@ import { SessionDot } from './session-dot'
 import { SessionList, sessionTitle, useRelativeTime } from './session-list'
 import { useAgentSessions } from './use-agent-stream'
 import { useSessionActions } from './use-session-actions'
+import { useRequestUndoAll } from './undo-all'
 import { Conversation } from './conversation'
 import type { TimelineMode } from '@/lib/agent/timeline'
 import { sessionDot } from '@/lib/agent/session-dot'
@@ -88,8 +89,10 @@ function SessionDropdown() {
 
 function MoreMenu({ compact }: { compact: boolean }) {
   const { t } = useTranslation()
-  const { display, setDisplay, listOpen, setListOpen } = useAgent()
+  const { display, setDisplay, listOpen, setListOpen, activeSessionId } =
+    useAgent()
   const actions = useSessionActions()
+  const undoAll = useRequestUndoAll()
   const { data: archived = [] } = useAgentSessions(true)
   return (
     <DropdownMenu>
@@ -117,6 +120,17 @@ function MoreMenu({ compact }: { compact: boolean }) {
           ))}
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
+        {activeSessionId != null && (
+          <>
+            <DropdownMenuItem
+              onSelect={() => undoAll(activeSessionId)}
+              data-agent-undo-all-menu
+            >
+              {t('agent.undo.sessionMenu')}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
         {!compact && (
           <DropdownMenuCheckboxItem
             checked={listOpen}
