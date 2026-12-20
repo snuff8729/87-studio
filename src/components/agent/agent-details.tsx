@@ -27,6 +27,12 @@ import { cn } from '@/lib/utils'
 
 const CELL_MAX = 300
 
+/** Client-channel error codes → localized text (`agent.toolError.*`) */
+const TOOL_ERROR_KEY: Record<string, 'noTab' | 'timeout' | 'tabRejected'> = {
+  'no-tab': 'noTab',
+  timeout: 'timeout',
+}
+
 function cellText(v: JsonValue): string {
   if (v === null) return '∅'
   if (typeof v === 'string') return v
@@ -471,7 +477,11 @@ export function AgentDetails({
     <div data-agent-details className="text-xs">
       {error !== undefined && (
         <Section title={t('agent.details.error')} tone="error">
-          <Code>{error || t('agent.row.failed')}</Code>
+          <Code>
+            {(payload.errorCode && TOOL_ERROR_KEY[payload.errorCode]
+              ? t(`agent.toolError.${TOOL_ERROR_KEY[payload.errorCode]}`)
+              : error) || t('agent.row.failed')}
+          </Code>
         </Section>
       )}
       {showInput && input && input !== '{}' && (

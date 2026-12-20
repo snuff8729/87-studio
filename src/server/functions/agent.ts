@@ -22,6 +22,10 @@ import {
   updateSession,
 } from '../services/agent/store'
 import { setLatestScreen } from '../services/agent/screen-state'
+import {
+  completeClientAction as completeClientActionReply,
+  noteTabActive,
+} from '../services/agent/client-channel'
 import { publishGlobal } from '../services/agent/events'
 import {
   approveToolCall,
@@ -47,6 +51,7 @@ import type {
   AgentChange,
   AgentSessionRow,
   Attachment,
+  JsonValue,
   ScreenContext,
   UndoOutcome,
 } from '@/lib/agent/types'
@@ -288,11 +293,44 @@ export const listAgentItems = createServerFn({ method: 'GET' })
 
 /** The app tab reports what it shows (debounced); read by get_current_screen. */
 export const reportScreen = createServerFn({ method: 'POST' })
-  .inputValidator((d: ScreenContext) => vScreen(d))
+  .inputValidator((d: ScreenContext & { tabId?: string }) => {
+    const { tabId, ...rest } = obj(d) as unknown as ScreenContext & {
+      tabId?: unknown
+    }
+    return {
+      screen: vScreen(rest),
+      tabId: optStr(tabId, 'tab id', 80) ?? null,
+    }
+  })
   .handler(async ({ data }) => {
-    setLatestScreen(data)
+    setLatestScreen(data.screen)
+    if (data.tabId) noteTabActive(data.tabId)
     return { ok: true }
   })
+
+/** A tab's answer to a client action (Quick Generate / reserve values). */
+export const completeClientAction = createServerFn({ method: 'POST' })
+  .inputValidator(
+    (d: {
+      actionId: string
+      ok: boolean
+      before?: JsonValue
+      after?: JsonValue
+      error?: string
+    }) => {
+      const o = obj(d)
+      const actionId = optStr(o.actionId, 'action id', 80)
+      if (!actionId) throw new AgentInputError('Missing action id')
+      return {
+        actionId,
+        ok: o.ok === true,
+        before: (o.before ?? null) as JsonValue,
+        after: (o.after ?? null) as JsonValue,
+        error: optStr(o.error, 'error', 2000) ?? undefined,
+      }
+    },
+  )
+  .handler(async ({ data }) => ({ ok: completeClientActionReply(data) }))
 
 // ─── Turns ─────────────────────────────────────────────────────────────────
 

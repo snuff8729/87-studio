@@ -104,13 +104,33 @@ export function buildClientScreen(): ScreenContext | null {
   return s
 }
 
+const TAB_ID_KEY = '87studio-tab-id'
+let tabIdCache: string | null = null
+
+/** This tab's id (sessionStorage, survives reloads of the same tab). */
+export function getTabId(): string {
+  if (tabIdCache) return tabIdCache
+  let id: string | null = null
+  try {
+    id = sessionStorage.getItem(TAB_ID_KEY)
+    if (!id) {
+      id = crypto.randomUUID()
+      sessionStorage.setItem(TAB_ID_KEY, id)
+    }
+  } catch {
+    id ??= crypto.randomUUID()
+  }
+  tabIdCache = id
+  return id
+}
+
 /** Report the freshest screen context now; resolves with it. */
 export async function reportScreenNow(): Promise<ScreenContext | null> {
   const s = buildClientScreen()
   if (!s) return null
   setCurrent(s)
   try {
-    await reportScreen({ data: s })
+    await reportScreen({ data: { ...s, tabId: getTabId() } })
   } catch {
     /* the server keeps the previous report */
   }
@@ -152,5 +172,18 @@ export function ScreenReporter() {
     },
     [],
   )
+
+  // The focused tab becomes the agent's target tab (client actions)
+  useEffect(() => {
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') void reportScreenNow()
+    }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onFocus)
+    }
+  }, [])
   return null
 }

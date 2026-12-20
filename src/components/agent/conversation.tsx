@@ -4,6 +4,7 @@ import { useAgent } from './agent-provider'
 import { isConfigured, useAgentSettings } from './use-agent-settings'
 import { Timeline } from './timeline'
 import { Composer } from './composer'
+import { ApprovalCards } from './approval-cards'
 import { Button } from '@/components/ui/button'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useTranslation } from '@/lib/i18n'
@@ -78,6 +79,7 @@ export function Conversation() {
         }}
         empty={<EmptyState />}
       />
+      <ApprovalCards items={sessionItems} />
       <Composer />
     </div>
   )

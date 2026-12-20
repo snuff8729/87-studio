@@ -25,6 +25,7 @@ import { Route as GalleryImageIdRouteImport } from './routes/gallery/$imageId'
 import { Route as WorkspaceProjectIdRouteRouteImport } from './routes/workspace/$projectId/route'
 import { Route as WorkspaceProjectIdIndexRouteImport } from './routes/workspace/$projectId/index'
 import { Route as ApiAgentStreamRouteImport } from './routes/api/agent/stream'
+import { Route as ApiAgentClientRouteImport } from './routes/api/agent/client'
 import { Route as WorkspaceProjectIdScenesSceneIdRouteImport } from './routes/workspace/$projectId/scenes/$sceneId'
 
 const GalleryRouteRoute = GalleryRouteRouteImport.update({
@@ -107,6 +108,11 @@ const ApiAgentStreamRoute = ApiAgentStreamRouteImport.update({
   path: '/api/agent/stream',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAgentClientRoute = ApiAgentClientRouteImport.update({
+  id: '/api/agent/client',
+  path: '/api/agent/client',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WorkspaceProjectIdScenesSceneIdRoute =
   WorkspaceProjectIdScenesSceneIdRouteImport.update({
     id: '/scenes/$sceneId',
@@ -129,6 +135,7 @@ export interface FileRoutesByFullPath {
   '/settings/': typeof SettingsIndexRoute
   '/styles/': typeof StylesIndexRoute
   '/tags/': typeof TagsIndexRoute
+  '/api/agent/client': typeof ApiAgentClientRoute
   '/api/agent/stream': typeof ApiAgentStreamRoute
   '/workspace/$projectId/': typeof WorkspaceProjectIdIndexRoute
   '/workspace/$projectId/scenes/$sceneId': typeof WorkspaceProjectIdScenesSceneIdRoute
@@ -146,6 +153,7 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsIndexRoute
   '/styles': typeof StylesIndexRoute
   '/tags': typeof TagsIndexRoute
+  '/api/agent/client': typeof ApiAgentClientRoute
   '/api/agent/stream': typeof ApiAgentStreamRoute
   '/workspace/$projectId': typeof WorkspaceProjectIdIndexRoute
   '/workspace/$projectId/scenes/$sceneId': typeof WorkspaceProjectIdScenesSceneIdRoute
@@ -166,6 +174,7 @@ export interface FileRoutesById {
   '/settings/': typeof SettingsIndexRoute
   '/styles/': typeof StylesIndexRoute
   '/tags/': typeof TagsIndexRoute
+  '/api/agent/client': typeof ApiAgentClientRoute
   '/api/agent/stream': typeof ApiAgentStreamRoute
   '/workspace/$projectId/': typeof WorkspaceProjectIdIndexRoute
   '/workspace/$projectId/scenes/$sceneId': typeof WorkspaceProjectIdScenesSceneIdRoute
@@ -187,6 +196,7 @@ export interface FileRouteTypes {
     | '/settings/'
     | '/styles/'
     | '/tags/'
+    | '/api/agent/client'
     | '/api/agent/stream'
     | '/workspace/$projectId/'
     | '/workspace/$projectId/scenes/$sceneId'
@@ -204,6 +214,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/styles'
     | '/tags'
+    | '/api/agent/client'
     | '/api/agent/stream'
     | '/workspace/$projectId'
     | '/workspace/$projectId/scenes/$sceneId'
@@ -223,6 +234,7 @@ export interface FileRouteTypes {
     | '/settings/'
     | '/styles/'
     | '/tags/'
+    | '/api/agent/client'
     | '/api/agent/stream'
     | '/workspace/$projectId/'
     | '/workspace/$projectId/scenes/$sceneId'
@@ -241,6 +253,7 @@ export interface RootRouteChildren {
   SettingsIndexRoute: typeof SettingsIndexRoute
   StylesIndexRoute: typeof StylesIndexRoute
   TagsIndexRoute: typeof TagsIndexRoute
+  ApiAgentClientRoute: typeof ApiAgentClientRoute
   ApiAgentStreamRoute: typeof ApiAgentStreamRoute
 }
 
@@ -358,6 +371,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAgentStreamRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/agent/client': {
+      id: '/api/agent/client'
+      path: '/api/agent/client'
+      fullPath: '/api/agent/client'
+      preLoaderRoute: typeof ApiAgentClientRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/workspace/$projectId/scenes/$sceneId': {
       id: '/workspace/$projectId/scenes/$sceneId'
       path: '/scenes/$sceneId'
@@ -411,6 +431,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsIndexRoute: SettingsIndexRoute,
   StylesIndexRoute: StylesIndexRoute,
   TagsIndexRoute: TagsIndexRoute,
+  ApiAgentClientRoute: ApiAgentClientRoute,
   ApiAgentStreamRoute: ApiAgentStreamRoute,
 }
 export const routeTree = rootRouteImport

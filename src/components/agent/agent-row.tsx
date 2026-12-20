@@ -29,7 +29,7 @@ import type { RowIcon } from '@/lib/agent/row-display'
 import { useTranslation } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
-const ICONS: Record<RowIcon, typeof ViewIcon> = {
+export const ROW_ICONS: Record<RowIcon, typeof ViewIcon> = {
   eye: ViewIcon,
   search: Search01Icon,
   image: Image01Icon,
@@ -95,7 +95,7 @@ export function AgentRow({
       sheet({
         header: (
           <span className="flex items-center gap-2">
-            <HugeiconsIcon icon={ICONS[icon]} className="size-3.5" />
+            <HugeiconsIcon icon={ROW_ICONS[icon]} className="size-3.5" />
             {label}
           </span>
         ),
@@ -108,7 +108,7 @@ export function AgentRow({
     setExpanded((v) => !v)
   }
 
-  const Icon = failed ? Alert02Icon : ICONS[icon]
+  const Icon = failed ? Alert02Icon : ROW_ICONS[icon]
 
   return (
     <div
