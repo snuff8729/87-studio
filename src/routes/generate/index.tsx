@@ -50,7 +50,7 @@ import {
   useFieldFocus,
   useLocalStateListener,
 } from '@/components/common/external-change-bar'
-import { sameValue, syncFields } from '@/lib/agent/sync-draft'
+import { mergeChangedKeys, sameValue, syncFields } from '@/lib/agent/sync-draft'
 import { useQuickStylesMigration } from '@/components/styles/use-quick-styles-migration'
 import { getLibrary } from '@/server/functions/library'
 import { duplicateName, moveItem, nextCharacterName } from '@/lib/characters'
@@ -285,8 +285,8 @@ function QuickGeneratePage() {
   const [quickHeld, setQuickHeld] = useState<ReadonlySet<string>>(new Set())
   const quickHeldRef = useRef(quickHeld)
   quickHeldRef.current = quickHeld
-  useLocalStateListener(STORAGE_KEY, () => {
-    const stored = loadState()
+  /** Apply a stored value written elsewhere (agent action / other tab). */
+  function applyStored(stored: QuickGenerateState) {
     const draft = stateRef.current
     const last = storedRef.current
     if (sameValue(stored, last)) return
@@ -312,7 +312,8 @@ function QuickGeneratePage() {
       stateRef.current = next
       setState(next)
     }
-  })
+  }
+  useLocalStateListener(STORAGE_KEY, () => applyStored(loadState()))
   function loadQuickField(field: string) {
     const held = new Set(quickHeldRef.current)
     held.delete(field)
@@ -332,17 +333,23 @@ function QuickGeneratePage() {
 
   // ── Persist state ── (held fields keep the stored, agent-written value
   // until [Load] / keep mine)
+  // Only the fields changed here are written, over what is stored NOW, and
+  // nothing is written when this tab changed nothing (a value it just took
+  // from storage): another tab's localStorage copy can lag behind, so an
+  // echo write would put stale fields back over a newer agent / tab write.
   useEffect(() => {
-    let toStore = state
-    if (quickHeld.size > 0) {
-      toStore = { ...state }
-      for (const k of quickHeld)
-        (toStore as unknown as Record<string, unknown>)[k] = (
-          storedRef.current as unknown as Record<string, unknown>
-        )[k]
-    }
+    const base = storedRef.current as unknown as Record<string, unknown>
+    const current = loadState()
+    if (!sameValue(current, base)) applyStored(current)
+    const draft = { ...state } as unknown as Record<string, unknown>
+    for (const k of quickHeldRef.current) draft[k] = base[k]
+    const toStore = mergeChangedKeys(
+      current as unknown as Record<string, unknown>,
+      base,
+      draft,
+    ) as unknown as QuickGenerateState
     storedRef.current = toStore
-    saveState(toStore)
+    if (!sameValue(toStore, current)) saveState(toStore)
   }, [state, quickHeld])
 
   // ── Load initial images ──
