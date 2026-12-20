@@ -130,7 +130,7 @@ async function restoreCharacter(id: number, b: Obj): Promise<void> {
   const axes = unflat('axisValues', b)
   if (axes) {
     const cur = parseAxisValues(characterRow(id)?.axisValues)
-    upd.axisValues = liveAxisValues(applyMap(cur, axes) as AxisValues)
+    upd.axisValues = liveAxisValues(applyMap(cur, axes))
   }
   if ('loras' in b) upd.loras = parseLoras(JSON.stringify(b.loras ?? []))
   if ('name' in b) upd.name = String(b.name ?? '')
@@ -729,7 +729,7 @@ async function restoreOverride(id: string, b: Obj): Promise<void> {
       characterId,
       ...(axes && {
         axisValues: liveAxisValues(
-          applyMap(parseAxisValues(o?.axisValues), axes) as AxisValues,
+          applyMap(parseAxisValues(o?.axisValues), axes),
         ),
       }),
       ...('outfit' in b && {

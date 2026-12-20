@@ -6,9 +6,10 @@
  * through `services/writes/library`; adapters in `../undo/parts-adapters.ts`.
  * planKind is `library` for all of them.
  */
-import { asc, isNull } from 'drizzle-orm'
+import { asc, eq, isNull, or } from 'drizzle-orm'
 import { db } from '../../../db'
 import {
+  generatedImages,
   libraryAreas,
   libraryAxes,
   libraryCharacters,
@@ -21,11 +22,14 @@ import {
   fragmentFull,
   fragmentRow,
   fragmentSnapshot,
+  fragmentSnapshotWithIndex,
   libraryCharacterRow,
   libraryCharacterSnapshot,
   outfitItemRow,
   outfitItemSnapshot,
+  siblingIds,
 } from '../undo/parts-adapters'
+import { LORAS_SCHEMA, lorasArg, lorasText } from './parts-common'
 import {
   S,
   changeLabel,
@@ -49,26 +53,38 @@ import { ToolError } from './types'
 import type { DiffEntry, Json, Locale, Obj } from './write-helpers'
 import type { ChangeRecordInput, WriteTool } from './write-types'
 import type { NamedAxis } from '@/lib/agent/condition-names'
-import type { Condition } from '@/lib/character-parts'
+import type { Condition, CoverRule } from '@/lib/character-parts'
+import type { ToolCtx } from './types'
 import {
   areasFromNames,
   conditionsFromNames,
   conditionsToNames,
   findAxis,
 } from '@/lib/agent/condition-names'
-import { parseCondition, parseIdList } from '@/lib/character-parts'
+import {
+  parseCondition,
+  parseCoverRules,
+  parseIdList,
+  parseVariables,
+} from '@/lib/character-parts'
+import { parseLoras } from '@/lib/loras'
+import { insertAt, planVariables } from '@/lib/agent/parts-args'
 
-type Owner = { characterId?: number; itemId?: number }
+export type Owner = { characterId?: number; itemId?: number }
 
-const CONDITIONS_HELP =
+export const CONDITIONS_HELP =
   'Conditions use axis and value NAMES, e.g. {"View": ["Back", "Side"], "Framing": ["Full body"]} = included only when View is Back or Side AND Framing is Full body. An empty object (or omitting it) means always included. Axes: the global ones (View, Framing, …) plus the owner\'s local axes.'
 
-const charHref = (id: number) => `/characters?tab=characters&id=${id}`
-const itemHref = (id: number) => `/characters?tab=outfits&id=${id}`
+export const charHref = (id: number) => `/characters?tab=characters&id=${id}`
+export const itemHref = (id: number) => `/characters?tab=outfits&id=${id}`
+
+/** Project whose detached (project-only) library copies are in scope. */
+export const pidOf = (ctx?: ToolCtx): number | null =>
+  ctx?.screen?.projectId ?? null
 
 // ─── lookups ────────────────────────────────────────────────────────────────
 
-function globalCharacters() {
+export function globalCharacters() {
   return db
     .select({ id: libraryCharacters.id, name: libraryCharacters.name })
     .from(libraryCharacters)
@@ -77,7 +93,7 @@ function globalCharacters() {
     .all()
 }
 
-function globalItems() {
+export function globalItems() {
   return db
     .select({ id: outfitItems.id, name: outfitItems.name })
     .from(outfitItems)
@@ -86,7 +102,7 @@ function globalItems() {
     .all()
 }
 
-function areaList() {
+export function areaList() {
   return db
     .select({ id: libraryAreas.id, name: libraryAreas.name })
     .from(libraryAreas)
@@ -94,32 +110,84 @@ function areaList() {
     .all()
 }
 
-/** id → any row; name → global rows. */
-function characterRef(ref: unknown) {
+/** Global rows + the project-only copies of `pid` (a name may match both). */
+function scopedCharacters(pid: number | null) {
+  return db
+    .select({ id: libraryCharacters.id, name: libraryCharacters.name })
+    .from(libraryCharacters)
+    .where(
+      or(
+        isNull(libraryCharacters.projectId),
+        eq(libraryCharacters.projectId, pid ?? -1),
+      ),
+    )
+    .orderBy(asc(libraryCharacters.projectId), asc(libraryCharacters.sortOrder))
+    .all()
+}
+
+function scopedItems(pid: number | null) {
+  return db
+    .select({ id: outfitItems.id, name: outfitItems.name })
+    .from(outfitItems)
+    .where(or(isNull(outfitItems.projectId), eq(outfitItems.projectId, pid ?? -1)))
+    .orderBy(asc(outfitItems.projectId), asc(outfitItems.sortOrder))
+    .all()
+}
+
+/**
+ * id → any row; name → global rows, then the current project's detached
+ * copies (a copy keeps its original's name, so a global row wins).
+ */
+export function characterRef(ref: unknown, pid: number | null = null) {
   const byId = typeof ref === 'number' ? libraryCharacterRow(ref) : undefined
   if (byId) return byId
-  const hit = resolveRef('library character', ref, globalCharacters())
+  const pool = scopedCharacters(pid)
+  const hit = resolveRef('library character', ref, dedupeByName(pool))
   const row = libraryCharacterRow(hit.id)
   if (!row) throw new ToolError('Library character not found')
   return row
 }
 
-function itemRef(ref: unknown) {
+export function itemRef(ref: unknown, pid: number | null = null) {
   const byId = typeof ref === 'number' ? outfitItemRow(ref) : undefined
   if (byId) return byId
-  const hit = resolveRef('outfit item', ref, globalItems())
+  const hit = resolveRef('outfit item', ref, dedupeByName(scopedItems(pid)))
   const row = outfitItemRow(hit.id)
   if (!row) throw new ToolError('Outfit item not found')
   return row
 }
 
-function idOrName(o: Obj, what: string) {
+/** First row per name (global rows sort first). */
+function dedupeByName<T extends { name: string }>(rows: Array<T>): Array<T> {
+  const seen = new Set<string>()
+  return rows.filter((r) => {
+    const k = r.name.toLowerCase()
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
+}
+
+export function imageArg(v: unknown, key = 'thumbnailImageId'): number | null {
+  if (v === null) return null
+  if (typeof v !== 'number' || !Number.isInteger(v) || v <= 0)
+    throw new ToolError(`"${key}" must be an image id or null (= automatic)`)
+  const row = db
+    .select({ id: generatedImages.id })
+    .from(generatedImages)
+    .where(eq(generatedImages.id, v))
+    .get()
+  if (!row) throw new ToolError(`Unknown image ${v}`)
+  return v
+}
+
+export function idOrName(o: Obj, what: string) {
   const ref = o.id ?? o.name
   if (ref === undefined) throw new ToolError(`Pass the ${what} "id" or "name"`)
   return ref
 }
 
-function assertFreeName(
+export function assertFreeName(
   rows: Array<{ id: number; name: string }>,
   what: string,
   name: string,
@@ -133,7 +201,10 @@ function assertFreeName(
 }
 
 /** `{characterId|itemId|characterName|itemName}` → owner. */
-function ownerArg(o: Obj | undefined): {
+export function ownerArg(
+  o: Obj | undefined,
+  pid: number | null = null,
+): {
   owner: Owner
   name: string
   kind: 'libraryCharacter' | 'outfitItem'
@@ -144,7 +215,7 @@ function ownerArg(o: Obj | undefined): {
       'Pass "owner": {characterId | characterName | itemId | itemName}',
     )
   if (o.characterId !== undefined || o.characterName !== undefined) {
-    const c = characterRef(o.characterId ?? o.characterName)
+    const c = characterRef(o.characterId ?? o.characterName, pid)
     return {
       owner: { characterId: c.id },
       name: c.name,
@@ -153,7 +224,7 @@ function ownerArg(o: Obj | undefined): {
     }
   }
   if (o.itemId !== undefined || o.itemName !== undefined) {
-    const it = itemRef(o.itemId ?? o.itemName)
+    const it = itemRef(o.itemId ?? o.itemName, pid)
     return {
       owner: { itemId: it.id },
       name: it.name,
@@ -166,21 +237,39 @@ function ownerArg(o: Obj | undefined): {
   )
 }
 
-function conditionsArg(v: unknown, axes: Array<NamedAxis>): Condition {
+export function conditionsArg(v: unknown, axes: Array<NamedAxis>): Condition {
   const r = conditionsFromNames(v, axes)
   if (!r.ok) throw new ToolError(r.error)
   return r.conditions
 }
 
-function areasArg(v: unknown): Array<number> {
+export function areasArg(v: unknown): Array<number> {
   const r = areasFromNames(v, areaList())
   if (!r.ok) throw new ToolError(r.error)
   return r.ids
 }
 
+export function coverRulesArg(
+  v: unknown,
+  axes: Array<NamedAxis>,
+): Array<CoverRule> {
+  if (!Array.isArray(v))
+    throw new ToolError('"coverRules" must be an array of {conditions, covers}')
+  return v.map((r, i) => {
+    if (!r || typeof r !== 'object' || Array.isArray(r))
+      throw new ToolError(`coverRules[${i}] must be an object`)
+    const ro = r as Obj
+    const areaIds = areasArg(ro.covers)
+    if (areaIds.length === 0)
+      throw new ToolError(`coverRules[${i}].covers needs at least one area`)
+    return { conditions: conditionsArg(ro.conditions, axes), areaIds }
+  })
+}
+
+
 // ─── display ────────────────────────────────────────────────────────────────
 
-function condText(
+export function condText(
   l: Locale,
   v: Json | undefined,
   axes: Array<NamedAxis>,
@@ -191,7 +280,7 @@ function condText(
   return JSON.stringify(conditionsToNames(cond, axes))
 }
 
-function areaText(v: Json | undefined): string | null {
+export function areaText(v: Json | undefined): string | null {
   if (v === undefined || v === null) return null
   const areas = areaList()
   const ids = parseIdList(v)
@@ -202,8 +291,32 @@ function areaText(v: Json | undefined): string | null {
     : '–'
 }
 
+function coverRulesText(
+  l: Locale,
+  v: Json | undefined,
+  axes: Array<NamedAxis>,
+): string | null {
+  if (v === undefined || v === null) return null
+  const rules = parseCoverRules(v)
+  if (rules.length === 0) return '–'
+  return rules
+    .map(
+      (r) =>
+        `${condText(l, toJson(r.conditions), axes)} → ${areaText(r.areaIds)}`,
+    )
+    .join('; ')
+}
+
+function variablesText(v: Json | undefined): string | null {
+  if (v === undefined || v === null) return null
+  const vars = parseVariables(v)
+  return vars.length
+    ? vars.map((x) => (x.default ? `${x.name}=${x.default}` : x.name)).join(', ')
+    : '–'
+}
+
 /** Diff rows with conditions / areas rendered by name. */
-function partsEntries(
+export function partsEntries(
   l: Locale,
   before: Record<string, Json>,
   after: Record<string, Json>,
@@ -218,7 +331,19 @@ function partsEntries(
           ? condText(l, v, axes)
           : k === 'areaIds'
             ? areaText(v)
-            : v === undefined || v === null
+            : k === 'coverRules'
+              ? coverRulesText(l, v, axes)
+              : k === 'variables'
+                ? variablesText(v)
+                : k === 'loras' && v != null
+                  ? lorasText(parseLoras(JSON.stringify(v)))
+                  : k === 'thumbnailImageId'
+                    ? v == null
+                      ? tr(l, '(automatic)', '(자동)')
+                      : `#${String(v)}`
+                    : k === 'index' && typeof v === 'number'
+                      ? String(v + 1)
+                      : v === undefined || v === null
               ? null
               : typeof v === 'string'
                 ? v
@@ -231,13 +356,13 @@ function partsEntries(
     })
 }
 
-const short = (s: string) => (s.length > 40 ? `${s.slice(0, 39)}…` : s)
+export const short = (s: string) => (s.length > 40 ? `${s.slice(0, 39)}…` : s)
 
-function fragmentLabel(l: Locale, ownerName: string, text: string) {
+export function fragmentLabel(l: Locale, ownerName: string, text: string) {
   return `${kindLabel(l, 'fragment', short(text) || tr(l, '(empty)', '(빈 조각)'))} · ${ownerName}`
 }
 
-function update(
+export function update(
   targetType: ChangeRecordInput['targetType'],
   id: number,
   label: string,
@@ -264,7 +389,7 @@ function update(
     : []
 }
 
-const noChange = (l: Locale) => tr(l, 'No change', '바뀌는 것 없음')
+export const noChange = (l: Locale) => tr(l, 'No change', '바뀌는 것 없음')
 
 // ─── library characters ─────────────────────────────────────────────────────
 
@@ -327,18 +452,23 @@ const createLibraryCharacter = defineWriteTool({
 const updateLibraryCharacter = defineWriteTool({
   name: 'update_library_character',
   description:
-    'Rename a library character or change its description (find it by "id" or "name"; "newName" renames). Its fragments are changed with add_fragments / update_fragment / delete_fragment.',
+    'Change a library character (find it by "id" or "name"; "newName" renames): description, its LoRAs (REPLACES the list; ComfyUI only) and thumbnail (an image id, null = automatic). Its fragments are changed with add_fragments / update_fragment / delete_fragment.',
   parameters: schema({
     id: S.int('Library character id'),
     name: S.str('Library character name (to find it)'),
     newName: S.str('New name'),
     description: S.str('New description ("" clears)'),
+    loras: LORAS_SCHEMA,
+    thumbnailImageId: {
+      type: ['integer', 'null'],
+      description: 'Image id to show as thumbnail; null = automatic',
+    },
   }),
   grade: 'write',
   planKind: 'library',
-  plan: (o, ctx) => {
+  plan: async (o, ctx) => {
     const l = localeOf(ctx)
-    const c = characterRef(idOrName(o, 'library character'))
+    const c = characterRef(idOrName(o, 'library character'), pidOf(ctx))
     const next: Record<string, Json> = {}
     const newName = optName(o, 'newName')
     if (newName !== undefined) {
@@ -347,12 +477,18 @@ const updateLibraryCharacter = defineWriteTool({
     }
     const description = optText(o, 'description')
     if (description !== undefined) next.description = description || null
+    if (o.loras !== undefined)
+      next.loras = toJson(await lorasArg(o.loras, parseLoras(c.loras)))
+    if (o.thumbnailImageId !== undefined)
+      next.thumbnailImageId = imageArg(o.thumbnailImageId)
     if (Object.keys(next).length === 0)
-      throw new ToolError('Nothing to change: pass newName or description')
+      throw new ToolError(
+        'Nothing to change: pass newName, description, loras or thumbnailImageId',
+      )
     const cur = libraryCharacterSnapshot(c.id) ?? {}
     const keys = changedKeys(pick(cur, Object.keys(next)), next)
     const target = kindLabel(l, 'libraryCharacter', c.name)
-    return Promise.resolve({
+    return {
       display: {
         verb: 'update' as const,
         target,
@@ -372,6 +508,12 @@ const updateLibraryCharacter = defineWriteTool({
             ...(keys.includes('description') && {
               description: next.description as string | null,
             }),
+            ...(keys.includes('loras') && {
+              loras: parseLoras(JSON.stringify(next.loras)),
+            }),
+            ...(keys.includes('thumbnailImageId') && {
+              thumbnailImageId: next.thumbnailImageId as number | null,
+            }),
           })
         return {
           llm: { ok: true, libraryCharacterId: c.id, changed: keys },
@@ -386,7 +528,7 @@ const updateLibraryCharacter = defineWriteTool({
           ),
         }
       },
-    })
+    }
   },
 })
 
@@ -467,7 +609,7 @@ const createOutfitItem = defineWriteTool({
 
 const updateOutfitItem = defineWriteTool({
   name: 'update_outfit_item',
-  description: `Change an outfit item (find it by "id" or "name"): newName, description, item-level conditions (REPLACES them), areas (body area names, REPLACES them). ${CONDITIONS_HELP}`,
+  description: `Change an outfit item (find it by "id" or "name"): newName, description, item-level conditions (REPLACES them), areas (body area names, REPLACES them), coverRules (REPLACES them: when the item is worn over others and a rule's conditions pass, it hides items whose areas are all covered), variables (the full ordered list of {name, default}; leaving one out deletes it, a listed one without default keeps its default), renameVariables ({old: new}; @{var:…} tokens in its fragments and the values stored in outfits / presets follow), thumbnailImageId (image id, null = automatic). ${CONDITIONS_HELP}`,
   parameters: schema({
     id: S.int('Outfit item id'),
     name: S.str('Outfit item name (to find it)'),
@@ -479,12 +621,45 @@ const updateOutfitItem = defineWriteTool({
       description: 'Axis name → allowed value names ({} = always)',
     },
     areas: S.strs('Body area names'),
+    coverRules: {
+      type: 'array',
+      description:
+        'Cover rules: [{"conditions": {axis: [values]} ({} = always), "covers": [body area names]}]',
+      items: {
+        type: 'object',
+        properties: {
+          conditions: {
+            type: 'object',
+            additionalProperties: { type: 'array', items: { type: 'string' } },
+          },
+          covers: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['covers'],
+      },
+    },
+    variables: {
+      type: 'array',
+      description: 'Full ordered variable list',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          default: { type: 'string' },
+        },
+        required: ['name'],
+      },
+    },
+    renameVariables: S.textMap('Old variable name → new name'),
+    thumbnailImageId: {
+      type: ['integer', 'null'],
+      description: 'Image id to show as thumbnail; null = automatic',
+    },
   }),
   grade: 'write',
   planKind: 'library',
   plan: (o, ctx) => {
     const l = localeOf(ctx)
-    const it = itemRef(idOrName(o, 'outfit item'))
+    const it = itemRef(idOrName(o, 'outfit item'), pidOf(ctx))
     const axes = axesFor({ itemId: it.id })
     const next: Record<string, Json> = {}
     const newName = optName(o, 'newName')
@@ -497,13 +672,43 @@ const updateOutfitItem = defineWriteTool({
     if (o.conditions !== undefined)
       next.conditions = toJson(conditionsArg(o.conditions, axes))
     if (o.areas !== undefined) next.areaIds = areasArg(o.areas)
+    if (o.coverRules !== undefined)
+      next.coverRules = toJson(coverRulesArg(o.coverRules, axes))
+    let renames: Array<{ from: string; to: string }> = []
+    if (o.variables !== undefined || o.renameVariables !== undefined) {
+      if (o.variables !== undefined && !Array.isArray(o.variables))
+        throw new ToolError('"variables" must be an array of {name, default}')
+      if (
+        o.renameVariables !== undefined &&
+        (o.renameVariables === null || typeof o.renameVariables !== 'object')
+      )
+        throw new ToolError('"renameVariables" must be an object old → new')
+      const plan = planVariables(parseVariables(it.variables), {
+        ...(Array.isArray(o.variables) && {
+          variables: o.variables as Array<{ name: string; default?: string }>,
+        }),
+        ...(o.renameVariables !== undefined && {
+          renames: o.renameVariables as Record<string, string>,
+        }),
+      })
+      if (!plan.ok) throw new ToolError(plan.error)
+      renames = plan.renames
+      next.variables = toJson(plan.variables)
+    }
+    if (o.thumbnailImageId !== undefined)
+      next.thumbnailImageId = imageArg(o.thumbnailImageId)
     if (Object.keys(next).length === 0)
       throw new ToolError(
-        'Nothing to change: pass newName, description, conditions or areas',
+        'Nothing to change: pass newName, description, conditions, areas, coverRules, variables, renameVariables or thumbnailImageId',
       )
     const cur = outfitItemSnapshot(it.id) ?? {}
     const keys = changedKeys(pick(cur, Object.keys(next)), next)
     const target = kindLabel(l, 'outfitItem', it.name)
+    const renameRows: Array<DiffEntry> = renames.map((r) => ({
+      label: `${fieldLabel(l, 'variables')} · ${tr(l, 'rename', '이름 변경')}`,
+      before: r.from,
+      after: r.to,
+    }))
     return Promise.resolve({
       display: {
         verb: 'update' as const,
@@ -511,12 +716,25 @@ const updateOutfitItem = defineWriteTool({
         summary: keys.map((k) => fieldLabel(l, k)).join(', '),
         href: itemHref(it.id),
       },
-      entries: partsEntries(l, pick(cur, keys), pick(next, keys), axes),
+      entries: [
+        ...renameRows,
+        ...partsEntries(l, pick(cur, keys), pick(next, keys), axes),
+      ],
       note: keys.length ? undefined : noChange(l),
       run: async () => {
         if (keys.length)
           await libraryWrites.updateOutfitItem({
             id: it.id,
+            ...(renames.length > 0 && { renames }),
+            ...(keys.includes('coverRules') && {
+              coverRules: parseCoverRules(next.coverRules),
+            }),
+            ...(keys.includes('variables') && {
+              variables: parseVariables(next.variables),
+            }),
+            ...(keys.includes('thumbnailImageId') && {
+              thumbnailImageId: next.thumbnailImageId as number | null,
+            }),
             ...(keys.includes('name') && { name: String(next.name) }),
             ...(keys.includes('description') && {
               description: next.description as string | null,
@@ -528,9 +746,28 @@ const updateOutfitItem = defineWriteTool({
               areaIds: parseIdList(next.areaIds),
             }),
           })
+        const changes = update('outfit-item', it.id, target, l, keys, cur, next)
+        // Undo renames back (tokens + stored values) before the old list
+        if (renames.length && changes[0]) {
+          changes[0].before = {
+            ...(changes[0].before as Record<string, Json>),
+            '#renames': renames.map((r) => ({ from: r.to, to: r.from })),
+          }
+          changes[0].after = {
+            ...(changes[0].after as Record<string, Json>),
+            '#renames': renames.map((r) => ({ from: r.from, to: r.to })),
+          }
+        }
         return {
-          llm: { ok: true, outfitItemId: it.id, changed: keys },
-          changes: update('outfit-item', it.id, target, l, keys, cur, next),
+          llm: { ok: true, outfitItemId: it.id, changed: keys, renamed: renames },
+          changes,
+          // stored variable values of outfits / presets follow a rename
+          broadcast: [
+            { type: 'outfit-item' as const, id: String(it.id) },
+            ...(renames.length && ctx.screen?.projectId
+              ? [{ type: 'project' as const, id: String(ctx.screen.projectId) }]
+              : []),
+          ],
         }
       },
     })
@@ -541,7 +778,7 @@ const updateOutfitItem = defineWriteTool({
 
 const addFragments = defineWriteTool({
   name: 'add_fragments',
-  description: `Add prompt pieces (fragments) to a library character or an outfit item, appended in order. Each fragment: "text" (prompt tags), optional "conditions", optional "areas" (outfit items only: body area names this piece covers; empty = the item's areas). ${CONDITIONS_HELP}`,
+  description: `Add prompt pieces (fragments) to a library character or an outfit item, in order — appended, or inserted at "index" (0 = first). Each fragment: "text" (prompt tags), optional "conditions", optional "areas" (outfit items only: body area names this piece covers; empty = the item's areas). ${CONDITIONS_HELP}`,
   parameters: schema(
     {
       owner: {
@@ -575,6 +812,7 @@ const addFragments = defineWriteTool({
           required: ['text'],
         },
       },
+      index: S.int('Insert position (0 = first; omit = append)'),
     },
     ['owner', 'fragments'],
   ),
@@ -582,7 +820,8 @@ const addFragments = defineWriteTool({
   planKind: 'library',
   plan: (o, ctx) => {
     const l = localeOf(ctx)
-    const { owner, name, kind, href } = ownerArg(objArg(o, 'owner'))
+    const { owner, name, kind, href } = ownerArg(objArg(o, 'owner'), pidOf(ctx))
+    const index = o.index === undefined ? undefined : reqInt(o, 'index')
     const raw = o.fragments
     if (!Array.isArray(raw) || raw.length === 0)
       throw new ToolError('"fragments" must be a non-empty array')
@@ -644,6 +883,13 @@ const addFragments = defineWriteTool({
             undoable: true,
           })
         }
+        if (index !== undefined && ids.length) {
+          const first = fragmentRow(ids[0])
+          if (first)
+            await libraryWrites.reorderFragments({
+              ids: insertAt(siblingIds(first), ids, index),
+            })
+        }
         return {
           llm: { ok: true, fragmentIds: ids },
           changes,
@@ -685,7 +931,7 @@ function fragmentArg(o: Obj) {
 
 const updateFragment = defineWriteTool({
   name: 'update_fragment',
-  description: `Change one fragment (by "fragmentId"): text, conditions (REPLACES them), areas (outfit item fragments only, REPLACES them). ${CONDITIONS_HELP}`,
+  description: `Change one fragment (by "fragmentId"): text, conditions (REPLACES them), areas (outfit item fragments only, REPLACES them), index (move it; 0 = first). ${CONDITIONS_HELP}`,
   parameters: schema(
     {
       fragmentId: S.int('Fragment id'),
@@ -696,6 +942,7 @@ const updateFragment = defineWriteTool({
         description: 'Axis name → allowed value names ({} = always)',
       },
       areas: S.strs('Body area names (outfit item fragments only)'),
+      index: S.int('New position among its owner\'s fragments (0 = first)'),
     },
     ['fragmentId'],
   ),
@@ -715,9 +962,15 @@ const updateFragment = defineWriteTool({
         throw new ToolError('"areas" is only for outfit item fragments')
       next.areaIds = areasArg(o.areas)
     }
+    if (o.index !== undefined) {
+      const order = insertAt(siblingIds(f), [f.id], reqInt(o, 'index'))
+      next.index = order.indexOf(f.id)
+    }
     if (Object.keys(next).length === 0)
-      throw new ToolError('Nothing to change: pass text, conditions or areas')
-    const cur = fragmentSnapshot(f.id) ?? {}
+      throw new ToolError(
+        'Nothing to change: pass text, conditions, areas or index',
+      )
+    const cur = fragmentSnapshotWithIndex(f.id) ?? {}
     const keys = changedKeys(pick(cur, Object.keys(next)), next)
     const target = fragmentLabel(l, ownerName, f.text ?? '')
     return Promise.resolve({
@@ -743,6 +996,10 @@ const updateFragment = defineWriteTool({
             ...(keys.includes('areaIds') && {
               areaIds: parseIdList(next.areaIds),
             }),
+          })
+        if (keys.includes('index'))
+          await libraryWrites.reorderFragments({
+            ids: insertAt(siblingIds(f), [f.id], next.index as number),
           })
         return {
           llm: { ok: true, fragmentId: f.id, changed: keys },
@@ -837,7 +1094,7 @@ const addAxisValue = defineWriteTool({
     const l = localeOf(ctx)
     const value = reqName(o, 'value')
     const ownerObj = objArg(o, 'owner')
-    const owner = ownerObj ? ownerArg(ownerObj).owner : undefined
+    const owner = ownerObj ? ownerArg(ownerObj, pidOf(ctx)).owner : undefined
     const axes = axesFor(owner)
     let axis: NamedAxis | undefined
     if (typeof o.axis === 'number') {

@@ -39,6 +39,13 @@ import {
   tr,
   unknownRef,
 } from './write-helpers'
+import {
+  SLOT_PARTS_SCHEMA,
+  clearedOverrideOutfits,
+  partsDiff,
+  slotPartsNext,
+  writeSlotParts,
+} from './slot-parts'
 import { ToolError } from './types'
 import type { Json, Locale, Obj } from './write-helpers'
 import type { WriteTool } from './write-types'
@@ -231,12 +238,12 @@ const updateProject = defineWriteTool({
 })
 
 const PROJECT_PARAM_KEYS = PARAMETER_KEYS.filter(
-  (k) => k !== 'style' && k !== 'filenameTemplate',
+  (k) => k !== 'style' && k !== 'filenameTemplate' && k !== 'loras',
 )
 
 const updateProjectParameters = defineWriteTool({
   name: 'update_project_parameters',
-  description: `Change generation parameters of a project (merged into the stored parameters JSON). "set" = {key: value}, "unset" = keys to remove (back to the default). Allowed keys: ${PROJECT_PARAM_KEYS.join(', ')}. Examples: {"steps": 28, "scale": 5, "width": 832, "height": 1216, "sampler": "k_euler_ancestral", "model": "nai-diffusion-4-5-full"}. Use set_project_style for the style choice.`,
+  description: `Change generation parameters of a project (merged into the stored parameters JSON). "set" = {key: value}, "unset" = keys to remove (back to the default). Allowed keys: ${PROJECT_PARAM_KEYS.join(', ')}. Examples: {"steps": 28, "scale": 5, "width": 832, "height": 1216, "sampler": "k_euler_ancestral", "model": "nai-diffusion-4-5-full"}. Use set_project_style for the style choice and set_project_loras for LoRAs.`,
   parameters: schema(
     {
       projectId: S.int('Project id'),
@@ -344,42 +351,64 @@ const charHref = (projectId: number) => `/workspace/${projectId}`
 const createCharacter = defineWriteTool({
   name: 'create_character',
   description:
-    'Add a character slot to a project (a character that appears in every image of the project unless turned off per scene). Returns the new characterId.',
+    'Add a character slot to a project (a character that appears in every image of the project unless turned off per scene). Optionally link a parts-library character and set its default outfit, local-axis defaults, LoRAs, position and scene appearance. Returns the new characterId.',
   parameters: schema(
     {
       projectId: S.int('Project id'),
       name: S.str('Character name'),
       charPrompt: S.str('Character prompt'),
       charNegative: S.str('Character negative prompt'),
+      appearance: { type: 'string', enum: ['all', 'selected'] },
+      position: POSITION_SCHEMA,
+      ...SLOT_PARTS_SCHEMA,
     },
     ['projectId', 'name'],
   ),
   grade: 'write',
   planKind: 'character',
-  plan: (o, ctx) => {
+  plan: async (o, ctx) => {
     const l = localeOf(ctx)
     const projectId = reqInt(o, 'projectId')
     const p = projectOrThrow(projectId)
     const name = reqName(o, 'name')
     const charPrompt = optText(o, 'charPrompt') ?? ''
     const charNegative = optText(o, 'charNegative') ?? ''
+    if (
+      o.appearance !== undefined &&
+      o.appearance !== 'all' &&
+      o.appearance !== 'selected'
+    )
+      throw new ToolError('"appearance" must be "all" or "selected"')
+    const position = o.position === undefined ? undefined : positionArg(o.position)
+    const parts = await slotPartsNext(o, undefined, projectId)
     const target = kindLabel(l, 'character', name)
     const after = { name, charPrompt, charNegative }
-    return Promise.resolve({
+    return {
       display: {
         verb: 'create' as const,
         target,
         summary: `${kindLabel(l, 'project', p.name)}`,
         href: charHref(projectId),
       },
-      entries: diffEntries(l, {}, after),
+      entries: [
+        ...diffEntries(l, {}, after),
+        ...partsDiff(l, {}, parts.next, parts.lib),
+      ],
+      ...(parts.notes.length && { note: parts.notes.join(' ') }),
       run: async () => {
         const row = await characterWrites.createCharacter({
           projectId,
           name,
           charPrompt,
           charNegative,
+          ...(position !== undefined && { position }),
         })
+        if (o.appearance !== undefined)
+          await characterWrites.updateCharacter({
+            id: row.id,
+            appearance: o.appearance as 'all' | 'selected',
+          })
+        await writeSlotParts(row.id, parts.next)
         return {
           llm: { ok: true, characterId: row.id, name },
           changes: [
@@ -398,14 +427,14 @@ const createCharacter = defineWriteTool({
           ],
         }
       },
-    })
+    }
   },
 })
 
 const updateCharacter = defineWriteTool({
   name: 'update_character',
   description:
-    "Change a project character's name, prompt, negative, scene appearance default ('all' = every scene, 'selected' = only scenes that turn it on) and/or default position. Text REPLACES the current value.",
+    "Change a project character's name, prompt, negative, scene appearance default ('all' = every scene, 'selected' = only scenes that turn it on), default position, and its parts: linked library character (null unlinks), default outfit (REPLACES the list; variable values of items already in it are kept unless changed), local-axis defaults (\"axes\", null = back to the axis default) and character LoRAs (REPLACES the list). Text REPLACES the current value.",
   parameters: schema(
     {
       characterId: S.int('Character id'),
@@ -414,12 +443,13 @@ const updateCharacter = defineWriteTool({
       charNegative: S.str('Full new character negative'),
       appearance: { type: 'string', enum: ['all', 'selected'] },
       position: POSITION_SCHEMA,
+      ...SLOT_PARTS_SCHEMA,
     },
     ['characterId'],
   ),
   grade: 'write',
   planKind: 'character',
-  plan: (o, ctx) => {
+  plan: async (o, ctx) => {
     const l = localeOf(ctx)
     const id = reqInt(o, 'characterId')
     const c = characterOrThrow(id)
@@ -439,23 +469,36 @@ const updateCharacter = defineWriteTool({
       const p = positionArg(o.position)
       next.position = !p || p.mode === 'ai' ? null : toJson(p)
     }
+    const parts = await slotPartsNext(o, c, c.projectId)
+    Object.assign(next, parts.next)
     if (Object.keys(next).length === 0) throw new ToolError('Nothing to change')
     const cur = characterSnapshot(id) ?? {}
     const keys = changedKeys(pick(cur, Object.keys(next)), next)
     const before = pick(cur, keys)
     const after = pick(next, keys)
+    const partKeys = keys.filter((k) => k in parts.next)
+    const textKeys = keys.filter((k) => !(k in parts.next))
     const target = kindLabel(l, 'character', c.name)
-    return Promise.resolve({
+    return {
       display: {
         verb: 'update' as const,
         target,
         summary: keys.map((k) => fieldLabel(l, k)).join(', '),
         href: charHref(c.projectId),
       },
-      entries: diffEntries(l, before, after),
+      entries: [
+        ...diffEntries(l, pick(before, textKeys), pick(after, textKeys)),
+        ...partsDiff(l, pick(before, partKeys), pick(after, partKeys), parts.lib),
+      ],
       note:
-        keys.length === 0 ? tr(l, 'No change', '바뀌는 것 없음') : undefined,
+        keys.length === 0
+          ? tr(l, 'No change', '바뀌는 것 없음')
+          : parts.notes.length
+            ? parts.notes.join(' ')
+            : undefined,
       run: async () => {
+        const cleared = clearedOverrideOutfits(l, c, pick(after, partKeys))
+        if (partKeys.length) await writeSlotParts(id, pick(after, partKeys))
         if (keys.length) {
           await characterWrites.updateCharacter({
             id,
@@ -490,6 +533,7 @@ const updateCharacter = defineWriteTool({
                   after,
                   undoable: true,
                 },
+                ...cleared,
               ]
             : [],
           broadcast: [
@@ -501,7 +545,7 @@ const updateCharacter = defineWriteTool({
           ],
         }
       },
-    })
+    }
   },
 })
 

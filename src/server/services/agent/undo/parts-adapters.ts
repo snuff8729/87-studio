@@ -26,7 +26,6 @@ import type { Json, Obj } from '../tools/write-helpers'
 import type {
   Condition,
   CoverRule,
-  ItemVariable,
 } from '@/lib/character-parts'
 import {
   parseAxisValues,
@@ -216,10 +215,10 @@ registerUndoAdapter('outfit-item', {
       ...('conditions' in b && { conditions: condOf(b.conditions as Json) }),
       ...('areaIds' in b && { areaIds: idsOf(b.areaIds as Json) }),
       ...('coverRules' in b && {
-        coverRules: parseCoverRules(b.coverRules) as Array<CoverRule>,
+        coverRules: parseCoverRules(b.coverRules),
       }),
       ...('variables' in b && {
-        variables: parseVariables(b.variables) as Array<ItemVariable>,
+        variables: parseVariables(b.variables),
       }),
       // A variable rename is undone by renaming back (tokens + stored values)
       ...(Array.isArray(b['#renames']) && {
@@ -408,6 +407,28 @@ registerUndoAdapter('axis-value', {
       await libraryWrites.renameAxisValue({ id: Number(id), name: b.name })
   },
   remove: (id) => libraryWrites.deleteAxisValue(Number(id)).then(() => {}),
+  // delete undo: before = {name, axisId, index}
+  recreate: async (before) => {
+    const b = (before ?? {}) as Obj
+    const axisId = Number(b.axisId)
+    const v = await libraryWrites.createAxisValue({
+      axisId,
+      name: String(b.name ?? ''),
+    })
+    if (typeof b.index === 'number') {
+      const ids = db
+        .select({ id: libraryAxisValues.id })
+        .from(libraryAxisValues)
+        .where(eq(libraryAxisValues.axisId, axisId))
+        .orderBy(asc(libraryAxisValues.sortOrder), asc(libraryAxisValues.id))
+        .all()
+        .map((r) => r.id)
+      await libraryWrites.reorderAxisValues({
+        ids: insertAt(ids, [v.id], b.index),
+      })
+    }
+    return String(v.id)
+  },
   inUse: (id) => Promise.resolve(axisValueInUse(Number(id))),
 })
 

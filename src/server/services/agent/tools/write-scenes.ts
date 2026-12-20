@@ -89,7 +89,7 @@ function scenesOfProject(projectId: number) {
     .all()
 }
 
-function sceneOrThrow(id: number, ctx: ToolCtx, projectId?: number) {
+export function sceneOrThrow(id: number, ctx: ToolCtx, projectId?: number) {
   const info = sceneInfo(id)
   if (info && (projectId === undefined || info.projectId === projectId))
     return info
@@ -106,12 +106,12 @@ function sceneOrThrow(id: number, ctx: ToolCtx, projectId?: number) {
 }
 
 /** Several scenes; all must be in the same project. */
-function scenesOrThrow(ids: Array<number>, ctx: ToolCtx) {
+export function scenesOrThrow(ids: Array<number>, ctx: ToolCtx) {
   const first = sceneOrThrow(ids[0], ctx)
   return ids.map((id) => sceneOrThrow(id, ctx, first.projectId))
 }
 
-function characterOfProject(id: number, projectId: number) {
+export function characterOfProject(id: number, projectId: number) {
   const c = characterRow(id)
   if (c && c.projectId === projectId) return c
   const list = db
@@ -123,19 +123,19 @@ function characterOfProject(id: number, projectId: number) {
   throw unknownRef('character id (of this project)', id, list)
 }
 
-const sceneHref = (projectId: number, sceneId: number) =>
+export const sceneHref = (projectId: number, sceneId: number) =>
   `/workspace/${projectId}?scene=${sceneId}`
 
 const sceneTarget = (l: Locale, name: string) => kindLabel(l, 'scene', name)
 
-function multiTarget(l: Locale, names: Array<string>) {
+export function multiTarget(l: Locale, names: Array<string>) {
   return names.length === 1
     ? sceneTarget(l, names[0])
     : tr(l, `${names.length} scenes`, `씬 ${names.length}개`)
 }
 
 /** A flat update of one target: changed keys, before/after, record. */
-function flatChange(
+export function flatChange(
   type: ChangeRecordInput['targetType'],
   targetId: string,
   target: string,
@@ -163,9 +163,9 @@ function flatChange(
   return { keys, before, after, record }
 }
 
-const noChange = (l: Locale) => tr(l, 'No change', '바뀌는 것 없음')
+export const noChange = (l: Locale) => tr(l, 'No change', '바뀌는 것 없음')
 
-function sceneBroadcast(
+export function sceneBroadcast(
   projectId: number,
   type: ChangedTarget['type'],
   ids: Array<string>,
@@ -442,7 +442,7 @@ const updateScenePlaceholders = defineWriteTool({
 
 // ─── character overrides ────────────────────────────────────────────────────
 
-function overrideTarget(l: Locale, sceneName: string, charName: string) {
+export function overrideTarget(l: Locale, sceneName: string, charName: string) {
   return `${sceneTarget(l, sceneName)} · ${kindLabel(l, 'character', charName)}`
 }
 
@@ -528,10 +528,11 @@ const updateCharacterOverride = defineWriteTool({
 const setCharacterPresence = defineWriteTool({
   name: 'set_character_presence',
   description:
-    'Set whether a character appears in one scene: "default" (follow the character\'s appearance setting), "on", "off" (removed from the image) or "replace" (use replacePrompt / replaceNegative instead of the character prompt in this scene).',
+    'Set whether a character appears in one scene ("sceneId") or several ("sceneIds", same project): "default" (follow the character\'s appearance setting), "on", "off" (removed from the image) or "replace" (use replacePrompt / replaceNegative instead of the character prompt in the scene).',
   parameters: schema(
     {
       sceneId: S.int('Scene id'),
+      sceneIds: S.ints('Several scene ids (same project)'),
       characterId: S.int('Project character id'),
       presence: { type: 'string', enum: ['default', 'on', 'off', 'replace'] },
       replacePrompt: S.str('Prompt used in this scene when presence = replace'),
@@ -539,14 +540,16 @@ const setCharacterPresence = defineWriteTool({
         'Negative used in this scene when presence = replace',
       ),
     },
-    ['sceneId', 'characterId', 'presence'],
+    ['characterId', 'presence'],
   ),
   grade: 'write',
   planKind: 'scene',
   plan: (o, ctx) => {
     const l = localeOf(ctx)
-    const sceneId = reqInt(o, 'sceneId')
-    const { scene, projectId } = sceneOrThrow(sceneId, ctx)
+    const sceneIdList =
+      o.sceneIds !== undefined ? intList(o, 'sceneIds') : [reqInt(o, 'sceneId')]
+    const infos = scenesOrThrow(sceneIdList, ctx)
+    const projectId = infos[0].projectId
     const c = characterOfProject(reqInt(o, 'characterId'), projectId)
     const presArg = o.presence
     if (!['default', 'on', 'off', 'replace'].includes(String(presArg)))
@@ -560,46 +563,72 @@ const setCharacterPresence = defineWriteTool({
     const rn = optText(o, 'replaceNegative')
     if (rp !== undefined) next.replacePrompt = rp
     if (rn !== undefined) next.replaceNegative = rn
-    const target = overrideTarget(l, scene.name, c.name)
-    const ch = flatChange(
-      'override',
-      overrideId(sceneId, c.id),
-      target,
-      l,
-      overrideSnapshot(sceneId, c.id) ?? {},
-      next,
-    )
+    const rows = infos.map((info) => {
+      const target = overrideTarget(l, info.scene.name, c.name)
+      return {
+        sceneId: info.scene.id,
+        target,
+        ...flatChange(
+          'override',
+          overrideId(info.scene.id, c.id),
+          target,
+          l,
+          overrideSnapshot(info.scene.id, c.id) ?? {},
+          next,
+        ),
+      }
+    })
+    const changed = rows.filter((r) => r.record)
     return Promise.resolve({
       display: {
         verb: 'update' as const,
-        target,
+        target:
+          rows.length === 1
+            ? rows[0].target
+            : `${multiTarget(
+                l,
+                infos.map((i) => i.scene.name),
+              )} · ${kindLabel(l, 'character', c.name)}`,
         summary: String(presArg),
-        href: sceneHref(projectId, sceneId),
+        href:
+          infos.length === 1
+            ? sceneHref(projectId, infos[0].scene.id)
+            : `/workspace/${projectId}`,
       },
-      entries: diffEntries(l, ch.before, ch.after),
-      note: ch.keys.length ? undefined : noChange(l),
+      entries:
+        rows.length === 1
+          ? diffEntries(l, rows[0].before, rows[0].after)
+          : rows.flatMap((r) => diffEntries(l, r.before, r.after, r.target)),
+      note: changed.length ? undefined : noChange(l),
       run: async () => {
-        if (ch.record) {
+        for (const r of changed) {
           await sceneWrites.setCharacterPresence({
-            sceneId,
+            sceneId: r.sceneId,
             characterId: c.id,
-            ...('presence' in ch.after && {
-              presence: ch.after.presence as PresenceSetting,
+            ...('presence' in r.after && {
+              presence: r.after.presence as PresenceSetting,
             }),
-            ...('replacePrompt' in ch.after && {
-              replacePrompt: String(ch.after.replacePrompt ?? ''),
+            ...('replacePrompt' in r.after && {
+              replacePrompt: String(r.after.replacePrompt ?? ''),
             }),
-            ...('replaceNegative' in ch.after && {
-              replaceNegative: String(ch.after.replaceNegative ?? ''),
+            ...('replaceNegative' in r.after && {
+              replaceNegative: String(r.after.replaceNegative ?? ''),
             }),
           })
         }
         return {
-          llm: { ok: true, sceneId, characterId: c.id, presence: presArg },
-          changes: ch.record ? [ch.record] : [],
-          broadcast: sceneBroadcast(projectId, 'override', [
-            overrideId(sceneId, c.id),
-          ]),
+          llm: {
+            ok: true,
+            updatedScenes: changed.map((r) => r.sceneId),
+            characterId: c.id,
+            presence: presArg,
+          },
+          changes: changed.map((r) => r.record as ChangeRecordInput),
+          broadcast: sceneBroadcast(
+            projectId,
+            'override',
+            rows.map((r) => overrideId(r.sceneId, c.id)),
+          ),
         }
       },
     })

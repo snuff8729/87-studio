@@ -211,6 +211,10 @@ const KINDS = {
   outfitItem: ['Outfit item', '의상'],
   fragment: ['Fragment', '조각'],
   axisValue: ['Axis value', '축 값'],
+  preset: ['Outfit preset', '코디'],
+  axis: ['Axis', '축'],
+  area: ['Body area', '부위'],
+  lora: ['LoRA', '로라'],
 } as const
 
 /** `씬 "웃음"` / `Scene "웃음"` */
@@ -249,6 +253,18 @@ const FIELDS: Record<string, [string, string]> = {
   areaIds: ['Areas', '부위'],
   characters: ['Characters', '캐릭터'],
   globalAxisValues: ['Axes', '축'],
+  libraryCharacterId: ['Library character', '라이브러리 캐릭터'],
+  outfit: ['Outfit', '의상'],
+  coverRules: ['Cover rules', '가림 규칙'],
+  variables: ['Variables', '변수'],
+  thumbnailImageId: ['Thumbnail', '썸네일'],
+  loraOff: ['Project LoRAs off here', '이 씬에서 끈 프로젝트 로라'],
+  index: ['Position in list', '순서'],
+  values: ['Values', '값'],
+  parentId: ['Parent area', '상위 부위'],
+  entries: ['Items', '아이템'],
+  defaultStrength: ['Default strength', '기본 강도'],
+  triggers: ['Keywords', '키워드'],
 }
 
 /** Human label of a (possibly flattened) field: `expression`, `Parameters · steps`. */

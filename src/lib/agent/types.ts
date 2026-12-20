@@ -48,6 +48,8 @@ export interface QuickSummary {
   negative: string
   characters: Array<{ name: string; prompt: string; negative: string }>
   parameters: { [key: string]: JsonValue }
+  globalAxisValues?: JsonValue
+  count?: number
 }
 
 export interface ScreenContext {
@@ -67,6 +69,8 @@ export interface ScreenContext {
   characterName?: string
   /** Quick Generate character selected in its Chars tab (0-based) */
   quickCharacterIndex?: number
+  /** Names of the ids above, filled by the server (`project`, `axis:<id>`, …) */
+  names?: Record<string, string>
   bundle?: string
   styleId?: number
   galleryFilters?: Record<string, string>
