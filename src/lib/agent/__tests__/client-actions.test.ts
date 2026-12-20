@@ -229,3 +229,73 @@ describe('invalidationFor', () => {
     expect(invalidationFor([{ type: 'image', id: '1' }]).router).toBe(true)
   })
 })
+
+describe('Quick characters: duplicate, move, LoRAs', () => {
+  it('duplicate copies every value under a new id and name', () => {
+    const s = base()
+    s.characters[0] = {
+      ...s.characters[0],
+      outfit: [{ id: 3, vars: { color: 'red' } }],
+      axisValues: { 7: 70 },
+    }
+    const r = applyQuickAction(
+      s,
+      { type: 'quick.character.duplicate', index: 0 },
+      () => 'new1',
+    )
+    expect(r.state.characters).toHaveLength(3)
+    expect(r.state.characters[2]).toEqual({
+      ...s.characters[0],
+      id: 'new1',
+      name: 'Alice copy',
+    })
+    // a deep copy: editing the copy leaves the source alone
+    r.state.characters[2].outfit![0].vars!.color = 'blue'
+    expect(s.characters[0].outfit![0].vars!.color).toBe('red')
+  })
+
+  it('move clamps the target and checks the index', () => {
+    const r = applyQuickAction(base(), {
+      type: 'quick.character.move',
+      index: 0,
+      to: 9,
+    })
+    expect(r.state.characters.map((c) => c.name)).toEqual(['Bob', 'Alice'])
+    expect(() =>
+      applyQuickAction(base(), { type: 'quick.character.move', index: 5, to: 0 }),
+    ).toThrow(ClientActionError)
+  })
+
+  it('character LoRAs are sanitized; an empty list removes the field', () => {
+    const r = applyQuickAction(base(), {
+      type: 'quick.character.update',
+      index: 1,
+      patch: {
+        loras: [{ name: 'a.safetensors', strength: 0.555, triggers: ['k'] }],
+      },
+    })
+    expect(r.state.characters[1].loras).toEqual([
+      { name: 'a.safetensors', strength: 0.56, triggers: ['k'] },
+    ])
+    const r2 = applyQuickAction(r.state, {
+      type: 'quick.character.update',
+      index: 1,
+      patch: { loras: [] },
+    })
+    expect('loras' in r2.state.characters[1]).toBe(false)
+  })
+
+  it('new parts targets refresh the library / LoRA queries', () => {
+    expect(
+      invalidationFor([
+        { type: 'outfit-preset', id: '1' },
+        { type: 'axis', id: '2' },
+        { type: 'area', id: '3' },
+      ]),
+    ).toEqual({ router: false, queryKeys: [['library']] })
+    expect(invalidationFor([{ type: 'lora', id: 'x.safetensors' }])).toEqual({
+      router: false,
+      queryKeys: [['loras'], ['lora', 'x.safetensors']],
+    })
+  })
+})

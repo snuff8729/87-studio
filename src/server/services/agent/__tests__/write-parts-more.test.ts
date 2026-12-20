@@ -1,0 +1,870 @@
+import { describe, expect, it, vi } from 'vitest'
+
+await vi.hoisted(async () => {
+  const { mkdtempSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  process.env.STUDIO_DATA_DIR = mkdtempSync(join(tmpdir(), 'agent-wpm-'))
+})
+
+vi.mock('../../../db', async () => {
+  const Database = (await import('better-sqlite3')).default
+  const { drizzle } = await import('drizzle-orm/better-sqlite3')
+  const { migrate } = await import('drizzle-orm/better-sqlite3/migrator')
+  const schema = await import('../../../db/schema')
+  const sqlite = new Database(':memory:')
+  sqlite.pragma('foreign_keys = ON')
+  const db = drizzle(sqlite, { schema })
+  migrate(db, { migrationsFolder: 'src/server/db/migrations' })
+  return { db }
+})
+
+const fs = await import('node:fs')
+const path = await import('node:path')
+const os = await import('node:os')
+const { db } = await import('../../../db')
+const schema = await import('../../../db/schema')
+const { asc, eq } = await import('drizzle-orm')
+const h = await import('./write-harness')
+const libraryWrites = await import('../../writes/library')
+const { findTool } = await import('../tools/registry')
+
+let n = 0
+const uniq = (s: string) => `${s}${++n}`
+
+// ─── fixtures ───────────────────────────────────────────────────────────────
+
+/** A ComfyUI folder with LoRA files (header only) — no ComfyUI server. */
+function loraFolder() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-wpm-comfy-'))
+  const dir = path.join(root, 'models', 'loras')
+  fs.mkdirSync(dir, { recursive: true })
+  const write = (name: string, meta: Record<string, string>) => {
+    const json = Buffer.from(JSON.stringify({ __metadata__: meta }))
+    const len = Buffer.alloc(8)
+    len.writeBigUInt64LE(BigInt(json.length))
+    fs.writeFileSync(path.join(dir, name), Buffer.concat([len, json]))
+  }
+  write('bibi_v6.safetensors', { 'modelspec.trigger_phrase': 'bibi, pink hair' })
+  write('flat.safetensors', {})
+  for (const [key, value] of [
+    ['comfy_dir', root],
+    ['comfy_url', 'http://127.0.0.1:9'],
+  ])
+    db.insert(schema.settings)
+      .values({ key, value })
+      .onConflictDoUpdate({ target: schema.settings.key, set: { value } })
+      .run()
+}
+loraFolder()
+
+function project() {
+  const p = db
+    .insert(schema.projects)
+    .values({ name: uniq('P'), parameters: '{}' })
+    .returning()
+    .get()
+  const pack = db
+    .insert(schema.projectScenePacks)
+    .values({ projectId: p.id, name: 'Pack' })
+    .returning()
+    .get()
+  const scene = (name: string, sortOrder: number) =>
+    db
+      .insert(schema.projectScenes)
+      .values({ projectScenePackId: pack.id, name, sortOrder })
+      .returning()
+      .get().id
+  const s1 = scene('One', 0)
+  const s2 = scene('Two', 1)
+  const c = db
+    .insert(schema.characters)
+    .values({ projectId: p.id, name: 'Rina', slotIndex: 0 })
+    .returning()
+    .get()
+  return { projectId: p.id, s1, s2, characterId: c.id }
+}
+
+async function library() {
+  const ch = await libraryWrites.createLibraryCharacter({ name: uniq('Lib') })
+  await libraryWrites.createFragment({ characterId: ch.id, text: 'silver hair' })
+  const item = await libraryWrites.createOutfitItem({
+    name: uniq('Blazer'),
+    variables: [{ name: 'color', default: 'navy' }],
+  })
+  await libraryWrites.createFragment({
+    itemId: item.id,
+    text: '@{var:color} blazer',
+  })
+  const zip = await libraryWrites.createAxis({
+    name: 'Zipper',
+    ownerItemId: item.id,
+    values: ['Closed', 'Open'],
+  })
+  const skirt = await libraryWrites.createOutfitItem({ name: uniq('Skirt') })
+  return { ch, item, zip, skirt }
+}
+
+const slot = (id: number) =>
+  db.select().from(schema.characters).where(eq(schema.characters.id, id)).get()!
+const override = (sceneId: number, characterId: number) =>
+  db
+    .select()
+    .from(schema.characterSceneOverrides)
+    .all()
+    .find(
+      (o) => o.projectSceneId === sceneId && o.characterId === characterId,
+    )
+const globalAxis = (name: string) => {
+  const a = db
+    .select()
+    .from(schema.libraryAxes)
+    .all()
+    .find(
+      (x) =>
+        x.name === name && x.ownerCharacterId == null && x.ownerItemId == null,
+    )!
+  const values = db
+    .select()
+    .from(schema.libraryAxisValues)
+    .where(eq(schema.libraryAxisValues.axisId, a.id))
+    .orderBy(asc(schema.libraryAxisValues.sortOrder))
+    .all()
+  return { ...a, values }
+}
+const results = (o: Array<{ result: string }>) => o.map((x) => x.result)
+
+// ─── project character parts ────────────────────────────────────────────────
+
+describe('character slot parts', () => {
+  it('update_character links, sets outfit vars / local axes / LoRAs; undo restores', async () => {
+    const p = project()
+    const lib = await library()
+    const { rows } = await h.apply('update_character', {
+      characterId: p.characterId,
+      libraryCharacter: lib.ch.name,
+      outfit: [{ item: lib.item.name, vars: { color: 'red' } }, lib.skirt.id],
+      axes: { Zipper: 'Open' },
+      loras: [{ name: 'bibi_v6', strength: 0.7 }],
+    })
+    const c = slot(p.characterId)
+    expect(c.libraryCharacterId).toBe(lib.ch.id)
+    expect(JSON.parse(c.outfitItemIds!)).toEqual([
+      { id: lib.item.id, vars: { color: 'red' } },
+      { id: lib.skirt.id },
+    ])
+    expect(JSON.parse(c.axisValues!)).toEqual({
+      [lib.zip.id]: lib.zip.values[1].id,
+    })
+    // default-on keyword of the LoRA comes along
+    expect(JSON.parse(c.loras)).toEqual([
+      { name: 'bibi_v6.safetensors', strength: 0.7, triggers: ['bibi', 'pink hair'] },
+    ])
+    // re-sending the outfit without vars keeps the stored value
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      outfit: [lib.skirt.name, lib.item.name],
+    })
+    expect(JSON.parse(slot(p.characterId).outfitItemIds!)).toEqual([
+      { id: lib.skirt.id },
+      { id: lib.item.id, vars: { color: 'red' } },
+    ])
+    expect(results(await h.undoAll(rows))).toEqual(['skip-changed'])
+  })
+
+  it('undo of a slot change; a later manual edit is not overwritten', async () => {
+    const p = project()
+    const lib = await library()
+    const { rows } = await h.apply('update_character', {
+      characterId: p.characterId,
+      libraryCharacter: lib.ch.id,
+      outfit: [lib.item.id],
+    })
+    expect(results(await h.undoAll(rows))).toEqual(['undone'])
+    const c = slot(p.characterId)
+    expect(c.libraryCharacterId).toBeNull()
+    expect(JSON.parse(c.outfitItemIds!)).toEqual([])
+  })
+
+  it('unknown LoRA (list known) and foreign keywords are refused', async () => {
+    const p = project()
+    await expect(
+      h.preview('update_character', {
+        characterId: p.characterId,
+        loras: ['nope'],
+      }),
+    ).rejects.toThrow(/Unknown LoRA "nope"/)
+    await expect(
+      h.preview('update_character', {
+        characterId: p.characterId,
+        loras: [{ name: 'flat', keywords: ['bibi'] }],
+      }),
+    ).rejects.toThrow(/no keyword "bibi"/)
+  })
+
+  it('unlinking with an empty outfit clears scene outfits; undo puts them back', async () => {
+    const p = project()
+    const lib = await library()
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      libraryCharacter: lib.ch.id,
+    })
+    await h.apply('set_character_scene_parts', {
+      sceneIds: [p.s1],
+      characterId: p.characterId,
+      outfit: [lib.skirt.name],
+    })
+    const { rows } = await h.apply('update_character', {
+      characterId: p.characterId,
+      libraryCharacter: null,
+    })
+    expect(override(p.s1, p.characterId)?.outfitItemIds).toBeNull()
+    expect(rows).toHaveLength(2)
+    expect(results(await h.undoAll(rows))).toEqual(['undone', 'undone'])
+    expect(slot(p.characterId).libraryCharacterId).toBe(lib.ch.id)
+    expect(JSON.parse(override(p.s1, p.characterId)!.outfitItemIds!)).toEqual([
+      { id: lib.skirt.id },
+    ])
+  })
+
+  it('set_character_scene_parts: several scenes, global + local axes, reset, undo', async () => {
+    const p = project()
+    const lib = await library()
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      outfit: [lib.item.id],
+    })
+    const view = globalAxis('View')
+    const { rows } = await h.apply('set_character_scene_parts', {
+      sceneIds: [p.s1, p.s2],
+      characterId: p.characterId,
+      outfit: [{ item: lib.item.id, vars: { color: 'black' } }],
+      axes: { View: 'Back', [`Zipper (${lib.item.name})`]: 'Open' },
+    })
+    for (const s of [p.s1, p.s2]) {
+      const o = override(s, p.characterId)!
+      expect(JSON.parse(o.outfitItemIds!)).toEqual([
+        { id: lib.item.id, vars: { color: 'black' } },
+      ])
+      expect(JSON.parse(o.axisValues!)).toEqual({
+        [view.id]: view.values.find((v) => v.name === 'Back')!.id,
+        [lib.zip.id]: lib.zip.values[1].id,
+      })
+    }
+    const reset = await h.apply('set_character_scene_parts', {
+      sceneIds: [p.s2],
+      characterId: p.characterId,
+      reset: true,
+    })
+    const o2 = override(p.s2, p.characterId)!
+    expect(o2.outfitItemIds).toBeNull()
+    expect(JSON.parse(o2.axisValues!)).toEqual({})
+    expect(results(await h.undoAll(reset.rows))).toEqual(['undone'])
+    expect(JSON.parse(override(p.s2, p.characterId)!.axisValues!)).toHaveProperty(
+      String(view.id),
+    )
+    expect(results(await h.undoAll(rows))).toEqual(['undone', 'undone'])
+    expect(override(p.s1, p.characterId)!.outfitItemIds).toBeNull()
+    expect(JSON.parse(override(p.s1, p.characterId)!.axisValues!)).toEqual({})
+  })
+
+  it('set_character_presence takes several scenes', async () => {
+    const p = project()
+    const { rows } = await h.apply('set_character_presence', {
+      sceneIds: [p.s1, p.s2],
+      characterId: p.characterId,
+      presence: 'off',
+    })
+    expect(override(p.s1, p.characterId)!.presence).toBe('off')
+    expect(override(p.s2, p.characterId)!.presence).toBe('off')
+    expect(results(await h.undoAll(rows))).toEqual(['undone', 'undone'])
+    expect(override(p.s2, p.characterId)!.presence).toBeNull()
+  })
+
+  it('detach_character copies + relinks; undo all relinks and removes the copies', async () => {
+    const p = project()
+    const lib = await library()
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      libraryCharacter: lib.ch.id,
+      outfit: [{ item: lib.item.id, vars: { color: 'red' } }],
+      axes: { Zipper: 'Open' },
+    })
+    const { rows, llm } = await h.apply('detach_character', {
+      characterId: p.characterId,
+    })
+    const c = slot(p.characterId)
+    expect(c.libraryCharacterId).not.toBe(lib.ch.id)
+    const copyItem = (llm.itemIdMap as Record<string, number>)[String(lib.item.id)]
+    expect(JSON.parse(c.outfitItemIds!)).toEqual([
+      { id: copyItem, vars: { color: 'red' } },
+    ])
+    // the copy is reachable by name within the project (global wins only for globals)
+    const copyRow = db
+      .select()
+      .from(schema.libraryCharacters)
+      .where(eq(schema.libraryCharacters.id, c.libraryCharacterId!))
+      .get()!
+    expect(copyRow.projectId).toBe(p.projectId)
+    const out = await h.undoAll(rows)
+    expect(out.every((o) => o.result === 'undone')).toBe(true)
+    const back = slot(p.characterId)
+    expect(back.libraryCharacterId).toBe(lib.ch.id)
+    expect(JSON.parse(back.outfitItemIds!)).toEqual([
+      { id: lib.item.id, vars: { color: 'red' } },
+    ])
+    expect(JSON.parse(back.axisValues!)).toEqual({
+      [lib.zip.id]: lib.zip.values[1].id,
+    })
+    expect(
+      db
+        .select()
+        .from(schema.libraryCharacters)
+        .where(eq(schema.libraryCharacters.id, copyRow.id))
+        .get(),
+    ).toBeUndefined()
+  })
+})
+
+// ─── LoRAs ──────────────────────────────────────────────────────────────────
+
+describe('LoRA tools', () => {
+  it('update_project_parameters refuses loras; set_project_loras + undo', async () => {
+    const p = project()
+    await expect(
+      h.preview('update_project_parameters', {
+        projectId: p.projectId,
+        set: { loras: [] },
+      }),
+    ).rejects.toThrow(/Unknown parameter "loras"/)
+    const { rows } = await h.apply('set_project_loras', {
+      projectId: p.projectId,
+      loras: ['flat'],
+    })
+    const params = () =>
+      JSON.parse(
+        db
+          .select()
+          .from(schema.projects)
+          .where(eq(schema.projects.id, p.projectId))
+          .get()!.parameters!,
+      ) as Record<string, unknown>
+    expect(params().loras).toEqual([
+      { name: 'flat.safetensors', strength: 1, triggers: [] },
+    ])
+    expect(results(await h.undoAll(rows))).toEqual(['undone'])
+    expect(params().loras).toBeUndefined()
+  })
+
+  it('set_scene_loras: add, project off, undo', async () => {
+    const p = project()
+    await h.apply('set_project_loras', {
+      projectId: p.projectId,
+      loras: ['flat'],
+    })
+    const { rows } = await h.apply('set_scene_loras', {
+      sceneIds: [p.s1],
+      add: [{ name: 'bibi_v6.safetensors', strength: 0.5, keywords: ['bibi'] }],
+      projectOff: ['flat'],
+    })
+    const s = () =>
+      db
+        .select()
+        .from(schema.projectScenes)
+        .where(eq(schema.projectScenes.id, p.s1))
+        .get()!
+    expect(JSON.parse(s().loras)).toEqual([
+      { name: 'bibi_v6.safetensors', strength: 0.5, triggers: ['bibi'] },
+    ])
+    expect(JSON.parse(s().loraOff)).toEqual(['flat.safetensors'])
+    expect(results(await h.undoAll(rows))).toEqual(['undone'])
+    expect(JSON.parse(s().loras)).toEqual([])
+    expect(JSON.parse(s().loraOff)).toEqual([])
+  })
+
+  it('update_lora edits keywords / default strength; undo restores', async () => {
+    const { rows } = await h.apply('update_lora', {
+      name: 'bibi_v6',
+      add: ['twin tails'],
+      on: ['twin tails'],
+      off: ['pink hair'],
+      defaultStrength: 0.8,
+    })
+    const row = () =>
+      db
+        .select()
+        .from(schema.loras)
+        .where(eq(schema.loras.name, 'bibi_v6.safetensors'))
+        .get()!
+    expect(
+      JSON.parse(row().triggers).map(
+        (t: { text: string; defaultOn: boolean }) => [t.text, t.defaultOn],
+      ),
+    ).toEqual([
+      ['bibi', true],
+      ['pink hair', false],
+      ['twin tails', true],
+    ])
+    expect(row().defaultStrength).toBe(0.8)
+    expect(results(await h.undoAll(rows))).toEqual(['undone'])
+    expect(row().defaultStrength).toBe(1)
+    expect(JSON.parse(row().triggers)).toHaveLength(2)
+  })
+})
+
+// ─── library: items, characters, variables, fragments ──────────────────────
+
+describe('parts library tools', () => {
+  it('renameVariables rewrites tokens + stored values; undo renames back', async () => {
+    const p = project()
+    const lib = await library()
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      outfit: [{ item: lib.item.id, vars: { color: 'red' } }],
+    })
+    const preset = await libraryWrites.createPreset({
+      name: uniq('Uniform'),
+      itemIds: [{ id: lib.item.id, vars: { color: 'grey' } }],
+    })
+    const { rows } = await h.apply('update_outfit_item', {
+      id: lib.item.id,
+      renameVariables: { color: 'colour' },
+      variables: [{ name: 'colour' }, { name: 'size', default: 'M' }],
+    })
+    const frag = () =>
+      db
+        .select()
+        .from(schema.fragments)
+        .where(eq(schema.fragments.itemId, lib.item.id))
+        .get()!.text
+    expect(frag()).toBe('@{var:colour} blazer')
+    expect(JSON.parse(slot(p.characterId).outfitItemIds!)).toEqual([
+      { id: lib.item.id, vars: { colour: 'red' } },
+    ])
+    const presetRow = () =>
+      db
+        .select()
+        .from(schema.outfitPresets)
+        .where(eq(schema.outfitPresets.id, preset.id))
+        .get()!
+    expect(JSON.parse(presetRow().itemIds!)).toEqual([
+      { id: lib.item.id, vars: { colour: 'grey' } },
+    ])
+    expect(results(await h.undoAll(rows))).toEqual(['undone'])
+    expect(frag()).toBe('@{var:color} blazer')
+    expect(JSON.parse(presetRow().itemIds!)).toEqual([
+      { id: lib.item.id, vars: { color: 'grey' } },
+    ])
+    const item = db
+      .select()
+      .from(schema.outfitItems)
+      .where(eq(schema.outfitItems.id, lib.item.id))
+      .get()!
+    expect(JSON.parse(item.variables!)).toEqual([
+      { name: 'color', default: 'navy' },
+    ])
+  })
+
+  it('cover rules by area name; undo is skipped after a manual edit', async () => {
+    const lib = await library()
+    const { rows } = await h.apply('update_outfit_item', {
+      id: lib.item.id,
+      coverRules: [{ conditions: { View: ['Front'] }, covers: ['Top'] }],
+    })
+    const item = () =>
+      db
+        .select()
+        .from(schema.outfitItems)
+        .where(eq(schema.outfitItems.id, lib.item.id))
+        .get()!
+    expect(JSON.parse(item().coverRules!)).toHaveLength(1)
+    await libraryWrites.updateOutfitItem({ id: lib.item.id, coverRules: [] })
+    expect(results(await h.undoAll(rows))).toEqual(['skip-changed'])
+  })
+
+  it('fragments: insert at index, move; undo restores the order', async () => {
+    const lib = await library()
+    await libraryWrites.createFragment({ itemId: lib.item.id, text: 'b' })
+    const texts = () =>
+      db
+        .select()
+        .from(schema.fragments)
+        .where(eq(schema.fragments.itemId, lib.item.id))
+        .orderBy(asc(schema.fragments.sortOrder), asc(schema.fragments.id))
+        .all()
+        .map((f) => f.text)
+    const add = await h.apply('add_fragments', {
+      owner: { itemId: lib.item.id },
+      fragments: [{ text: 'first' }],
+      index: 0,
+    })
+    expect(texts()).toEqual(['first', '@{var:color} blazer', 'b'])
+    const bId = db
+      .select()
+      .from(schema.fragments)
+      .all()
+      .find((f) => f.itemId === lib.item.id && f.text === 'b')!.id
+    const mv = await h.apply('update_fragment', { fragmentId: bId, index: 0 })
+    expect(texts()).toEqual(['b', 'first', '@{var:color} blazer'])
+    expect(results(await h.undoAll(mv.rows))).toEqual(['undone'])
+    expect(texts()).toEqual(['first', '@{var:color} blazer', 'b'])
+    await h.undoAll(add.rows)
+    expect(texts()).toEqual(['@{var:color} blazer', 'b'])
+  })
+
+  it('delete_library_character: undo recreates fragments + local axes and relinks slots', async () => {
+    const p = project()
+    const lib = await library()
+    const pose = await libraryWrites.createAxis({
+      name: 'Pose',
+      ownerCharacterId: lib.ch.id,
+      values: ['Stand', 'Sit'],
+    })
+    await libraryWrites.createFragment({
+      characterId: lib.ch.id,
+      text: 'sitting',
+      conditions: { [pose.id]: [pose.values[1].id] },
+    })
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      libraryCharacter: lib.ch.id,
+      axes: { Pose: 'Sit' },
+    })
+    const pre = await h.preview('delete_library_character', { id: lib.ch.id })
+    expect(pre.irreversible).toBe(false)
+    const { rows } = await h.apply('delete_library_character', { id: lib.ch.id })
+    expect(slot(p.characterId).libraryCharacterId).toBeNull()
+    expect(results(await h.undoAll(rows))).toEqual(['undone'])
+    const c = slot(p.characterId)
+    expect(c.libraryCharacterId).not.toBeNull()
+    const recreated = c.libraryCharacterId!
+    const newAxis = db
+      .select()
+      .from(schema.libraryAxes)
+      .all()
+      .find((a) => a.ownerCharacterId === recreated)!
+    const sit = db
+      .select()
+      .from(schema.libraryAxisValues)
+      .all()
+      .find((v) => v.axisId === newAxis.id && v.name === 'Sit')!
+    expect(JSON.parse(c.axisValues!)).toEqual({ [newAxis.id]: sit.id })
+    const fr = db
+      .select()
+      .from(schema.fragments)
+      .where(eq(schema.fragments.characterId, recreated))
+      .orderBy(asc(schema.fragments.sortOrder))
+      .all()
+    expect(fr.map((f) => f.text)).toEqual(['silver hair', 'sitting'])
+    expect(JSON.parse(fr[1].conditions!)).toEqual({ [newAxis.id]: [sit.id] })
+  })
+
+  it('delete with linked images is irreversible', async () => {
+    const lib = await library()
+    const p = project()
+    const job = db
+      .insert(schema.generationJobs)
+      .values({
+        projectId: p.projectId,
+        projectSceneId: p.s1,
+        resolvedPrompts: '{}',
+        resolvedParameters: '{}',
+      })
+      .returning()
+      .get()
+    const img = db
+      .insert(schema.generatedImages)
+      .values({
+        jobId: job.id,
+        projectId: p.projectId,
+        projectSceneId: p.s1,
+        filePath: 'data/images/x.png',
+      })
+      .returning()
+      .get()
+    db.insert(schema.imageLibraryLinks)
+      .values({ imageId: img.id, kind: 'item', refId: lib.item.id })
+      .run()
+    const pre = await h.preview('delete_outfit_item', { id: lib.item.id })
+    expect(pre.irreversible).toBe(true)
+  })
+
+  it('delete_outfit_item: undo puts the item back into outfits and presets', async () => {
+    const p = project()
+    const lib = await library()
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      outfit: [{ item: lib.item.id, vars: { color: 'red' } }],
+    })
+    const preset = await libraryWrites.createPreset({
+      name: uniq('Set'),
+      itemIds: [{ id: lib.item.id }, { id: lib.skirt.id }],
+    })
+    const { rows } = await h.apply('delete_outfit_item', { id: lib.item.id })
+    expect(results(await h.undoAll(rows))).toEqual(['undone'])
+    const outfit = JSON.parse(slot(p.characterId).outfitItemIds!) as Array<{
+      id: number
+      vars?: Record<string, string>
+    }>
+    expect(outfit).toHaveLength(1)
+    expect(outfit[0].id).not.toBe(lib.item.id)
+    expect(outfit[0].vars).toEqual({ color: 'red' })
+    const pr = JSON.parse(
+      db
+        .select()
+        .from(schema.outfitPresets)
+        .where(eq(schema.outfitPresets.id, preset.id))
+        .get()!.itemIds!,
+    ) as Array<{ id: number }>
+    expect(pr.map((e) => e.id)).toEqual([outfit[0].id, lib.skirt.id])
+  })
+
+  it('duplicate_outfit_item: undo removes the copy unless it was edited', async () => {
+    const lib = await library()
+    const a = await h.apply('duplicate_outfit_item', { id: lib.item.id })
+    const copyId = a.llm.outfitItemId as number
+    expect(
+      db
+        .select()
+        .from(schema.fragments)
+        .where(eq(schema.fragments.itemId, copyId))
+        .all(),
+    ).toHaveLength(1)
+    await libraryWrites.createFragment({ itemId: copyId, text: 'extra' })
+    expect(results(await h.undoAll(a.rows))).toEqual(['skip-in-use'])
+    const b = await h.apply('duplicate_outfit_item', { id: lib.item.id })
+    expect(results(await h.undoAll(b.rows))).toEqual(['undone'])
+  })
+})
+
+// ─── presets, axes, areas ───────────────────────────────────────────────────
+
+describe('presets, axes and areas', () => {
+  it('preset create / update keeps vars / delete + undo recreate', async () => {
+    const lib = await library()
+    const name = uniq('Uniform')
+    await h.apply('create_preset', {
+      name,
+      items: [{ item: lib.item.name, vars: { color: 'red' } }],
+    })
+    const row = () =>
+      db
+        .select()
+        .from(schema.outfitPresets)
+        .all()
+        .find((x) => x.name === name)
+    await h.apply('update_preset', {
+      name,
+      items: [lib.skirt.id, lib.item.id],
+    })
+    expect(JSON.parse(row()!.itemIds!)).toEqual([
+      { id: lib.skirt.id },
+      { id: lib.item.id, vars: { color: 'red' } },
+    ])
+    const del = await h.apply('delete_preset', { name })
+    expect(row()).toBeUndefined()
+    expect(results(await h.undoAll(del.rows))).toEqual(['undone'])
+    expect(JSON.parse(row()!.itemIds!)).toHaveLength(2)
+  })
+
+  it('create_axis / update_axis (rename, reorder = new default) / delete + undo', async () => {
+    const name = uniq('Mood')
+    const c = await h.apply('create_axis', {
+      name,
+      values: ['Calm', 'Angry'],
+    })
+    const axisId = c.llm.axisId as number
+    const values = () =>
+      db
+        .select()
+        .from(schema.libraryAxisValues)
+        .where(eq(schema.libraryAxisValues.axisId, axisId))
+        .orderBy(asc(schema.libraryAxisValues.sortOrder))
+        .all()
+        .map((v) => v.name)
+    const u = await h.apply('update_axis', {
+      axis: axisId,
+      renameValues: { Angry: 'Mad' },
+      values: ['Mad', 'Calm'],
+    })
+    expect(values()).toEqual(['Mad', 'Calm'])
+    expect(results(await h.undoAll(u.rows))).toEqual(['undone'])
+    expect(values()).toEqual(['Calm', 'Angry'])
+    const pre = await h.preview('delete_axis', { axis: name })
+    expect(pre.irreversible).toBe(false)
+    const d = await h.apply('delete_axis', { axis: name })
+    expect(results(await h.undoAll(d.rows))).toEqual(['undone'])
+    const back = db
+      .select()
+      .from(schema.libraryAxes)
+      .all()
+      .find((a) => a.name === name)!
+    expect(
+      db
+        .select()
+        .from(schema.libraryAxisValues)
+        .where(eq(schema.libraryAxisValues.axisId, back.id))
+        .orderBy(asc(schema.libraryAxisValues.sortOrder))
+        .all()
+        .map((v) => v.name),
+    ).toEqual(['Calm', 'Angry'])
+  })
+
+  it('deleting an axis / value used in a condition is irreversible; an unused value comes back', async () => {
+    const lib = await library()
+    await libraryWrites.createFragment({
+      itemId: lib.item.id,
+      text: 'open',
+      conditions: { [lib.zip.id]: [lib.zip.values[1].id] },
+    })
+    const pre = await h.preview('delete_axis', {
+      axis: `Zipper (${lib.item.name})`,
+    })
+    expect(pre.irreversible).toBe(true)
+    const pv = await h.preview('delete_axis_value', {
+      axis: 'Zipper',
+      owner: { itemId: lib.item.id },
+      value: 'Open',
+    })
+    expect(pv.irreversible).toBe(true)
+    const d = await h.apply('delete_axis_value', {
+      axis: `Zipper (${lib.item.name})`,
+      value: 'Closed',
+    })
+    expect(results(await h.undoAll(d.rows))).toEqual(['undone'])
+    expect(
+      db
+        .select()
+        .from(schema.libraryAxisValues)
+        .where(eq(schema.libraryAxisValues.axisId, lib.zip.id))
+        .orderBy(asc(schema.libraryAxisValues.sortOrder))
+        .all()
+        .map((v) => v.name),
+    ).toEqual(['Closed', 'Open'])
+  })
+
+  it('areas: create under a parent, move, delete + undo; a used area is irreversible', async () => {
+    const name = uniq('Collar')
+    await h.apply('create_area', { name, parent: 'Top' })
+    const row = () =>
+      db
+        .select()
+        .from(schema.libraryAreas)
+        .all()
+        .find((a) => a.name === name)
+    const top = db
+      .select()
+      .from(schema.libraryAreas)
+      .all()
+      .find((a) => a.name === 'Top')!
+    expect(row()!.parentId).toBe(top.id)
+    const u = await h.apply('update_area', { area: name, parent: null })
+    expect(row()!.parentId).toBeNull()
+    expect(results(await h.undoAll(u.rows))).toEqual(['undone'])
+    expect(row()!.parentId).toBe(top.id)
+    const d = await h.apply('delete_area', { area: name })
+    expect(results(await h.undoAll(d.rows))).toEqual(['undone'])
+    expect(row()!.parentId).toBe(top.id)
+    expect((await h.preview('delete_area', { area: 'Top' })).irreversible).toBe(
+      true,
+    )
+  })
+})
+
+// ─── Quick Generate characters ──────────────────────────────────────────────
+
+describe('Quick characters', () => {
+  it('outfit edits keep vars; axes / LoRAs; duplicate and move + undo', async () => {
+    const lib = await library()
+    const tab = h.fakeTab({
+      characters: [
+        {
+          id: 'c0',
+          name: 'Rina',
+          prompt: '',
+          negative: '',
+          outfit: [{ id: lib.item.id, vars: { color: 'red' } }],
+        },
+      ],
+    })
+    await h.apply('quick_update_character', {
+      index: 0,
+      outfit: [lib.skirt.name, lib.item.name],
+      axes: { Zipper: 'Open' },
+      loras: ['bibi_v6'],
+    })
+    expect(tab.quick.characters[0]).toMatchObject({
+      outfit: [{ id: lib.skirt.id }, { id: lib.item.id, vars: { color: 'red' } }],
+      axisValues: { [lib.zip.id]: lib.zip.values[1].id },
+      loras: [
+        { name: 'bibi_v6.safetensors', strength: 1, triggers: ['bibi', 'pink hair'] },
+      ],
+    })
+    const dup = await h.apply('quick_duplicate_character', { name: 'Rina' })
+    expect(tab.quick.characters.map((c) => c.name)).toEqual([
+      'Rina',
+      'Rina copy',
+    ])
+    const mv = await h.apply('quick_move_character', { index: 1, to: 0 })
+    expect(tab.quick.characters.map((c) => c.name)).toEqual([
+      'Rina copy',
+      'Rina',
+    ])
+    expect(results(await h.undoAll([...dup.rows, ...mv.rows]))).toEqual([
+      'undone',
+      'undone',
+    ])
+    expect(tab.quick.characters.map((c) => c.name)).toEqual(['Rina'])
+  })
+
+  it('quick_add_character takes position, outfit and axes', async () => {
+    const lib = await library()
+    const tab = h.fakeTab()
+    await h.apply('quick_add_character', {
+      name: 'Mio',
+      position: { mode: 'fixed', x: 0.3, y: 0.5 },
+      outfit: [{ item: lib.item.id, vars: { color: 'white' } }],
+      axes: { Zipper: 'Closed' },
+    })
+    expect(tab.quick.characters[0]).toMatchObject({
+      name: 'Mio',
+      position: { mode: 'fixed', x: 0.3, y: 0.5 },
+      outfit: [{ id: lib.item.id, vars: { color: 'white' } }],
+      axisValues: { [lib.zip.id]: lib.zip.values[0].id },
+    })
+  })
+})
+
+// ─── reads ──────────────────────────────────────────────────────────────────
+
+describe('reads', () => {
+  it('local axes with the same name stay apart (labels) and list value ids', async () => {
+    const p = project()
+    const a = await library()
+    const b = await library()
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      outfit: [a.item.id, b.item.id],
+      axes: {
+        [`Zipper (${a.item.name})`]: 'Open',
+        [`Zipper (${b.item.name})`]: 'Closed',
+      },
+    })
+    const ctx = h.ctxFor()
+    const out = await findTool('get_character')!.run(
+      { characterId: p.characterId },
+      ctx,
+    )
+    const data = JSON.parse(out.llmText) as { axisValues: Record<string, string> }
+    expect(data.axisValues).toEqual({
+      [`Zipper (${a.item.name})`]: 'Open',
+      [`Zipper (${b.item.name})`]: 'Closed',
+    })
+    const axes = await findTool('list_library')!.run({ kind: 'axes' }, ctx)
+    expect(axes.llmText).toContain(`"label":"Zipper (${a.item.name})"`)
+    const areas = await findTool('list_library')!.run({ kind: 'areas' }, ctx)
+    expect(areas.llmText).toContain('"parent":"Top"')
+    const loras = await findTool('list_loras')!.run({ query: 'bibi' }, ctx)
+    expect(loras.llmText).toContain('bibi_v6.safetensors')
+  })
+})
