@@ -562,8 +562,8 @@ export async function reorderAreas(data: { ids: Array<number> }) {
 export async function createPreset(data: {
   name: string
   description?: string
-  /** Item ids or entries (id + variable values) */
-  itemIds?: Array<number | OutfitEntry>
+  /** Entries (item id + variable values) */
+  itemIds?: Array<OutfitEntry>
 }) {
   const entries = parseOutfitEntries(data.itemIds ?? [])
   const row = db
@@ -583,7 +583,7 @@ export async function updatePreset(data: {
   id: number
   name?: string
   description?: string | null
-  itemIds?: Array<number | OutfitEntry>
+  itemIds?: Array<OutfitEntry>
   thumbnailImageId?: number | null
 }) {
   const { id, itemIds, ...rest } = data

@@ -418,7 +418,7 @@ export const createPreset = createServerFn({ method: 'POST' })
     (data: {
       name: string
       description?: string
-      /** Item ids or entries (id + variable values) */
+      /** Entries (item id + variable values) */
       itemIds?: Array<OutfitEntry>
     }) => data,
   )
