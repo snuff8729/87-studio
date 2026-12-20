@@ -2019,6 +2019,9 @@ const en = {
         gallery: 'Gallery',
         quick: 'Quick Generate',
         reserve: 'Reserve counts',
+        reference: 'Reference images',
+        bookmark: 'Tag bookmarks',
+        tournament: 'Tournament',
       },
     },
     undo: {

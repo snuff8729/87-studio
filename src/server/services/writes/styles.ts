@@ -194,6 +194,36 @@ export async function updateStyle(data: {
   return { success: true }
 }
 
+/** Copy a style as `<name> (Copy)` (`(Copy 2)`, … when taken). */
+export async function duplicateStyle(data: { id: number }) {
+  const src = db.select().from(styles).where(eq(styles.id, data.id)).get()
+  if (!src) throw new Error('STYLE_NOT_FOUND')
+  const taken = new Set(
+    db
+      .select({ name: styles.name })
+      .from(styles)
+      .all()
+      .map((r) => r.name),
+  )
+  let name = `${src.name} (Copy)`
+  for (let n = 2; taken.has(name); n++) name = `${src.name} (Copy ${n})`
+  const r = db
+    .insert(styles)
+    .values({
+      name,
+      prompt: src.prompt,
+      negative: src.negative,
+      params: src.params,
+      loras: src.loras,
+      engine: src.engine,
+      sortOrder: src.sortOrder,
+    })
+    .returning()
+    .get()
+  log.info('duplicate', 'Style duplicated', { from: src.id, styleId: r.id })
+  return toRow(r)
+}
+
 /**
  * Delete a style: it is removed from every project / scene choice (single →
  * none), its image links go (cascade) and its uploaded preview file too.

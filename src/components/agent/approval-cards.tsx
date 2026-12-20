@@ -11,10 +11,13 @@ import { toast } from 'sonner'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   BookOpen01Icon,
+  Bookmark01Icon,
   Cancel01Icon,
+  ChampionIcon,
   FlashIcon,
   Folder01Icon,
   Image01Icon,
+  ImageCompositionIcon,
   Layers01Icon,
   Loading03Icon,
   PaintBrush01Icon,
@@ -45,6 +48,9 @@ const KIND_ICON: Record<PlanKind, typeof UserIcon> = {
   gallery: Image01Icon,
   quick: FlashIcon,
   reserve: Layers01Icon,
+  reference: ImageCompositionIcon,
+  bookmark: Bookmark01Icon,
+  tournament: ChampionIcon,
 }
 
 /** Awaiting tool items of the session, oldest first. */

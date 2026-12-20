@@ -1,5 +1,5 @@
 import { createServerFn } from '@tanstack/react-start'
-import { count, desc, eq, inArray, max } from 'drizzle-orm'
+import { count, desc, eq, max } from 'drizzle-orm'
 import { db } from '../db'
 import {
   characterSceneOverrides,
@@ -21,6 +21,7 @@ import {
   remapOutfitEntries,
 } from '../services/parts'
 import * as projectWrites from '../services/writes/projects'
+import * as packWrites from '../services/writes/project-scene-packs'
 import {
   parseAxisValues,
   parseCondition,
@@ -456,38 +457,4 @@ export const removeProjectScenePack = createServerFn({ method: 'POST' })
   .inputValidator(
     (data: { id: number; projectId?: number; deleteFiles?: boolean }) => data,
   )
-  .handler(async ({ data: { id, projectId, deleteFiles = false } }) => {
-    if (projectId != null) {
-      const owner = db
-        .select({ projectId: projectScenePacks.projectId })
-        .from(projectScenePacks)
-        .where(eq(projectScenePacks.id, id))
-        .get()
-      if (owner?.projectId !== projectId) throw new Error('Pack not found')
-    }
-    // Collect image files for scenes in this pack before cascade delete
-    const sceneIds = db
-      .select({ id: projectScenes.id })
-      .from(projectScenes)
-      .where(eq(projectScenes.projectScenePackId, id))
-      .all()
-      .map((s) => s.id)
-    let files: Array<{ filePath: string; thumbnailPath: string | null }> = []
-    if (sceneIds.length > 0) {
-      files = db
-        .select({
-          filePath: generatedImages.filePath,
-          thumbnailPath: generatedImages.thumbnailPath,
-        })
-        .from(generatedImages)
-        .where(inArray(generatedImages.projectSceneId, sceneIds))
-        .all()
-    }
-    log.info('removeScenePack', 'Project scene pack removed', {
-      projectScenePackId: id,
-      imageFiles: files.length,
-    })
-    db.delete(projectScenePacks).where(eq(projectScenePacks.id, id)).run()
-    if (deleteFiles) deleteImageFiles(files)
-    return { success: true }
-  })
+  .handler(async ({ data }) => packWrites.removeProjectScenePack(data))

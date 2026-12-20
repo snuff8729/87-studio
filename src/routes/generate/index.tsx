@@ -766,7 +766,10 @@ function QuickGeneratePage() {
           <div className="flex flex-col gap-2">
             <GenerationProgress />
             <GenerateBlockedReason reason={comfyBlocked} />
-            <div className="flex items-center gap-2">
+            <div
+              className="flex items-center gap-2"
+              data-quick-count={state.count}
+            >
               <NumberStepper
                 value={state.count}
                 onChange={(v) =>

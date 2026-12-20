@@ -295,6 +295,8 @@ function ReferenceImageCard({
 
   return (
     <div
+      data-reference-id={ref_.id}
+      data-reference-enabled={ref_.enabled ? 'on' : 'off'}
       className={`rounded-lg border border-border p-2 space-y-2 ${ref_.enabled ? '' : 'opacity-50'}`}
     >
       <div className="flex items-start gap-2">

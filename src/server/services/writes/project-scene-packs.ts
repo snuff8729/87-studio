@@ -1,10 +1,22 @@
 /**
  * Project scene pack writes shared by the server fns (functions/project-scene-packs.ts) and the agent tools.
  */
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '../../db'
-import { projectScenePacks, projectScenes } from '../../db/schema'
-import { swapNeighbor, uniqueSuffixedName } from '@/lib/project-packs'
+import {
+  generatedImages,
+  projectScenePacks,
+  projectScenes,
+} from '../../db/schema'
+import { deleteImageFiles } from '../image'
+import { createLogger } from '../logger'
+import {
+  isNameTaken,
+  swapNeighbor,
+  uniqueSuffixedName,
+} from '@/lib/project-packs'
+
+const log = createLogger('fn.projects')
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
@@ -122,5 +134,127 @@ export async function moveProjectScene(data: {
         .run()
     })
   })
+  return { success: true }
+}
+
+export async function createProjectScenePack(data: {
+  projectId: number
+  name: string
+}) {
+  const name = data.name.trim()
+  if (!name) throw new Error('Name required')
+  return db.transaction((tx) => {
+    const packs = packsOf(tx, data.projectId)
+    if (
+      isNameTaken(
+        name,
+        packs.map((p) => p.name),
+      )
+    ) {
+      throw new Error('DUPLICATE_PACK_NAME')
+    }
+    const maxSort = tx
+      .select({
+        max: sql<number>`coalesce(max(${projectScenePacks.sortOrder}), -1)`,
+      })
+      .from(projectScenePacks)
+      .where(eq(projectScenePacks.projectId, data.projectId))
+      .get()
+    return tx
+      .insert(projectScenePacks)
+      .values({
+        projectId: data.projectId,
+        name,
+        sortOrder: (maxSort?.max ?? -1) + 1,
+      })
+      .returning()
+      .get()
+  })
+}
+
+export async function renameProjectScenePack(data: {
+  projectId: number
+  id: number
+  name: string
+}) {
+  const name = data.name.trim()
+  if (!name) throw new Error('Name required')
+  db.transaction((tx) => {
+    ownedPack(tx, data.projectId, data.id)
+    const others = packsOf(tx, data.projectId)
+      .filter((p) => p.id !== data.id)
+      .map((p) => p.name)
+    if (isNameTaken(name, others)) throw new Error('DUPLICATE_PACK_NAME')
+    tx.update(projectScenePacks)
+      .set({ name })
+      .where(eq(projectScenePacks.id, data.id))
+      .run()
+  })
+  return { success: true }
+}
+
+/** Moves a pack one step up/down; rewrites a dense 0..n-1 order. */
+export async function reorderProjectScenePack(data: {
+  projectId: number
+  id: number
+  direction: 'up' | 'down'
+}) {
+  db.transaction((tx) => {
+    ownedPack(tx, data.projectId, data.id)
+    const ids = packsOf(tx, data.projectId).map((p) => p.id)
+    const next = swapNeighbor(ids, data.id, data.direction)
+    if (!next) return
+    next.forEach((id, index) => {
+      tx.update(projectScenePacks)
+        .set({ sortOrder: index })
+        .where(eq(projectScenePacks.id, id))
+        .run()
+    })
+  })
+  return { success: true }
+}
+
+/**
+ * Removes a project scene pack (its scenes and their image records cascade).
+ * Image files stay unless `deleteFiles`.
+ */
+export async function removeProjectScenePack(data: {
+  id: number
+  projectId?: number
+  deleteFiles?: boolean
+}) {
+  const { id, projectId, deleteFiles = false } = data
+  if (projectId != null) {
+    const owner = db
+      .select({ projectId: projectScenePacks.projectId })
+      .from(projectScenePacks)
+      .where(eq(projectScenePacks.id, id))
+      .get()
+    if (owner?.projectId !== projectId) throw new Error('Pack not found')
+  }
+  // Collect image files for scenes in this pack before cascade delete
+  const sceneIds = db
+    .select({ id: projectScenes.id })
+    .from(projectScenes)
+    .where(eq(projectScenes.projectScenePackId, id))
+    .all()
+    .map((s) => s.id)
+  let files: Array<{ filePath: string; thumbnailPath: string | null }> = []
+  if (sceneIds.length > 0) {
+    files = db
+      .select({
+        filePath: generatedImages.filePath,
+        thumbnailPath: generatedImages.thumbnailPath,
+      })
+      .from(generatedImages)
+      .where(inArray(generatedImages.projectSceneId, sceneIds))
+      .all()
+  }
+  log.info('removeScenePack', 'Project scene pack removed', {
+    projectScenePackId: id,
+    imageFiles: files.length,
+  })
+  db.delete(projectScenePacks).where(eq(projectScenePacks.id, id)).run()
+  if (deleteFiles) deleteImageFiles(files)
   return { success: true }
 }

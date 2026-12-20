@@ -21,7 +21,8 @@
 // Scenarios also include `sql-tag` (a query using prompt_has_tag) and the
 // phase-2 write scenarios `w-*` (update/delete/plan/style/quick/reserve),
 // whose tool arguments come from `vars` (ids read from the DB by the smoke,
-// merged by `POST /__control {vars}`).
+// merged by `POST /__control {vars}`), and the generic `call` scenario: one
+// call of `vars.tool` with `vars.args`, then the text "done".
 // Scenario: the first `[[s:<name>]]` marker of the turn — the LAST user message
 // that contains a marker — picks the script; the step = number of assistant
 // messages after that user message (one per tool round). Without a marker the
@@ -279,6 +280,17 @@ const SCENARIOS = {
       },
     ],
     [{ t: 'Set the reserve counts.' }],
+  ],
+  // Generic: one call of `vars.tool` with `vars.args`, then "done"
+  call: [
+    [
+      {
+        tc: () => [
+          [String(control.vars.tool), JSON.stringify(control.vars.args ?? {})],
+        ],
+      },
+    ],
+    [{ t: 'done' }],
   ],
 }
 

@@ -2013,6 +2013,9 @@ const ko: DeepStringify<typeof en> = {
         gallery: '갤러리',
         quick: 'Quick Generate',
         reserve: '예약 장수',
+        reference: '참조 이미지',
+        bookmark: '태그 북마크',
+        tournament: '이상형 월드컵',
       },
     },
     undo: {

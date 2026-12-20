@@ -91,3 +91,10 @@ export function resetAgentChangeLog(): void {
   entries = []
   seq = 0
 }
+
+/**
+ * Window event the client channel dispatches for every `changed` broadcast
+ * (`detail: {targets}`), for views that keep fetched data in local state
+ * instead of a query (tag bookmarks, …).
+ */
+export const AGENT_CHANGED_EVENT = '87studio:agent-changed'

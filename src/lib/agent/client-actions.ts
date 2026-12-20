@@ -101,6 +101,8 @@ export interface QuickFields {
   parameters?: Array<string>
   characters?: boolean
   globalAxisValues?: boolean
+  /** Number of images Generate makes */
+  count?: boolean
 }
 
 export type QuickSnapshot = {
@@ -109,6 +111,7 @@ export type QuickSnapshot = {
   parameters?: Record<string, JsonValue>
   characters?: Array<JsonValue>
   globalAxisValues?: Record<string, number> | null
+  count?: number
 }
 
 export interface ReservePrefsValue {
@@ -130,6 +133,8 @@ export type ClientAction =
       /** Shortcut for `parameters.style` (null = no style) */
       style?: StyleChoice | null
       globalAxisValues?: Record<string, number>
+      /** Number of images (1–100) */
+      count?: number
     }
   | { type: 'quick.character.add'; character: QuickCharacterInput }
   | {
@@ -178,6 +183,10 @@ const fail = (msg: string): never => {
 
 const isCount = (v: unknown): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 999
+
+/** Quick Generate image count (the page's stepper: 1–100). */
+const isQuickCount = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 100
 
 function toJson(v: unknown): JsonValue {
   if (v === undefined) return null
@@ -229,6 +238,7 @@ export function quickSnapshot(
     out.globalAxisValues = state.globalAxisValues
       ? { ...state.globalAxisValues }
       : null
+  if (fields.count) out.count = state.count
   return out
 }
 
@@ -240,6 +250,7 @@ export function quickFieldsOf(s: QuickSnapshot): QuickFields {
     parameters: s.parameters ? Object.keys(s.parameters) : undefined,
     characters: 'characters' in s || undefined,
     globalAxisValues: 'globalAxisValues' in s || undefined,
+    count: 'count' in s || undefined,
   }
 }
 
@@ -332,6 +343,10 @@ export function applyQuickAction(
       if (pKeys.length) fields.parameters = pKeys
       checkAxes(action.globalAxisValues, 'globalAxisValues')
       if (action.globalAxisValues !== undefined) fields.globalAxisValues = true
+      if (action.count !== undefined) {
+        if (!isQuickCount(action.count)) fail('count must be an integer 1–100')
+        fields.count = true
+      }
       if (Object.keys(fields).length === 0) fail('Nothing to change')
 
       const before = quickSnapshot(state, fields)
@@ -359,6 +374,7 @@ export function applyQuickAction(
               },
             }
           : {}),
+        ...(action.count !== undefined ? { count: action.count } : {}),
       }
       return { state: next, before, after: quickSnapshot(next, fields) }
     }
@@ -432,6 +448,7 @@ export function applyQuickAction(
         if (s.globalAxisValues) next.globalAxisValues = s.globalAxisValues
         else delete next.globalAxisValues
       }
+      if (s.count !== undefined && isQuickCount(s.count)) next.count = s.count
       return { state: next, before, after: quickSnapshot(next, fields) }
     }
   }
@@ -558,6 +575,23 @@ export function invalidationFor(
         add(['library'])
         break
       case 'image':
+        router = true
+        add(['image-library-info'])
+        break
+      case 'pack':
+        router = true
+        add(['scene-preview'])
+        break
+      case 'reference':
+        add(['references'])
+        break
+      // Tag bookmarks: /tags loader (the panel also listens for the event)
+      case 'bookmark':
+      case 'bookmark-image':
+        router = true
+        break
+      // Wins / losses show in the scene grid and the gallery
+      case 'match':
         router = true
         add(['image-library-info'])
         break
