@@ -36,7 +36,9 @@
 //   PW_CORE, CHROME, SMOKE_OUT  as in workspace.mjs
 //   SMOKE_ONLY=mobile     only the 390 pass (needs the settings from a full run)
 //   SMOKE_ONLY=write      settings + the phase-2 pass (modes, approvals, plan,
-//                         write tools, undo, client channel, editor protection)
+//                         write tools, undo, client channel, editor protection,
+//                         continuous typing on /styles · /bundles · workspace
+//                         never shows the "agent changed" bar)
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -2022,6 +2024,112 @@ if (ONLY === '' || ONLY === 'write') {
       )),
       'P9 [Load] adopts the agent value',
     )
+  }
+
+  // ── P12. continuous typing across autosaves never shows the bar ──
+  // (the user's own save coming back while they keep typing is not an
+  // outside change; saves are slowed so a save is in flight mid-typing)
+  {
+    const wdb2 = new Database(DB_PATH, { fileMustExist: true })
+    wdb2.pragma('busy_timeout = 8000')
+    const styleId = Number(
+      wdb2
+        .prepare(`insert into styles (name, prompt) values (?, '')`)
+        .run(`typing ${tag}`).lastInsertRowid,
+    )
+    wdb2.close()
+    const bundle = q1(
+      `select id, name from prompt_bundles where kind = 'text' order by id limit 1`,
+    )
+    if (!bundle) refuse('seed has no text bundle')
+    await page.addInitScript(() => {
+      window.__sawExternalBar = false
+      const watch = () => {
+        new MutationObserver(() => {
+          if (document.querySelector('[data-external-change]'))
+            window.__sawExternalBar = true
+        }).observe(document.documentElement, { childList: true, subtree: true })
+      }
+      if (document.documentElement) watch()
+      else document.addEventListener('DOMContentLoaded', watch)
+    })
+    let slowed = 0
+    const slowSaves = async (r) => {
+      if (r.request().method() === 'POST') {
+        slowed++
+        await sleep(700)
+      }
+      await r.continue().catch(() => {})
+    }
+    await page.route(/\/_serverFn\//, slowSaves)
+    /** Types in bursts with pauses past the 800 ms autosave; returns the text. */
+    async function typeAcross(ed, label) {
+      await ed.waitFor({ timeout: 15000 })
+      await ed.click()
+      await page.keyboard.press('Control+End')
+      let typed = ''
+      for (let i = 0; i < 3; i++) {
+        const chunk = ` ${label}${i}x${tag}`
+        await page.keyboard.type(chunk, { delay: 45 })
+        typed += chunk
+        await sleep(950) // a save fires (and is still in flight) mid-typing
+        await page.keyboard.type(`q${i}`, { delay: 45 })
+        typed += `q${i}`
+      }
+      return typed
+    }
+    const sawBar = () => page.evaluate(() => window.__sawExternalBar === true)
+
+    // style prompt
+    await open(`/styles?style=${styleId}`)
+    const sEd = page.locator('[data-style-prompt] .cm-content').first()
+    const sTyped = await typeAcross(sEd, 's')
+    await page.mouse.click(5, 450)
+    const sDb = await until(
+      () =>
+        q1(`select prompt p from styles where id = ?`, styleId).p === sTyped,
+      8000,
+      'style saved',
+    )
+    check(!(await sawBar()), 'P12 style: no "agent changed" bar while typing')
+    check(
+      !!sDb,
+      `P12 style: DB has the typed text (${q1(`select prompt p from styles where id = ?`, styleId).p})`,
+    )
+
+    // bundle content
+    const bBefore = q1(`select content c from prompt_bundles where id = ?`, bundle.id).c
+    await open(`/bundles?bundle=${encodeURIComponent(bundle.name)}`)
+    const bEd = page.locator('[data-bundle-content] .cm-content').first()
+    const bTyped = await typeAcross(bEd, 'b')
+    await page.mouse.click(5, 450)
+    const bDb = await until(
+      () =>
+        q1(`select content c from prompt_bundles where id = ?`, bundle.id).c ===
+        bBefore + bTyped,
+      8000,
+      'bundle saved',
+    )
+    check(!(await sawBar()), 'P12 bundle: no "agent changed" bar while typing')
+    check(!!bDb, 'P12 bundle: DB has the typed text')
+
+    // workspace general prompt
+    const wBefore = proj().general_prompt
+    await open(WS)
+    const wTyped = await typeAcross(promptEd(), 'w')
+    await page.mouse.click(5, 450)
+    const wDb = await until(
+      () => proj().general_prompt === wBefore + wTyped,
+      8000,
+      'workspace saved',
+    )
+    check(
+      !(await sawBar()),
+      'P12 workspace: no "agent changed" bar while typing',
+    )
+    check(!!wDb, `P12 workspace: DB has the typed text`)
+    check(slowed > 0, `P12 saves were slowed (${slowed} POSTs)`)
+    await page.unroute(/\/_serverFn\//, slowSaves)
   }
 
   // ── P10. session undo with one manually edited field ──

@@ -138,7 +138,9 @@ if (!ONLY_KO) {
   })
   const page = await ctx.newPage()
   attach(page)
-  await page.goto(`${BASE}/generate`, { waitUntil: 'networkidle' })
+  await page.goto(`${BASE}/generate`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await editorOf(page)
 
   // 1. Autocomplete
@@ -613,7 +615,9 @@ if (!ONLY_KO) {
     await shot(page, 'tag-assist-1440-card-pinned')
 
     // survives a reload
-    await page.reload({ waitUntil: 'networkidle' })
+    await page.reload({ waitUntil: 'load' })
+    // the agent client channel (SSE) never lets the network go idle
+    await page.waitForTimeout(800)
     const e2 = await editorOf(page)
     await e2.focus()
     await page.keyboard.press('Control+A')
@@ -868,7 +872,9 @@ if (!ONLY_KO) {
     !!stored && JSON.parse(stored).w === box4.width,
     'rect persisted in localStorage',
   )
-  await page.reload({ waitUntil: 'networkidle' })
+  await page.reload({ waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await editorOf(page)
   await page.keyboard.press('Control+Shift+F')
   await win.waitFor({ timeout: 5000 })
@@ -993,7 +999,9 @@ if (!ONLY_KO) {
     })
     const page = await ctx.newPage()
     attach(page)
-    await page.goto(`${BASE}/generate`, { waitUntil: 'networkidle' })
+    await page.goto(`${BASE}/generate`, { waitUntil: 'load' })
+    // the agent client channel (SSE) never lets the network go idle
+    await page.waitForTimeout(800)
     await editorOf(page)
     const rows = page.locator('.cm-tooltip-autocomplete li')
 
@@ -1120,7 +1128,9 @@ if (!ONLY_KO) {
     })
     const page = await ctx.newPage()
     attach(page)
-    await page.goto(`${BASE}/generate`, { waitUntil: 'networkidle' })
+    await page.goto(`${BASE}/generate`, { waitUntil: 'load' })
+    // the agent client channel (SSE) never lets the network go idle
+    await page.waitForTimeout(800)
     await editorOf(page)
     await setDoc(page, 'long hair, smile')
     await page.keyboard.press('Home')
@@ -1164,7 +1174,9 @@ if (!ONLY_KO) {
     })
     const page = await ctx.newPage()
     attach(page)
-    await page.goto(`${BASE}/settings`, { waitUntil: 'networkidle' })
+    await page.goto(`${BASE}/settings`, { waitUntil: 'load' })
+    // the agent client channel (SSE) never lets the network go idle
+    await page.waitForTimeout(800)
     const st = page.locator('[data-ko-tags-status]')
     await st.waitFor({ timeout: 10000 })
     await page
@@ -1197,7 +1209,9 @@ if (!ONLY_KO) {
   })
   const page = await ctx.newPage()
   attach(page)
-  await page.goto(`${BASE}/generate`, { waitUntil: 'networkidle' })
+  await page.goto(`${BASE}/generate`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   const ed = await editorOf(page)
   await ed.click()
   await page.keyboard.insertText('long ha')
@@ -1228,7 +1242,9 @@ if (!ONLY_KO) {
     'mobile: Add inserts into the editor behind the sheet',
   )
   // card: no drag on mobile
-  await page.goto(`${BASE}/generate`, { waitUntil: 'networkidle' })
+  await page.goto(`${BASE}/generate`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await editorOf(page)
   await page.locator('.cm-content').first().focus()
   await page.keyboard.press('Control+A')

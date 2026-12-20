@@ -16,6 +16,11 @@ import { CharactersEditor } from '@/components/characters/characters-editor'
 import { Segmented } from '@/components/common/segmented'
 import { ExternalChangeBar } from '@/components/common/external-change-bar'
 import { dropStaleEchoes, sameValue, syncFields } from '@/lib/agent/sync-draft'
+import {
+  hasAgentChange,
+  settledAgentSeq,
+  targetIs,
+} from '@/lib/agent/agent-change-log'
 import { Label } from '@/components/ui/label'
 import { WorkspaceCharacterLoras } from '@/components/loras/character-loras-field'
 import { parseLoras } from '@/lib/loras'
@@ -114,6 +119,9 @@ export function CharactersPanel({
   const echoesRef = useRef<Record<number, Map<string, SavedEcho> | undefined>>(
     {},
   )
+  // Agent changes already in each character's baseline (only a newer one
+  // can hold a field; anything else is our own save coming back)
+  const agentSeqRef = useRef<Record<number, number | undefined>>({})
   const focusedRef = useRef(false)
   const typedRef = useRef<Record<number, Set<DraftField> | undefined>>({})
   const [held, setHeld] = useState<
@@ -138,6 +146,7 @@ export function CharactersPanel({
     setDraftsNow(rest)
     delete lastServerRef.current[id]
     delete echoesRef.current[id]
+    delete agentSeqRef.current[id]
   }
 
   async function save(id: number, draft: Draft) {
@@ -229,11 +238,16 @@ export function CharactersPanel({
       const server = fresh.server
       if (sameValue(server, last)) continue
       const typed = typedRef.current[c.id]
+      const now = Date.now()
+      const seen = agentSeqRef.current[c.id] ?? settledAgentSeq(now)
+      const outside = hasAgentChange(targetIs('character', c.id), seen, now)
+      agentSeqRef.current[c.id] = Math.max(seen, settledAgentSeq(now))
       const r = syncFields<Draft>({
         server,
         lastServer: last,
         draft,
         focused: () => focusedRef.current,
+        outside: () => outside,
         dirty: (k) =>
           !sameValue(draft[k as DraftField], last[k as DraftField]) ||
           (typed?.has(k as DraftField) ?? false),
@@ -315,6 +329,7 @@ export function CharactersPanel({
     if (!lastServerRef.current[id]) {
       const c = charactersRef.current.find((ch) => ch.id === id)
       if (c) lastServerRef.current[id] = serverDraft(c)
+      agentSeqRef.current[id] = settledAgentSeq()
     }
     if (focusedRef.current) {
       const typed = (typedRef.current[id] ??= new Set())

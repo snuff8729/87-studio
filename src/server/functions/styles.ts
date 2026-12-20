@@ -1,5 +1,5 @@
 /**
- * Styles (그림체): CRUD, "Save as style" and the one-time migration info
+ * Styles (그림체): CRUD, "Save as style" and the migration record for Quick Generate
  * (spec `2026-12-20-styles-split-design.md`). The choice lives in project /
  * Quick `parameters.style` and `project_scenes.style` (`@/lib/styles`).
  */
@@ -11,9 +11,7 @@ import { createLogger } from '../services/logger'
 import { writePreviewImage } from '../services/preview-image'
 import {
   STYLE_PREVIEW_DIR,
-  markStyleMigrationSummarySeen,
   readStyleMigrationRecord,
-  readStyleMigrationSummary,
 } from '../services/style-migration-runner'
 import * as styleWrites from '../services/writes/styles'
 import { cleanName, styleUsage, toRow } from '../services/writes/styles'
@@ -288,15 +286,3 @@ export const createStyleFromImage = createServerFn({ method: 'POST' })
 export const getStyleMigrationRecord = createServerFn({
   method: 'GET',
 }).handler(async () => readStyleMigrationRecord(db))
-
-/** What the one-time migration did (`seen` = the notice was shown); null = not migrated. */
-export const getStyleMigrationSummary = createServerFn({
-  method: 'GET',
-}).handler(async () => readStyleMigrationSummary(db))
-
-export const markStyleMigrationSeen = createServerFn({
-  method: 'POST',
-}).handler(async () => {
-  markStyleMigrationSummarySeen(db)
-  return { success: true }
-})

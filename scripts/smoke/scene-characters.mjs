@@ -108,7 +108,9 @@ async function newPage(viewport) {
 }
 let welcomeHandled = false
 async function open(page, route) {
-  await page.goto(BASE + route, { waitUntil: 'networkidle' })
+  await page.goto(BASE + route, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   const welcome = page
     .getByRole('dialog')
     .filter({ hasText: 'Welcome to 87 Studio' })

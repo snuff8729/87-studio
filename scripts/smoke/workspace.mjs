@@ -240,7 +240,9 @@ async function newPage(width, height) {
 
 /** Dashboard → client-side navigation, so the loader goes through fetch. */
 async function openWorkspace(page) {
-  await page.goto(BASE + '/', { waitUntil: 'networkidle' })
+  await page.goto(BASE + '/', { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await page.locator('a[href="/workspace/1"]').first().click()
   await page.waitForSelector('[role="tab"]', { timeout: 15000 })
   await settle(page, 1000)
@@ -976,7 +978,9 @@ const rows = (page) =>
 async function quickGenerate(width, height, label) {
   console.log(`== quick generate ${width}x${height}`)
   const { ctx, page } = await newPage(width, height)
-  await page.goto(BASE + '/generate', { waitUntil: 'networkidle' })
+  await page.goto(BASE + '/generate', { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await page.waitForSelector('[role="tab"]', { timeout: 15000 })
   await settle(page, 800)
 
@@ -1170,7 +1174,9 @@ async function phase5(w, h, tag) {
     await ctx.close()
 
     const q = await newPage(w, h)
-    await q.page.goto(BASE + '/generate', { waitUntil: 'networkidle' })
+    await q.page.goto(BASE + '/generate', { waitUntil: 'load' })
+    // the agent client channel (SSE) never lets the network go idle
+    await q.page.waitForTimeout(800)
     await q.page.waitForSelector('.cm-editor', { timeout: 15000 })
     await settle(q.page, 600)
     d = await docHeight(q.page)
@@ -1295,7 +1301,9 @@ async function phase5(w, h, tag) {
       }
       return false
     }
-    await page.goto(BASE + '/', { waitUntil: 'networkidle' })
+    await page.goto(BASE + '/', { waitUntil: 'load' })
+    // the agent client channel (SSE) never lets the network go idle
+    await page.waitForTimeout(800)
     check(await waitStep(1), 'onboarding: starts at step 1 (API key)')
     await page.evaluate(() =>
       window.dispatchEvent(new CustomEvent('onboarding:api-key-saved')),

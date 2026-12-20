@@ -350,7 +350,9 @@ const shot = async (name, pg = page) => {
 }
 async function open(route, pg = page) {
   if (pg.url() === BASE + route) await pg.goto('about:blank')
-  await pg.goto(BASE + route, { waitUntil: 'networkidle' })
+  await pg.goto(BASE + route, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await pg.waitForTimeout(800)
   const welcome = pg.getByRole('dialog').filter({ hasText: '87 Studio' })
   if (
     await welcome
@@ -1042,7 +1044,9 @@ await page.evaluate(
     ),
   [WF_LORA, [BLENDER_ID, CROSS_STYLE_ID]],
 )
-await page.reload({ waitUntil: 'networkidle' })
+await page.reload({ waitUntil: 'load' })
+// the agent client channel (SSE) never lets the network go idle
+await page.waitForTimeout(800)
 const quickBtn = page.getByRole('button', { name: /^\d+개 생성$/ }).first()
 await quickBtn.waitFor({ timeout: 15000 })
 {

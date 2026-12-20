@@ -456,7 +456,9 @@ async function newPage(width, height, opts = { queue: true }) {
 /** Entered by client-side navigation from /settings so loaders use fetch. */
 async function navTo(page, to) {
   if (!page.url().startsWith(BASE)) {
-    await page.goto(BASE + '/settings', { waitUntil: 'networkidle' })
+    await page.goto(BASE + '/settings', { waitUntil: 'load' })
+    // the agent client channel (SSE) never lets the network go idle
+    await page.waitForTimeout(800)
   }
   const link = page.locator(`a[href="${to}"]`).first()
   if (!(await link.isVisible())) {
@@ -1089,7 +1091,9 @@ const NAI_SAMPLE = {
 async function settingsPage(w, h, tag) {
   console.log(`== settings ${w}x${h}`)
   const { ctx, page } = await newPage(w, h)
-  await page.goto(BASE + '/metadata', { waitUntil: 'networkidle' })
+  await page.goto(BASE + '/metadata', { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await navTo(page, '/settings')
   await settle(page, 800)
   await frameChecks(page, `settings ${tag}`, {
@@ -1237,7 +1241,9 @@ async function settingsPage(w, h, tag) {
 async function metadataPage(w, h, tag) {
   console.log(`== metadata ${w}x${h}`)
   const { ctx, page } = await newPage(w, h)
-  await page.goto(BASE + '/metadata', { waitUntil: 'networkidle' })
+  await page.goto(BASE + '/metadata', { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await settle(page, 600)
   await frameChecks(page, `metadata ${tag}`, {
     title: 'Metadata',
@@ -1846,7 +1852,9 @@ async function onboardingKeyTest(w, h, tag) {
     onboardingStep1: true,
     settingWrites,
   })
-  await page.goto(BASE + '/settings', { waitUntil: 'networkidle' })
+  await page.goto(BASE + '/settings', { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await settle(page, 1500)
   await page.locator('[data-onboarding="api-key-input"]').fill('sk-test-key')
   await page.getByRole('button', { name: 'Save', exact: true }).first().click()

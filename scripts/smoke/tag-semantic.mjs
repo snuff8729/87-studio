@@ -158,7 +158,9 @@ try {
   attach(page)
 
   // 1. Settings card, initially off
-  await page.goto(`${BASE}/settings`, { waitUntil: 'networkidle' })
+  await page.goto(`${BASE}/settings`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   const card = page.locator('[data-semantic-card]')
   await card.waitFor({ timeout: 15000 })
   check(await card.isVisible(), 'settings: Tag search card present')
@@ -211,7 +213,9 @@ try {
   await shot(page, 'sem-settings-1440-ready')
 
   // 4. Tag Search mirrors the switch and shows a Meaning section
-  await page.goto(`${BASE}/generate`, { waitUntil: 'networkidle' })
+  await page.goto(`${BASE}/generate`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await page.locator('.cm-content').first().waitFor({ timeout: 30000 })
   let win = await openTagSearch(page)
   const sw = win.locator('[data-semantic-switch]')
@@ -273,7 +277,9 @@ try {
     'searching with toggle off: no semantic section',
   )
   const reqBefore = requests.length
-  await page.goto(`${BASE}/settings`, { waitUntil: 'networkidle' })
+  await page.goto(`${BASE}/settings`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await card.waitFor({ timeout: 15000 })
   check(
     (await card.locator('[data-semantic-switch]').getAttribute('data-state')) ===
@@ -283,13 +289,17 @@ try {
   check(requests.length === reqBefore, 'no index/model fetches while off')
 
   // 7. Turn on from the window, settings mirrors; then delete files
-  await page.goto(`${BASE}/generate`, { waitUntil: 'networkidle' })
+  await page.goto(`${BASE}/generate`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await page.locator('.cm-content').first().waitFor({ timeout: 30000 })
   win = await openTagSearch(page)
   await win.locator('[data-semantic-switch]').click()
   await waitPhase(page, 'ready', 25000)
   check(true, 'turning on from the window reaches ready (index cached, no re-download)')
-  await page.goto(`${BASE}/settings`, { waitUntil: 'networkidle' })
+  await page.goto(`${BASE}/settings`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await card.waitFor({ timeout: 15000 })
   await waitPhase(page, 'ready', 15000)
   check(
@@ -320,7 +330,9 @@ try {
   })
   const m = await mctx.newPage()
   attach(m)
-  await m.goto(`${BASE}/settings`, { waitUntil: 'networkidle' })
+  await m.goto(`${BASE}/settings`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await m.waitForTimeout(800)
   const mcard = m.locator('[data-semantic-card]')
   await mcard.waitFor({ timeout: 15000 })
   await mcard.locator('[data-semantic-switch]').click()
@@ -333,7 +345,9 @@ try {
     ),
     'mobile settings: no horizontal page scroll',
   )
-  await m.goto(`${BASE}/generate`, { waitUntil: 'networkidle' })
+  await m.goto(`${BASE}/generate`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await m.waitForTimeout(800)
   await m.locator('[data-tag-search-open]').first().click()
   const sheet = m.locator('[data-tag-search-sheet]')
   await sheet.waitFor({ timeout: 5000 })

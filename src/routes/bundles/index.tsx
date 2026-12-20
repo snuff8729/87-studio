@@ -46,6 +46,7 @@ import {
   useServerSync,
 } from '@/components/common/external-change-bar'
 import { sameValue } from '@/lib/agent/sync-draft'
+import { targetIs } from '@/lib/agent/agent-change-log'
 import { usePageHeader } from '@/components/layout/breadcrumb-context'
 import {
   normalizeKind,
@@ -280,6 +281,7 @@ function BundlesPage() {
     server: serverFields,
     resetKey: detail?.id ?? null,
     focus: fieldFocus,
+    agentMatch: targetIs('bundle', detail?.id ?? -1),
     getDraft: () => draftRef.current ?? EMPTY_DRAFT,
     applyDraft: (patch) => {
       if (!draftRef.current) return
@@ -979,7 +981,11 @@ function BundlesPage() {
           </div>
 
           {/* Content */}
-          <div className="space-y-1.5" {...fieldFocus.bind('content')}>
+          <div
+            className="space-y-1.5"
+            data-bundle-content
+            {...fieldFocus.bind('content')}
+          >
             <PromptEditorHeader
               label={t('bundles.bundleContent')}
               uppercase

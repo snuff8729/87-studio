@@ -20,6 +20,7 @@ import { LoraListEditor } from '@/components/loras/lora-list-editor'
 import { useDebouncedSave } from '@/components/library/use-debounced-save'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { sameValue } from '@/lib/agent/sync-draft'
+import { targetIs } from '@/lib/agent/agent-change-log'
 import {
   ExternalChangeBar,
   useFieldFocus,
@@ -136,6 +137,8 @@ export function StyleDetail({
   const [deleteOpen, setDeleteOpen] = useState(false)
   const loadedRef = useRef(false)
   const pendingRef = useRef<Draft>({})
+  // Edit count per field: a save only writes back fields not edited since
+  const editsRef = useRef<Record<string, number>>({})
   const saver = useDebouncedSave()
   const nameRef = useRef<HTMLInputElement>(null)
 
@@ -182,6 +185,7 @@ export function StyleDetail({
     server: serverFields,
     resetKey: data ? id : null,
     focus: fieldFocus,
+    agentMatch: targetIs('style', id),
     getDraft: () => draftRef.current,
     applyDraft: (patch) => {
       if (patch.name !== undefined) setName(patch.name)
@@ -237,23 +241,47 @@ export function StyleDetail({
    * (remount, fields filled from the cache) must never show pre-edit text.
    * A refetch still in flight (started before the write) is cancelled so it
    * can't put the old text back.
+   *
+   * Written right away AND after the cancel, always with the newest unsaved
+   * value of each field: two quick edits (or an edit during a save) must
+   * never leave an older value in the cache, even for a moment — the sync
+   * below would read it as a server change and drop the newer edit.
    */
   async function patchCache(patch: Draft) {
+    const write = () =>
+      qc.setQueryData(styleKey(id), (old: typeof data) => {
+        if (!old) return old
+        const pending = pendingRef.current as Record<string, unknown>
+        const next: Record<string, unknown> = { ...patch }
+        for (const k of Object.keys(patch))
+          if (k in pending) next[k] = pending[k]
+        return { ...old, ...next }
+      })
+    write()
     await qc.cancelQueries({ queryKey: styleKey(id), exact: true })
-    qc.setQueryData(styleKey(id), (old: typeof data) =>
-      old ? { ...old, ...patch } : old,
-    )
+    write()
   }
 
   function schedule(patch: Draft) {
     pendingRef.current = { ...pendingRef.current, ...patch }
+    const edits = { ...editsRef.current }
+    for (const k of Object.keys(patch)) edits[k] = (edits[k] ?? 0) + 1
+    editsRef.current = edits
     void patchCache(patch)
     saver.schedule(async () => {
       const p = pendingRef.current
+      const sent = editsRef.current
       pendingRef.current = {}
       try {
         await updateStyle({ data: { id, ...p } })
-        await patchCache(p)
+        // our own save landing is not an outside change
+        syncRef.current?.noteSaved(p)
+        // Fields edited again meanwhile already hold their newer text in the
+        // cache (optimistic): never put the older saved text over it
+        const settled: Record<string, unknown> = {}
+        for (const [k, v] of Object.entries(p))
+          if (editsRef.current[k] === sent[k]) settled[k] = v
+        await patchCache(settled)
         void qc.invalidateQueries({ queryKey: STYLES_KEY })
       } catch (error) {
         if (

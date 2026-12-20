@@ -154,7 +154,9 @@ const shot = async (name, p = page) => {
 }
 let welcomeHandled = new WeakSet()
 async function open(route, p = page) {
-  await p.goto(BASE + route, { waitUntil: 'networkidle' })
+  await p.goto(BASE + route, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await p.waitForTimeout(800)
   const welcome = p
     .getByRole('dialog')
     .filter({ hasText: 'Welcome to 87 Studio' })
@@ -1245,7 +1247,9 @@ try {
   check(/axis=/.test(page.url()), 'detail URL keeps the axis filter')
   await shot('14-detail')
 
-  await page.goto(`${BASE}/gallery?axis=${V}:${Bk}`, { waitUntil: 'networkidle' })
+  await page.goto(`${BASE}/gallery?axis=${V}:${Bk}`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await page.locator('[data-filter-chip="axis"]').waitFor({ timeout: 8000 })
   await page.locator('[data-filter-chip="axis"] button').click()
   await until(async () => (await page.locator('[data-filter-chip="axis"]').count()) === 0, 5000, 'chip removed')

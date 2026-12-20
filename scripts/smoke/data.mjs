@@ -167,8 +167,10 @@ const shot = async (page, name) => {
 const row = (page, key) => page.locator(`[data-dataset="${key}"]`)
 async function openSettingsData(page) {
   await page.goto(`${BASE}/settings#settings-data`, {
-    waitUntil: 'networkidle',
+    waitUntil: 'load',
   })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await page.locator('[data-data-card]').waitFor({ timeout: 15000 })
   await row(page, 'danbooru').waitFor()
 }
@@ -190,14 +192,18 @@ async function openTagSearch(page) {
 {
   const { ctx, page } = await newPage(1440, 900, 'en')
   console.log('== guidance without data (en 1440)')
-  await page.goto(`${BASE}/`, { waitUntil: 'networkidle' })
+  await page.goto(`${BASE}/`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   const hint = page.locator('[data-data-hint]')
   await hint.waitFor({ timeout: 15000 })
   check(await hint.isVisible(), 'dashboard shows the tag-data hint')
   await shot(page, 'data-dashboard-hint-1440')
   await page.locator('[data-data-hint-dismiss]').click()
   check((await hint.count()) === 0, 'hint dismisses')
-  await page.reload({ waitUntil: 'networkidle' })
+  await page.reload({ waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await page.waitForTimeout(800)
   check((await hint.count()) === 0, 'dismissal is remembered after reload')
 
@@ -253,7 +259,9 @@ async function openTagSearch(page) {
   check(true, 'danbooru: progress percentage shown while downloading')
   await shot(page, 'data-settings-downloading-1440')
   // survives a reload (state lives in the server)
-  await page.reload({ waitUntil: 'networkidle' })
+  await page.reload({ waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await row(page, 'danbooru').waitFor()
   check(
     (await row(page, 'danbooru').getAttribute('data-state')) === 'downloading',
@@ -273,7 +281,9 @@ async function openTagSearch(page) {
   )
 
   console.log('== autocomplete + Tag Search work')
-  await page.goto(`${BASE}/generate`, { waitUntil: 'networkidle' })
+  await page.goto(`${BASE}/generate`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   const cm = page.locator('.cm-content').first()
   await cm.waitFor({ timeout: 15000 })
   await cm.click()
@@ -302,7 +312,9 @@ async function openTagSearch(page) {
 {
   const { ctx, page } = await newPage(1440, 900, 'ko')
   console.log('== Korean data (ko 1440)')
-  await page.goto(`${BASE}/`, { waitUntil: 'networkidle' })
+  await page.goto(`${BASE}/`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await openTagSearch(page)
   const koHint = page.locator('[data-ko-hint]')
   await koHint.waitFor({ timeout: 10000 })
@@ -424,7 +436,9 @@ async function openTagSearch(page) {
     !exists('danbooru.db') && !exists('danbooru.db.version'),
     'danbooru files removed',
   )
-  await page.goto(`${BASE}/`, { waitUntil: 'networkidle' })
+  await page.goto(`${BASE}/`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await openTagSearch(page)
   check(
     await page.locator('[data-needs-tag-data]').first().isVisible(),
@@ -438,8 +452,10 @@ async function openTagSearch(page) {
   const { ctx, page } = await newPage(390, 844, 'ko')
   console.log('== mobile (ko 390)')
   await page.goto(`${BASE}/settings#settings-data`, {
-    waitUntil: 'networkidle',
+    waitUntil: 'load',
   })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await row(page, 'danbooru').waitFor({ timeout: 15000 })
   await row(page, 'danbooru').scrollIntoViewIfNeeded()
   await shot(page, 'data-settings-390')
@@ -447,11 +463,15 @@ async function openTagSearch(page) {
     () => document.documentElement.scrollWidth > window.innerWidth + 1,
   )
   check(!overflow, 'no horizontal page scroll at 390')
-  await page.goto(`${BASE}/tags`, { waitUntil: 'networkidle' })
+  await page.goto(`${BASE}/tags`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await page.evaluate(() =>
     localStorage.removeItem('87studio-data-hint-dismissed'),
   )
-  await page.goto(`${BASE}/`, { waitUntil: 'networkidle' })
+  await page.goto(`${BASE}/`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   await page.locator('[data-data-hint]').waitFor({ timeout: 10000 })
   await shot(page, 'data-dashboard-hint-390')
   await ctx.close()

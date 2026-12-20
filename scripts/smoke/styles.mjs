@@ -14,7 +14,7 @@
 //                   bundle with a style ref, an image linked to sm-water
 //   (run)           against the server:
 //     1. migration: styles rows, project / scene choices, prompt texts, no
-//        style kind in bundles, preview copied, image_styles, one-time notice
+//        style kind in bundles, preview copied, image_styles, no notice dialog
 //     2. /styles: create, rename (duplicate name error), prompt / negative /
 //        settings autosave, duplicate, delete with the usage note (project →
 //        no style)
@@ -253,7 +253,9 @@ const shot = async (name) => {
 }
 let welcomeHandled = false
 async function open(route) {
-  await page.goto(BASE + route, { waitUntil: 'networkidle' })
+  await page.goto(BASE + route, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   const welcome = page
     .getByRole('dialog')
     .filter({ hasText: 'Welcome to 87 Studio' })
@@ -438,29 +440,13 @@ check(
   'bundles page: no style bundles listed',
 )
 
-// one-time notice on /styles
-await open('/styles')
-const notice = page.locator('[data-style-migration-notice]')
-check(
-  await notice
-    .waitFor({ timeout: 10000 })
-    .then(() => true)
-    .catch(() => false),
-  'styles page: migration notice on the first visit',
-)
-await shot('migration-notice-1440')
-await notice.getByRole('button').last().click()
-await until(
-  () => json(q1(`select value v from settings where key = 'styles_migrated'`).v)?.seen === true,
-  6000,
-  'notice marked seen',
-)
+// no migration notice on /styles (the move is silent)
 await open('/styles')
 await page.locator('[data-style-item]').first().waitFor({ timeout: 10000 })
 await sleep(800)
 check(
-  (await notice.count()) === 0,
-  'styles page: notice not shown again',
+  (await page.locator('[role="dialog"]').count()) === 0,
+  'styles page: no migration notice dialog',
 )
 check(
   await page
@@ -516,7 +502,9 @@ check(
     (await page.locator('[data-style-name]').inputValue()) === 'sm-new',
   'styles: A → B → A shows the edited values',
 )
-await page.reload({ waitUntil: 'networkidle' })
+await page.reload({ waitUntil: 'load' })
+// the agent client channel (SSE) never lets the network go idle
+await page.waitForTimeout(800)
 await page.locator(`[data-style-detail="${created?.id}"]`).waitFor({ timeout: 10000 })
 check(
   /pastel, flat shading/.test(await page.locator('[data-style-prompt] .cm-content').innerText()),
@@ -1033,7 +1021,9 @@ await page.evaluate(
   ([k, v]) => localStorage.setItem(k, JSON.stringify(v)),
   [QUICK_KEY, { ...oldQuick, parameters: { style: converted.parameters.style } }],
 )
-await page.reload({ waitUntil: 'networkidle' })
+await page.reload({ waitUntil: 'load' })
+// the agent client channel (SSE) never lets the network go idle
+await page.waitForTimeout(800)
 await sleep(1500)
 check(
   (await quickState())?.generalPrompt === '@{bundle:sm-wc}, quickgirl',
@@ -1044,7 +1034,9 @@ await page.evaluate(
   ([k, v]) => localStorage.setItem(k, JSON.stringify(v)),
   [QUICK_KEY, { ...converted, generalPrompt: 'quickgirl', count: 2 }],
 )
-await page.reload({ waitUntil: 'networkidle' })
+await page.reload({ waitUntil: 'load' })
+// the agent client channel (SSE) never lets the network go idle
+await page.waitForTimeout(800)
 await page.getByRole('tab', { name: 'Params' }).click().catch(() => {})
 check(
   (await styleSection

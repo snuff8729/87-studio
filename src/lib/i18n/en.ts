@@ -1127,14 +1127,6 @@ const en = {
       deleted: 'Style deleted',
       deleteFailed: 'Couldn’t delete the style',
     },
-    migration: {
-      title: 'Styles now live in one place',
-      body: 'Your {{styles}} style bundles were moved here. You now pick the style in Params instead of writing it in the prompt, so it was taken out of your prompts.',
-      changed: 'Changed: {{projects}} projects, {{scenes}} scenes.',
-      lostLoras:
-        'In {{count}} other places a style was written inside a prompt; it became plain text there, so that style’s LoRAs are no longer added.',
-      ok: 'Got it',
-    },
     save: {
       open: 'Save as style',
       title: 'Save as style',

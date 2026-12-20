@@ -122,7 +122,9 @@ const shot = async (name) => {
 }
 let welcomeHandled = false
 async function open(route) {
-  await page.goto(BASE + route, { waitUntil: 'networkidle' })
+  await page.goto(BASE + route, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   // Welcome dialog of the onboarding tutorial (fresh seeded DB); skipping it
   // is persisted, so it only appears on the first pages
   const welcome = page
@@ -237,7 +239,9 @@ async function quickGenerate(prompt, count, label) {
       ),
     [prompt, count],
   )
-  await page.reload({ waitUntil: 'networkidle' })
+  await page.reload({ waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   const btn = page.getByRole('button', { name: /^Generate \d+$/ }).first()
   await btn.waitFor({ timeout: 15000 })
   const before = q1('select coalesce(max(id),0) m from generation_batches').m

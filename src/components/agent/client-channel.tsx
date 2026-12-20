@@ -9,7 +9,9 @@
  *   `completeClientAction`.
  * - `duplicate`: another page uses this tab id (duplicated browser tab) →
  *   take a new id and reconnect.
- * - `changed`: refetches what the agent changed (router + query keys).
+ * - `changed`: records what the agent changed (`agent-change-log.ts`, so
+ *   open editors can tell it from their own saves) and refetches it (router +
+ *   query keys).
  */
 import { useEffect } from 'react'
 import { useRouter } from '@tanstack/react-router'
@@ -22,6 +24,7 @@ import {
 } from './screen-reporter'
 import type { ClientAction } from '@/lib/agent/client-actions'
 import type { ChangedTarget, JsonValue } from '@/lib/agent/types'
+import { recordAgentChange } from '@/lib/agent/agent-change-log'
 import {
   LOCAL_STATE_EVENT,
   actionStorageKey,
@@ -113,6 +116,8 @@ export function ClientChannel() {
       const { targets } = JSON.parse(e.data) as {
         targets: Array<ChangedTarget>
       }
+      // before the refetch: its new values must find the change recorded
+      recordAgentChange(targets)
       const inv = invalidationFor(targets)
       if (inv.router) void router.invalidate()
       for (const k of inv.queryKeys) void qc.invalidateQueries({ queryKey: k })
