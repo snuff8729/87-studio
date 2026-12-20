@@ -22,6 +22,7 @@ import { OnboardingProvider } from '@/lib/onboarding'
 import { OnboardingOverlay } from '@/components/onboarding/onboarding-overlay'
 import { TagSearchProvider } from '@/components/tag-search/tag-search-provider'
 import { ImageDetailOverlay } from '@/components/common/image-detail-overlay'
+import { AgentProvider } from '@/components/agent/agent-provider'
 
 function RootErrorComponent({ error }: { error: Error }) {
   return (
@@ -162,26 +163,28 @@ function RootComponent() {
           <TagSearchProvider>
             <SidebarProvider defaultOpen={sidebarOpen}>
               <BreadcrumbProvider>
-                <SidebarRouteSync />
-                <AppSidebar />
-                <SidebarInset className="min-w-0">
-                  {isEditor ? (
-                    <>
-                      <div className="h-svh overflow-hidden">
-                        <Outlet />
-                      </div>
-                      <Toaster richColors position="top-center" />
-                    </>
-                  ) : (
-                    <>
-                      <AppHeader />
-                      <div className="p-4 md:p-6 animate-page-fade">
-                        <Outlet />
-                      </div>
-                      <Toaster richColors position="bottom-right" />
-                    </>
-                  )}
-                </SidebarInset>
+                <AgentProvider>
+                  <SidebarRouteSync />
+                  <AppSidebar />
+                  <SidebarInset className="min-w-0">
+                    {isEditor ? (
+                      <>
+                        <div className="h-svh overflow-hidden">
+                          <Outlet />
+                        </div>
+                        <Toaster richColors position="top-center" />
+                      </>
+                    ) : (
+                      <>
+                        <AppHeader />
+                        <div className="p-4 md:p-6 animate-page-fade">
+                          <Outlet />
+                        </div>
+                        <Toaster richColors position="bottom-right" />
+                      </>
+                    )}
+                  </SidebarInset>
+                </AgentProvider>
               </BreadcrumbProvider>
             </SidebarProvider>
             {imageDetail && !isGallery && (

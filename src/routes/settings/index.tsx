@@ -43,6 +43,7 @@ import {
   useNaiAccount,
 } from '@/components/account/nai-account'
 import { ComfySettingsCard } from '@/components/comfy/comfy-settings-card'
+import { AgentSettingsCard } from '@/components/agent/agent-settings-card'
 import { DataSettingsCard } from '@/components/datasets/data-settings-card'
 import { SemanticSettingsCard } from '@/components/semantic/semantic-settings-card'
 import { useTranslation } from '@/lib/i18n'
@@ -120,6 +121,7 @@ const SECTION_IDS = [
   'general',
   'generation',
   'comfyui',
+  'agent',
   'appearance',
   'tagsearch',
   'data',
@@ -441,6 +443,7 @@ function SettingsPage() {
     { id: 'general', label: t('settings.sectionGeneral') },
     { id: 'generation', label: t('settings.sectionGeneration') },
     { id: 'comfyui', label: t('comfy.section') },
+    { id: 'agent', label: t('agent.settings.section') },
     { id: 'appearance', label: t('settings.sectionAppearance') },
     { id: 'tagsearch', label: t('semantic.section') },
     { id: 'data', label: t('settings.sectionData') },
@@ -637,6 +640,8 @@ function SettingsPage() {
         </SectionCard>
 
         <ComfySettingsCard id="settings-comfyui" />
+
+        <AgentSettingsCard id="settings-agent" />
 
         <SectionCard
           id="appearance"

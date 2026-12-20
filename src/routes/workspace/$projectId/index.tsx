@@ -38,6 +38,7 @@ import type { ScenePositionSpec } from '@/lib/character-positions'
 import type { BulkCastChange } from '@/components/workspace/bulk-characters-dialog'
 import type { BulkLorasChange } from '@/components/loras/bulk-loras-dialog'
 import type { StyleChoice } from '@/lib/styles'
+import { usePageHeader } from '@/components/layout/breadcrumb-context'
 import { extractPlaceholders } from '@/lib/placeholder'
 import { useStableArray } from '@/lib/utils'
 import { useTranslation } from '@/lib/i18n'
@@ -677,6 +678,14 @@ function WorkspacePage() {
         : null,
     [selectedSceneEntry],
   )
+
+  // No app header here; the title still names the screen for the agent
+  usePageHeader({
+    items: [
+      { label: data.project.name },
+      ...(selectedSceneEntry ? [{ label: selectedSceneEntry.name }] : []),
+    ],
+  })
 
   // ── Scene management handlers ──
   // A pending placeholder edit of a scene being deleted is dropped, not saved

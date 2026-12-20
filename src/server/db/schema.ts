@@ -756,3 +756,44 @@ export const imageStyles = sqliteTable(
     index('image_styles_style_id_idx').on(table.styleId),
   ],
 )
+
+// ─── Studio Agent (sessions + timeline items) ───────────────────────────────
+export const agentSessions = sqliteTable('agent_sessions', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  title: text('title').notNull().default(''),
+  /** idle | running | error | interrupted */
+  status: text('status').notNull().default('idle'),
+  /** JSON QueuedMessage[] (`@/lib/agent/types`) */
+  queued: text('queued').notNull().default('[]'),
+  /** Compaction summary sent instead of items with seq ≤ compacted_through_seq */
+  summary: text('summary'),
+  compactedThroughSeq: integer('compacted_through_seq').notNull().default(0),
+  /** Prompt tokens of the last LLM request (context ring) */
+  contextTokens: integer('context_tokens').notNull().default(0),
+  lastSeenAt: text('last_seen_at'),
+  lastActivityAt: text('last_activity_at').default(sql`(datetime('now'))`),
+  archivedAt: text('archived_at'),
+  createdAt: text('created_at').default(sql`(datetime('now'))`),
+  updatedAt: text('updated_at').default(sql`(datetime('now'))`),
+})
+
+export const agentItems = sqliteTable(
+  'agent_items',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    sessionId: integer('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    /** user | assistant | reasoning | tool | notice | divider */
+    kind: text('kind').notNull(),
+    /** JSON payload by kind (`@/lib/agent/types`) */
+    payload: text('payload').notNull().default('{}'),
+    /** running | done | error | canceled */
+    status: text('status').notNull().default('done'),
+    createdAt: text('created_at').default(sql`(datetime('now'))`),
+  },
+  (table) => [
+    uniqueIndex('agent_items_session_seq_idx').on(table.sessionId, table.seq),
+  ],
+)

@@ -49,6 +49,9 @@ function serveDataFiles(): Plugin {
         } else if (pathname.startsWith('/api/style-previews/')) {
           basePath = resolve(dataPath('./data/style-previews'))
           relativePath = pathname.slice('/api/style-previews/'.length)
+        } else if (pathname.startsWith('/api/agent-attachments/')) {
+          basePath = resolve(dataPath('./data/agent-attachments'))
+          relativePath = pathname.slice('/api/agent-attachments/'.length)
         } else if (pathname.startsWith('/api/lora-thumbs/')) {
           basePath = resolve(dataPath('./data/lora-thumbs'))
           relativePath = pathname.slice('/api/lora-thumbs/'.length)

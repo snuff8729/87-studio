@@ -57,6 +57,7 @@ import { DownloadDialog } from '@/components/common/download-dialog'
 import { BulkTagPopover } from '@/components/gallery/bulk-tag-popover'
 import { AddToBookmarkPopover } from '@/components/gallery/add-to-bookmark-popover'
 import { useImageGridSize } from '@/lib/use-image-grid-size'
+import { setAgentSelection } from '@/components/agent/selection-store'
 
 function PendingComponent() {
   return (
@@ -120,19 +121,19 @@ export const Route = createFileRoute('/gallery')({
   loader: async ({ deps }) => {
     const [images, allTags, allProjects, allBundles, library, libraryNames] =
       await Promise.all([
-      listImages({ data: { page: 1, limit: 40, ...toImageQuery(deps) } }),
-      listTags(),
-      listProjectsForFilter(),
-      listBundleNames(),
-      getLibrary({ data: { projectId: deps.project } }),
-      getLibraryNames({
-        data: {
-          characterIds: deps.libraryCharacter ? [deps.libraryCharacter] : [],
-          itemIds: deps.outfitItem ? [deps.outfitItem] : [],
-          presetIds: deps.outfitPreset ? [deps.outfitPreset] : [],
-        },
-      }),
-    ])
+        listImages({ data: { page: 1, limit: 40, ...toImageQuery(deps) } }),
+        listTags(),
+        listProjectsForFilter(),
+        listBundleNames(),
+        getLibrary({ data: { projectId: deps.project } }),
+        getLibraryNames({
+          data: {
+            characterIds: deps.libraryCharacter ? [deps.libraryCharacter] : [],
+            itemIds: deps.outfitItem ? [deps.outfitItem] : [],
+            presetIds: deps.outfitPreset ? [deps.outfitPreset] : [],
+          },
+        }),
+      ])
     return {
       initialImages: images,
       allTags,
@@ -301,6 +302,13 @@ function GalleryLayout() {
   const selectedList = images
     .filter((img) => selectedIds.has(img.id))
     .map((img) => img.id)
+
+  // The agent's current-screen context includes the gallery selection
+  const selectedKey = selectMode ? selectedList.join(',') : ''
+  useEffect(() => {
+    setAgentSelection(selectedKey ? selectedKey.split(',').map(Number) : [])
+  }, [selectedKey])
+  useEffect(() => () => setAgentSelection([]), [])
 
   function toggleSelect(id: number) {
     setSelectedIds((prev) => {

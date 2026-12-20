@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
+import { registerFlush } from '@/lib/global-flush'
 
 /**
  * Registry of debounced editor saves, so an action that must see the latest
@@ -49,6 +50,8 @@ export function PendingSavesProvider({
   value: PendingSaves
   children: ReactNode
 }) {
+  // Agent messages flush open editors first (src/lib/global-flush.ts)
+  useEffect(() => registerFlush(() => value.flushAll()), [value])
   return (
     <PendingSavesContext.Provider value={value}>
       {children}
