@@ -73,6 +73,10 @@ export const getNaiAccount = createServerFn({ method: 'GET' }).handler(
 
 export const getAllSettings = createServerFn({ method: 'GET' }).handler(
   async () => {
-    return db.select().from(settings).all()
+    return db
+      .select()
+      .from(settings)
+      .all()
+      .filter((r) => r.key !== 'agent_api_key')
   },
 )
