@@ -14,10 +14,17 @@ import { StyleThumb } from './style-thumb'
 import { STYLES_KEY, styleKey, useStyle, useStyles } from './use-styles'
 import type { StyleParams } from '@/lib/style-bundles'
 import type { LoraEntry } from '@/lib/loras'
+import type { ServerSync } from '@/components/common/external-change-bar'
 import { StyleSettingsForm } from '@/components/bundles/style-settings-form'
 import { LoraListEditor } from '@/components/loras/lora-list-editor'
 import { useDebouncedSave } from '@/components/library/use-debounced-save'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
+import { sameValue } from '@/lib/agent/sync-draft'
+import {
+  ExternalChangeBar,
+  useFieldFocus,
+  useServerSync,
+} from '@/components/common/external-change-bar'
 import { ExpandedEditorDialog } from '@/components/prompt-editor/expanded-editor-dialog'
 import { PromptEditorHeader } from '@/components/prompt-editor/prompt-editor-header'
 import { TagGalleryDialog } from '@/components/tag-gallery/tag-gallery-dialog'
@@ -84,6 +91,16 @@ interface Draft {
   loras?: Array<LoraEntry>
 }
 
+type StyleFields = Required<Draft>
+
+const EMPTY_FIELDS: StyleFields = {
+  name: '',
+  prompt: '',
+  negative: '',
+  params: {},
+  loras: [],
+}
+
 /**
  * Style detail (/styles): name, prompt, negative, settings, LoRAs, images.
  * Edits are saved automatically (800 ms, flushed on switch / leave); the
@@ -134,6 +151,67 @@ export function StyleDetail({
     setNegativeOpen(!!data.negative)
     setLorasOpen(data.loras.length > 0)
   }, [data])
+
+  // ── Follow outside (agent) changes per field ──
+  // Server values = the style query, except fields with an unsaved edit
+  // (the cache already holds them optimistically)
+  const fieldFocus = useFieldFocus()
+  const syncRef = useRef<ServerSync<StyleFields>>(null)
+  const serverFields: StyleFields = data
+    ? {
+        name: data.name,
+        prompt: data.prompt,
+        negative: data.negative,
+        params: data.params,
+        loras: data.loras,
+      }
+    : EMPTY_FIELDS
+  if (syncRef.current) {
+    // a field still showing the optimistic value of its unsaved edit has not
+    // changed on the server; a refetched different value is an outside change
+    const last = syncRef.current.lastServer()
+    const pending = pendingRef.current as Record<string, unknown>
+    for (const k of Object.keys(pending) as Array<keyof Draft>) {
+      if (sameValue(serverFields[k], pending[k]))
+        (serverFields as Record<string, unknown>)[k] = last[k]
+    }
+  }
+  const draftRef = useRef<StyleFields>(EMPTY_FIELDS)
+  draftRef.current = { name: name.trim(), prompt, negative, params, loras }
+  const styleSync = useServerSync<StyleFields>({
+    server: serverFields,
+    resetKey: data ? id : null,
+    focus: fieldFocus,
+    getDraft: () => draftRef.current,
+    applyDraft: (patch) => {
+      if (patch.name !== undefined) setName(patch.name)
+      if (patch.prompt !== undefined) setPrompt(patch.prompt)
+      if (patch.negative !== undefined) setNegative(patch.negative)
+      if (patch.params !== undefined) setParams(patch.params)
+      if (patch.loras !== undefined) setLoras(patch.loras)
+    },
+    dropPending: (fields) => {
+      const next = { ...pendingRef.current }
+      for (const k of fields) delete next[k as keyof Draft]
+      pendingRef.current = next
+    },
+  })
+  syncRef.current = styleSync
+
+  function externalBar(field: 'name' | 'prompt' | 'negative') {
+    if (!styleSync.conflicts.has(field)) return null
+    return (
+      <ExternalChangeBar
+        onLoad={() => styleSync.load(field)}
+        onKeep={() => {
+          styleSync.keep(field)
+          if (field === 'name') handleName(name)
+          else if (field === 'prompt') schedule({ prompt })
+          else schedule({ negative })
+        }}
+      />
+    )
+  }
 
   // A just-created style: focus + select its name (once it is filled in)
   const focusedRef = useRef(false)
@@ -201,6 +279,9 @@ export function StyleDetail({
 
   function handleName(v: string) {
     setName(v)
+    fieldFocus.noteEdit('name')
+    // held after an outside change: saved only after [Load] / keep mine
+    if (syncRef.current?.isHeld('name')) return
     setServerDuplicate(false)
     const n = v.trim()
     const dup = (list ?? []).some((s) => s.id !== id && s.name === n)
@@ -213,10 +294,14 @@ export function StyleDetail({
   }
   function handlePrompt(v: string) {
     setPrompt(v)
+    fieldFocus.noteEdit('prompt')
+    if (syncRef.current?.isHeld('prompt')) return
     schedule({ prompt: v })
   }
   function handleNegative(v: string) {
     setNegative(v)
+    fieldFocus.noteEdit('negative')
+    if (syncRef.current?.isHeld('negative')) return
     schedule({ negative: v })
   }
   function handleParams(v: StyleParams) {
@@ -312,7 +397,7 @@ export function StyleDetail({
           url={data.thumbUrl}
           className="size-16 rounded-lg md:size-20"
         />
-        <div className="min-w-0 flex-1 space-y-1">
+        <div className="min-w-0 flex-1 space-y-1" {...fieldFocus.bind('name')}>
           <Label htmlFor="style-name" className="text-sm text-muted-foreground">
             {t('styles.detail.name')}
           </Label>
@@ -334,6 +419,7 @@ export function StyleDetail({
               {nameError}
             </p>
           )}
+          {externalBar('name')}
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -370,7 +456,11 @@ export function StyleDetail({
       </div>
 
       {/* Prompt */}
-      <div className="space-y-1.5" data-style-prompt>
+      <div
+        className="space-y-1.5"
+        data-style-prompt
+        {...fieldFocus.bind('prompt')}
+      >
         <PromptEditorHeader
           label={t('styles.detail.prompt')}
           uppercase
@@ -386,10 +476,15 @@ export function StyleDetail({
           placeholder={t('styles.detail.promptPlaceholder')}
           minHeight="160px"
         />
+        {externalBar('prompt')}
       </div>
 
       {/* Negative (collapsible; closed while empty) */}
-      <div className="space-y-1.5" data-style-negative>
+      <div
+        className="space-y-1.5"
+        data-style-negative
+        {...fieldFocus.bind('negative')}
+      >
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -441,6 +536,7 @@ export function StyleDetail({
               placeholder={t('styles.detail.negativePlaceholder')}
               minHeight="100px"
             />
+            {externalBar('negative')}
           </>
         )}
       </div>

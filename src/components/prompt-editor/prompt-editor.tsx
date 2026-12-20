@@ -104,6 +104,10 @@ export function PromptEditor({
   const viewRef = useRef<EditorView | null>(null)
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
+  // Recent docs this editor emitted: a focused editor ignores these as
+  // `value` (they lag behind typing) but takes any other value (an outside
+  // change, e.g. [Load] after an agent edit)
+  const emittedRef = useRef<Array<string>>([])
 
   // Context menu state
   const [contextMenu, setContextMenu] = useState<{
@@ -239,7 +243,11 @@ export function PromptEditor({
         }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
-            onChangeRef.current(update.state.doc.toString())
+            const doc = update.state.doc.toString()
+            const emitted = emittedRef.current
+            emitted.push(doc)
+            if (emitted.length > 50) emitted.shift()
+            onChangeRef.current(doc)
           }
         }),
         EditorView.theme({
@@ -284,15 +292,18 @@ export function PromptEditor({
     // Only recreate on mount
   }, [])
 
-  // Sync external value changes (skip if editor is focused to avoid cursor jumps)
+  // Sync external value changes. While focused, values this editor emitted
+  // itself are skipped (they lag behind typing → cursor jumps)
   useEffect(() => {
     const view = viewRef.current
     if (!view) return
-    if (view.hasFocus) return
+    if (view.hasFocus && emittedRef.current.includes(value)) return
     const current = view.state.doc.toString()
     if (current !== value) {
+      const head = Math.min(view.state.selection.main.head, value.length)
       view.dispatch({
         changes: { from: 0, to: current.length, insert: value },
+        ...(view.hasFocus && { selection: { anchor: head } }),
       })
     }
   }, [value])

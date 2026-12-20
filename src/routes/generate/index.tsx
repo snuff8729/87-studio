@@ -45,6 +45,12 @@ import { ImageViewer } from '@/components/quick-generate/image-viewer'
 import { HistoryStrip } from '@/components/quick-generate/history-strip'
 import { ImportMetadataDialog } from '@/components/quick-generate/import-metadata-dialog'
 import { useTranslation } from '@/lib/i18n'
+import {
+  ExternalChangeBar,
+  useFieldFocus,
+  useLocalStateListener,
+} from '@/components/common/external-change-bar'
+import { sameValue, syncFields } from '@/lib/agent/sync-draft'
 import { useQuickStylesMigration } from '@/components/styles/use-quick-styles-migration'
 import { getLibrary } from '@/server/functions/library'
 import { duplicateName, moveItem, nextCharacterName } from '@/lib/characters'
@@ -268,10 +274,76 @@ function QuickGeneratePage() {
     }
   }, [])
 
-  // ── Persist state ──
+  // ── Follow agent changes to the stored state (this tab: `87studio:local-state`,
+  // other tabs: `storage`) per field. A prompt / the characters being typed
+  // into keep the typed text (held + bar); everything else takes the new value.
+  const quickFocus = useFieldFocus()
+  const stateRef = useRef(state)
+  stateRef.current = state
+  // What localStorage holds as far as this tab knows (last persisted / read)
+  const storedRef = useRef<QuickGenerateState>(state)
+  const [quickHeld, setQuickHeld] = useState<ReadonlySet<string>>(new Set())
+  const quickHeldRef = useRef(quickHeld)
+  quickHeldRef.current = quickHeld
+  useLocalStateListener(STORAGE_KEY, () => {
+    const stored = loadState()
+    const draft = stateRef.current
+    const last = storedRef.current
+    if (sameValue(stored, last)) return
+    const r = syncFields<Record<string, unknown>>({
+      server: stored as unknown as Record<string, unknown>,
+      lastServer: last as unknown as Record<string, unknown>,
+      draft: draft as unknown as Record<string, unknown>,
+      focused: (k) => quickFocus.isFocused(k),
+      dirty: (k) =>
+        !sameValue(
+          (draft as unknown as Record<string, unknown>)[k],
+          (last as unknown as Record<string, unknown>)[k],
+        ) || quickFocus.isTyped(k),
+    })
+    storedRef.current = r.lastServer as unknown as QuickGenerateState
+    const held = new Set(quickHeldRef.current)
+    for (const k of r.adopted) held.delete(k)
+    for (const k of r.conflicts) held.add(k)
+    quickHeldRef.current = held
+    setQuickHeld(held)
+    if (r.adopted.length > 0) {
+      const next = r.draft as unknown as QuickGenerateState
+      stateRef.current = next
+      setState(next)
+    }
+  })
+  function loadQuickField(field: string) {
+    const held = new Set(quickHeldRef.current)
+    held.delete(field)
+    quickHeldRef.current = held
+    setQuickHeld(held)
+    const value = (storedRef.current as unknown as Record<string, unknown>)[
+      field
+    ]
+    setState((prev) => ({ ...prev, [field]: value }))
+  }
+  function keepQuickField(field: string) {
+    const held = new Set(quickHeldRef.current)
+    held.delete(field)
+    quickHeldRef.current = held
+    setQuickHeld(held)
+  }
+
+  // ── Persist state ── (held fields keep the stored, agent-written value
+  // until [Load] / keep mine)
   useEffect(() => {
-    saveState(state)
-  }, [state])
+    let toStore = state
+    if (quickHeld.size > 0) {
+      toStore = { ...state }
+      for (const k of quickHeld)
+        (toStore as unknown as Record<string, unknown>)[k] = (
+          storedRef.current as unknown as Record<string, unknown>
+        )[k]
+    }
+    storedRef.current = toStore
+    saveState(toStore)
+  }, [state, quickHeld])
 
   // ── Load initial images ──
   useEffect(() => {
@@ -449,6 +521,7 @@ function QuickGeneratePage() {
   }
 
   function updateCharacter(id: string, patch: PartsPatch) {
+    quickFocus.noteEdit('characters')
     setState((prev) => ({
       ...prev,
       characters: prev.characters.map((c) =>
@@ -603,25 +676,43 @@ function QuickGeneratePage() {
           {
             id: 'prompt',
             label: t('editor.tabPrompt'),
-            content: <QuickPromptTab state={state} setState={setState} />,
+            content: (
+              <QuickPromptTab
+                state={state}
+                setState={setState}
+                focus={quickFocus}
+                externalChanges={quickHeld}
+                onLoadExternal={loadQuickField}
+                onKeepExternal={keepQuickField}
+              />
+            ),
           },
           {
             id: 'chars',
             label: t('editor.tabCharacters'),
             badge: state.characters.length,
             content: (
-              <QuickCharactersTab
-                state={state}
-                addCharacter={addCharacter}
-                duplicateCharacter={duplicateCharacter}
-                moveCharacter={moveCharacter}
-                reorderCharacters={reorderCharacters}
-                removeCharacter={removeCharacter}
-                updateCharacter={updateCharacter}
-                setGlobalAxis={setGlobalAxis}
-                positions={editorPositions(state.parameters)}
-                engine={comfy ? 'comfyui' : 'nai'}
-              />
+              <div className="contents" {...quickFocus.bind('characters')}>
+                {quickHeld.has('characters') && (
+                  <ExternalChangeBar
+                    className="mb-3"
+                    onLoad={() => loadQuickField('characters')}
+                    onKeep={() => keepQuickField('characters')}
+                  />
+                )}
+                <QuickCharactersTab
+                  state={state}
+                  addCharacter={addCharacter}
+                  duplicateCharacter={duplicateCharacter}
+                  moveCharacter={moveCharacter}
+                  reorderCharacters={reorderCharacters}
+                  removeCharacter={removeCharacter}
+                  updateCharacter={updateCharacter}
+                  setGlobalAxis={setGlobalAxis}
+                  positions={editorPositions(state.parameters)}
+                  engine={comfy ? 'comfyui' : 'nai'}
+                />
+              </div>
             ),
           },
           {

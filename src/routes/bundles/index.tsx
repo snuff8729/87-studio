@@ -41,8 +41,12 @@ import {
 } from '@/components/ui/command'
 import { Segmented } from '@/components/common/segmented'
 import {
-  usePageHeader,
-} from '@/components/layout/breadcrumb-context'
+  ExternalChangeBar,
+  useFieldFocus,
+  useServerSync,
+} from '@/components/common/external-change-bar'
+import { sameValue } from '@/lib/agent/sync-draft'
+import { usePageHeader } from '@/components/layout/breadcrumb-context'
 import {
   normalizeKind,
   normalizeMode,
@@ -182,6 +186,10 @@ function BundlesPage() {
   // Latest edits of the open bundle, saved as a whole (debounced / on switch)
   const draftRef = useRef<BundleDraft | null>(null)
   const pendingIdRef = useRef<number | null>(null)
+  // Server values of the open bundle (followed per field: outside/agent
+  // changes reach the editor unless the user is typing in that field)
+  const [serverFields, setServerFields] = useState<BundleDraft>(EMPTY_DRAFT)
+  const fieldFocus = useFieldFocus()
 
   // Images for selected bundle
   const [bundleImages, setBundleImages] = useState<
@@ -218,13 +226,8 @@ function BundlesPage() {
     setEditContent(d.content)
     setEditKind(textOrWildcard(d.kind))
     setEditMode(normalizeMode(d.wildcardMode))
-    draftRef.current = {
-      name: d.name,
-      description: d.description ?? '',
-      content: d.content,
-      kind: textOrWildcard(d.kind),
-      wildcardMode: normalizeMode(d.wildcardMode),
-    }
+    draftRef.current = draftOf(d)
+    setServerFields(draftOf(d))
     const bundleInList = tagSource.find((b) => b.id === d.id)
     setEditTags(bundleInList?.tags?.map((t: { name: string }) => t.name) ?? [])
     setTagInput('')
@@ -273,6 +276,45 @@ function BundlesPage() {
     refreshTags()
   }, [refreshTags])
 
+  const bundleSync = useServerSync<BundleDraft>({
+    server: serverFields,
+    resetKey: detail?.id ?? null,
+    focus: fieldFocus,
+    getDraft: () => draftRef.current ?? EMPTY_DRAFT,
+    applyDraft: (patch) => {
+      if (!draftRef.current) return
+      draftRef.current = { ...draftRef.current, ...patch }
+      if (patch.name !== undefined) setEditName(patch.name)
+      if (patch.description !== undefined) setEditDescription(patch.description)
+      if (patch.content !== undefined) setEditContent(patch.content)
+      if (patch.kind !== undefined) setEditKind(patch.kind)
+      if (patch.wildcardMode !== undefined) setEditMode(patch.wildcardMode)
+    },
+  })
+  const bundleSyncRef = useRef(bundleSync)
+  bundleSyncRef.current = bundleSync
+
+  // The router reloaded the list (an outside/agent change): refetch the open
+  // bundle so the editor follows it
+  const listSeenRef = useRef(initialBundles)
+  useEffect(() => {
+    if (listSeenRef.current === initialBundles) return
+    listSeenRef.current = initialBundles
+    const id = detail?.id
+    if (id == null) return
+    let stale = false
+    void getBundle({ data: id })
+      .then((d) => {
+        if (stale || d.id !== id) return
+        setServerFields(draftOf(d))
+        setDetail(d)
+      })
+      .catch(() => {})
+    return () => {
+      stale = true
+    }
+  }, [initialBundles, detail?.id])
+
   // Save the whole draft of the open bundle (debounced; flushed on switch)
   async function flushSave() {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
@@ -280,8 +322,23 @@ function BundlesPage() {
     const draft = draftRef.current
     if (id === null || !draft) return
     pendingIdRef.current = null
+    // Only the fields changed here (held ones wait for [Load] / keep mine),
+    // so an outside change to another field is not written back
+    const sync = bundleSyncRef.current
+    const last = sync.lastServer()
+    const changed: Partial<BundleDraft> = {}
+    for (const k of Object.keys(draft) as Array<keyof BundleDraft>) {
+      if (sync.isHeld(k) || sameValue(draft[k], last[k])) continue
+      ;(changed as Record<string, unknown>)[k] = draft[k]
+    }
+    if (Object.keys(changed).length === 0) return
+    sync.noteSaved(
+      changed.name !== undefined
+        ? { ...changed, name: changed.name.trim() }
+        : changed,
+    )
     try {
-      await updateBundle({ data: { id, ...draft } })
+      await updateBundle({ data: { id, ...changed } })
       refreshList()
     } catch {
       toast.error(t('bundles.updateFailed'))
@@ -371,17 +428,33 @@ function BundlesPage() {
 
   function handleNameChange(name: string) {
     setEditName(name)
+    fieldFocus.noteEdit('name')
     scheduleSave({ name })
   }
 
   function handleDescriptionChange(desc: string) {
     setEditDescription(desc)
+    fieldFocus.noteEdit('description')
     scheduleSave({ description: desc })
   }
 
   function handleContentChange(content: string) {
     setEditContent(content)
+    fieldFocus.noteEdit('content')
     scheduleSave({ content })
+  }
+
+  function externalBar(field: keyof BundleDraft) {
+    if (!bundleSync.conflicts.has(field)) return null
+    return (
+      <ExternalChangeBar
+        onLoad={() => bundleSync.load(field)}
+        onKeep={() => {
+          bundleSync.keep(field)
+          scheduleSave({})
+        }}
+      />
+    )
   }
 
   function handleKindChange(kind: BundleKind) {
@@ -716,7 +789,7 @@ function BundlesPage() {
       ) : (
         <div className="space-y-5 p-4 md:p-6">
           {/* Name */}
-          <div className="space-y-1.5">
+          <div className="space-y-1.5" {...fieldFocus.bind('name')}>
             <Label className="text-sm text-muted-foreground">
               {t('bundles.bundleName')}
             </Label>
@@ -725,10 +798,11 @@ function BundlesPage() {
               onChange={(e) => handleNameChange(e.target.value)}
               className="text-base font-medium"
             />
+            {externalBar('name')}
           </div>
 
           {/* Description */}
-          <div className="space-y-1.5">
+          <div className="space-y-1.5" {...fieldFocus.bind('description')}>
             <Label className="text-sm text-muted-foreground">
               {t('bundles.descriptionPlaceholder')}
             </Label>
@@ -738,6 +812,7 @@ function BundlesPage() {
               placeholder={t('bundles.descriptionPlaceholder')}
               className="text-sm"
             />
+            {externalBar('description')}
           </div>
 
           {/* Usage hint */}
@@ -895,7 +970,7 @@ function BundlesPage() {
           </div>
 
           {/* Content */}
-          <div className="space-y-1.5">
+          <div className="space-y-1.5" {...fieldFocus.bind('content')}>
             <PromptEditorHeader
               label={t('bundles.bundleContent')}
               uppercase
@@ -913,6 +988,7 @@ function BundlesPage() {
               minHeight="200px"
               bundleNames={bundleNamesForEditor}
             />
+            {externalBar('content')}
           </div>
 
           <Separator />
@@ -1092,6 +1168,30 @@ interface BundleDraft {
   content: string
   kind: BundleKind
   wildcardMode: WildcardMode
+}
+
+const EMPTY_DRAFT: BundleDraft = {
+  name: '',
+  description: '',
+  content: '',
+  kind: 'text',
+  wildcardMode: 'random',
+}
+
+function draftOf(d: {
+  name: string
+  description: string | null
+  content: string
+  kind: string
+  wildcardMode: string
+}): BundleDraft {
+  return {
+    name: d.name,
+    description: d.description ?? '',
+    content: d.content,
+    kind: textOrWildcard(d.kind),
+    wildcardMode: normalizeMode(d.wildcardMode),
+  }
 }
 
 /** Bundles are text or wildcard (styles live in /styles) */
