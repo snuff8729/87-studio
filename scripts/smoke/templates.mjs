@@ -98,7 +98,9 @@ const shot = async (page, name) => {
 
 /** Opens the workspace, skipping the onboarding welcome dialog if it shows. */
 async function gotoWorkspace(page) {
-  await page.goto(BASE + `/workspace/${PROJECT}`, { waitUntil: 'networkidle' })
+  await page.goto(BASE + `/workspace/${PROJECT}`, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   const welcome = page
     .getByRole('dialog')
     .filter({ hasText: 'Welcome to 87 Studio' })

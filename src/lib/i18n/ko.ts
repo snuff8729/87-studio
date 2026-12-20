@@ -1132,14 +1132,6 @@ const ko: DeepStringify<typeof en> = {
       deleted: '그림체를 삭제했어요',
       deleteFailed: '그림체를 삭제하지 못했어요',
     },
-    migration: {
-      title: '그림체를 한곳에 모았어요',
-      body: '그림체 번들 {{styles}}개를 이 화면으로 옮겼어요. 이제 그림체는 프롬프트에 적지 않고 Params에서 골라요. 그래서 프롬프트에 적혀 있던 그림체는 지웠어요.',
-      changed: '바뀐 곳: 프로젝트 {{projects}}개, 씬 {{scenes}}개.',
-      lostLoras:
-        '프롬프트 여기저기에 쓰던 그림체 {{count}}곳은 글자로 바뀌어서, 그 그림체의 로라는 더 이상 들어가지 않아요.',
-      ok: '확인',
-    },
     save: {
       open: '그림체로 저장',
       title: '그림체로 저장',

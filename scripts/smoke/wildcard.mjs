@@ -114,7 +114,9 @@ const shot = async (name) => {
 }
 let welcomeHandled = false
 async function open(route) {
-  await page.goto(BASE + route, { waitUntil: 'networkidle' })
+  await page.goto(BASE + route, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   const welcome = page
     .getByRole('dialog')
     .filter({ hasText: 'Welcome to 87 Studio' })
@@ -270,7 +272,9 @@ check(
   (await page.locator('.cm-bundle-wildcard-highlight').count()) >= 1,
   'editor highlights the wildcard ref with the wildcard style',
 )
-await page.reload({ waitUntil: 'networkidle' })
+await page.reload({ waitUntil: 'load' })
+// the agent client channel (SSE) never lets the network go idle
+await page.waitForTimeout(800)
 const inputs = page.locator('[title="Images to generate"] input')
 await inputs.first().waitFor({ timeout: 15000 })
 const n = await inputs.count()
@@ -392,7 +396,9 @@ async function quick(prompt, count, label) {
       ),
     [prompt, count],
   )
-  await page.reload({ waitUntil: 'networkidle' })
+  await page.reload({ waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   const btn = page.getByRole('button', { name: /^Generate \d+$/ }).first()
   await btn.waitFor({ timeout: 15000 })
   const before = q1('select coalesce(max(id),0) m from generation_batches').m

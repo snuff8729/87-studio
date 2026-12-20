@@ -526,15 +526,3 @@ export function readStyleMigrationSummary(
     return null
   }
 }
-
-export function markStyleMigrationSummarySeen(db: Db): void {
-  const s = readStyleMigrationSummary(db)
-  if (!s || s.seen) return
-  db.update(settings)
-    .set({
-      value: JSON.stringify({ ...s, seen: true }),
-      updatedAt: new Date().toISOString(),
-    })
-    .where(eq(settings.key, STYLES_MIGRATED_KEY))
-    .run()
-}

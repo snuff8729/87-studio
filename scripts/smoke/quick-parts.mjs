@@ -137,7 +137,9 @@ const shot = async (name, p = page) => {
 }
 const welcomeHandled = new WeakSet()
 async function open(route, p = page) {
-  await p.goto(BASE + route, { waitUntil: 'networkidle' })
+  await p.goto(BASE + route, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await p.waitForTimeout(800)
   const welcome = p.getByRole('dialog').filter({ hasText: 'Welcome to 87 Studio' })
   if (
     !welcomeHandled.has(p) &&

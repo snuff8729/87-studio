@@ -3,9 +3,12 @@
  *
  * - `useFieldFocus`: which editors are focused / typed into during this focus.
  * - `useServerSync`: runs `syncFields` whenever the server values change —
- *   clean or unfocused fields take the new value, a focused field the user is
- *   typing into keeps its text and is "held" (its autosave must wait) until
- *   [Load] or "keep mine".
+ *   clean fields take the new value; after an agent change to this data
+ *   (`agentMatch`, `agent-change-log.ts`) unfocused fields take it too and
+ *   a focused field the user is typing into keeps its text and is "held"
+ *   (its autosave must wait) until [Load] or "keep mine". Any other change
+ *   (the editor's own save coming back, a stale refetch) never holds a
+ *   field: an edited field just keeps the user's text.
  * - `ExternalChangeBar`: the one-line notice under a held editor.
  * - `useLocalStateListener`: re-read a localStorage key after an agent action
  *   in this tab (`87studio:local-state`) or another tab (`storage`).
@@ -15,9 +18,11 @@ import { Cancel01Icon } from '@hugeicons/core-free-icons'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FocusEvent } from 'react'
 import type { SavedEcho } from '@/lib/agent/sync-draft'
+import type { AgentTargetMatch } from '@/lib/agent/agent-change-log'
 import { Button } from '@/components/ui/button'
 import { LOCAL_STATE_EVENT } from '@/lib/agent/client-actions'
 import { dropStaleEchoes, sameValue, syncFields } from '@/lib/agent/sync-draft'
+import { hasAgentChange, settledAgentSeq } from '@/lib/agent/agent-change-log'
 import { useTranslation } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
@@ -128,6 +133,8 @@ export interface ServerSync<T extends object> {
  * Follows `server` per field. `resetKey` change (another project/bundle…) =
  * start over (the caller re-seeds its draft). `applyDraft` writes adopted
  * values into the editor state, `dropPending` cancels their pending saves.
+ * `agentMatch` = the agent change targets that touch this data; only those
+ * can hold a field (show the bar).
  */
 export function useServerSync<T extends object>({
   server,
@@ -136,9 +143,11 @@ export function useServerSync<T extends object>({
   applyDraft,
   dropPending,
   focus,
+  agentMatch,
 }: {
   server: T
   resetKey: unknown
+  agentMatch: AgentTargetMatch
   getDraft: () => T
   applyDraft: (fields: Partial<T>) => void
   dropPending?: (fields: Array<string>) => void
@@ -146,19 +155,23 @@ export function useServerSync<T extends object>({
 }): ServerSync<T> {
   const lastRef = useRef(server)
   const keyRef = useRef(resetKey)
+  // Agent changes up to this one are already in `lastRef` (-1 = not yet set)
+  const agentSeqRef = useRef(-1)
   // Fields we saved whose refetch may still show the pre-save value
   const echoesRef = useRef<Map<string, SavedEcho>>(new Map())
   const [conflicts, setConflicts] = useState<ReadonlySet<string>>(new Set())
   const conflictsRef = useRef(conflicts)
   conflictsRef.current = conflicts
-  const fns = useRef({ getDraft, applyDraft, dropPending, focus })
-  fns.current = { getDraft, applyDraft, dropPending, focus }
+  const fns = useRef({ getDraft, applyDraft, dropPending, focus, agentMatch })
+  fns.current = { getDraft, applyDraft, dropPending, focus, agentMatch }
 
   const serverJson = JSON.stringify(server)
   useEffect(() => {
+    if (agentSeqRef.current < 0) agentSeqRef.current = settledAgentSeq()
     if (keyRef.current !== resetKey) {
       keyRef.current = resetKey
       lastRef.current = server
+      agentSeqRef.current = settledAgentSeq()
       echoesRef.current = new Map()
       if (conflictsRef.current.size > 0) setConflicts(new Set())
       return
@@ -171,11 +184,19 @@ export function useServerSync<T extends object>({
     const f = fns.current.focus
     const draft = get()
     const last = lastRef.current
+    const now = Date.now()
+    const outside = hasAgentChange(
+      fns.current.agentMatch,
+      agentSeqRef.current,
+      now,
+    )
+    agentSeqRef.current = Math.max(agentSeqRef.current, settledAgentSeq(now))
     const r = syncFields({
       server: incoming,
       lastServer: last,
       draft,
       focused: (k) => f?.isFocused(k) ?? false,
+      outside: () => outside,
       dirty: (k) =>
         !sameValue(
           (draft as Record<string, unknown>)[k],

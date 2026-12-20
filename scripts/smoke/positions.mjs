@@ -110,7 +110,9 @@ async function newPage(viewport, touch = false) {
 }
 let welcomeHandled = false
 async function open(page, route) {
-  await page.goto(BASE + route, { waitUntil: 'networkidle' })
+  await page.goto(BASE + route, { waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await page.waitForTimeout(800)
   const welcome = page
     .getByRole('dialog')
     .filter({ hasText: 'Welcome to 87 Studio' })
@@ -569,7 +571,9 @@ async function quickRun(pg, characters) {
     (s) => localStorage.setItem('87studio-quick-generate', JSON.stringify(s)),
     quickState(characters),
   )
-  await pg.reload({ waitUntil: 'networkidle' })
+  await pg.reload({ waitUntil: 'load' })
+  // the agent client channel (SSE) never lets the network go idle
+  await pg.waitForTimeout(800)
   const bj = q1('select coalesce(max(id),0) m from generation_jobs').m
   const bi = q1('select coalesce(max(id),0) m from generated_images').m
   await pg
@@ -624,7 +628,9 @@ await mp.evaluate(
     { id: 'b', name: 'B', prompt: '1boy', negative: '' },
   ]),
 )
-await mp.reload({ waitUntil: 'networkidle' })
+await mp.reload({ waitUntil: 'load' })
+// the agent client channel (SSE) never lets the network go idle
+await mp.waitForTimeout(800)
 await mp
   .getByRole('tab', { name: /^Edit/ })
   .click()

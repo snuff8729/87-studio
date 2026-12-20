@@ -13,6 +13,13 @@
  * - dirty and focused → keep the draft, report a conflict (the caller shows
  *   `ExternalChangeBar` and holds the field's save until [Load])
  *
+ * `outside` = an agent change to this data arrived since the field was last
+ * synced (`agent-change-log.ts`). When it is false the new server value is
+ * not the agent's — it is this editor's own save coming back late or a
+ * refetch from before a save — so a dirty field silently keeps the draft
+ * (no conflict, no adopt; its pending save still goes out). Clean fields
+ * take the value either way. Omitted = treat as outside.
+ *
  * `dirty` defaults to `draft ≠ lastServer`; editors pass "or typed during
  * this focus" so an autosaved but still-being-typed field is protected too.
  */
@@ -25,6 +32,7 @@ export interface SyncDraftInput<T> {
   draft: T
   focused: boolean
   dirty?: boolean
+  outside?: boolean
 }
 
 export interface SyncDraftResult<T> {
@@ -43,6 +51,7 @@ export function syncDraft<T>({
   draft,
   focused,
   dirty,
+  outside = true,
 }: SyncDraftInput<T>): SyncDraftResult<T> {
   if (sameValue(server, lastServer)) {
     return { draft, lastServer, conflict: false }
@@ -51,6 +60,9 @@ export function syncDraft<T>({
     return { draft, lastServer: server, conflict: false }
   }
   const isDirty = dirty ?? !sameValue(draft, lastServer)
+  if (isDirty && !outside) {
+    return { draft, lastServer: server, conflict: false }
+  }
   if (isDirty && focused) {
     return { draft, lastServer: server, conflict: true }
   }
@@ -76,6 +88,8 @@ export function syncFields<T extends object>(input: {
   draft: T
   focused: (field: string) => boolean
   dirty?: (field: string) => boolean
+  /** See `syncDraft`'s `outside`; omitted = every change is outside. */
+  outside?: (field: string) => boolean
 }): SyncFieldsResult<T> {
   const server = input.server as Record<string, unknown>
   const lastServerIn = input.lastServer as Record<string, unknown>
@@ -97,6 +111,7 @@ export function syncFields<T extends object>(input: {
       draft: before,
       focused: input.focused(k),
       dirty: input.dirty?.(k),
+      outside: input.outside?.(k),
     })
     if (r.draft !== undefined) draft[k] = r.draft
     if (r.lastServer !== undefined) lastServer[k] = r.lastServer

@@ -22,6 +22,12 @@ import { planPlaceholderSaves } from './placeholder-save-plan'
 import { usePendingSave } from './pending-saves'
 import { ExternalChangeBar } from '@/components/common/external-change-bar'
 import { syncDraft } from '@/lib/agent/sync-draft'
+import {
+  anyTarget,
+  hasAgentChange,
+  settledAgentSeq,
+  targetIs,
+} from '@/lib/agent/agent-change-log'
 import { ExpandedTextareaDialog } from '@/components/common/expanded-textarea-dialog'
 import { TagGalleryDialog } from '@/components/tag-gallery/tag-gallery-dialog'
 import { Badge } from '@/components/ui/badge'
@@ -170,6 +176,9 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
   const echoesRef = useRef<Map<string, { before: string; saved: string }>>(
     new Map(),
   )
+  // Agent changes already in the baseline: only a newer one to this scene
+  // (or a character's override in it) can hold a cell (-1 = not yet set)
+  const agentSeqRef = useRef(-1)
   const [heldCells, setHeldCells] = useState<ReadonlySet<string>>(new Set())
   const heldRef = useRef(heldCells)
   heldRef.current = heldCells
@@ -285,6 +294,7 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
   useEffect(() => {
     setLocalValues({})
     lastServerRef.current = {}
+    agentSeqRef.current = settledAgentSeq()
     echoesRef.current = new Map()
     setHeldCells(new Set())
     pinnedCellRef.current = null
@@ -307,6 +317,22 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
     if (Object.keys(prev).length === 0) return
     const next: Record<string, string> = {}
     const held = new Set(heldRef.current)
+    const now = Date.now()
+    if (agentSeqRef.current < 0) agentSeqRef.current = settledAgentSeq(now)
+    const seen = agentSeqRef.current
+    const sceneTarget = targetIs('scene', sceneId)
+    const outsideFor = (ck: string) => {
+      const parts = ck.split(':')
+      const match =
+        parts[0] === 'g'
+          ? sceneTarget
+          : anyTarget(
+              sceneTarget,
+              targetIs('override', `${sceneId}:${parts[1]}`),
+            )
+      return hasAgentChange(match, seen, now)
+    }
+    agentSeqRef.current = Math.max(seen, settledAgentSeq(now))
     for (const [ck, v] of Object.entries(prev)) {
       const server = serverValueOf(ck)
       const echo = echoesRef.current.get(ck)
@@ -325,6 +351,7 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
         focused:
           pinnedCellRef.current?.key === ck || focusedInputRef.current === ck,
         dirty: true,
+        outside: outsideFor(ck),
       })
       lastServerRef.current[ck] = r.lastServer
       if (r.conflict) held.add(ck)

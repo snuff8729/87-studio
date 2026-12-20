@@ -1,6 +1,6 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
@@ -15,22 +15,10 @@ import { MasterDetail } from '@/components/common/master-detail'
 import { usePageHeader } from '@/components/layout/breadcrumb-context'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useTranslation } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
-import {
-  createStyle,
-  getStyleMigrationSummary,
-  markStyleMigrationSeen,
-} from '@/server/functions/styles'
+import { createStyle } from '@/server/functions/styles'
 
 export const Route = createFileRoute('/styles/')({
   component: StylesPage,
@@ -228,72 +216,13 @@ function StylesPage() {
   )
 
   return (
-    <>
-      <MasterDetail
-        id="styles"
-        list={listPane}
-        detail={detailPane}
-        hasSelection={!!selected}
-        onBack={() => select(null)}
-        backLabel={t('nav.styles')}
-      />
-      <MigrationNotice />
-    </>
-  )
-}
-
-/** One-time notice after the style bundles were moved to styles. */
-function MigrationNotice() {
-  const { t } = useTranslation()
-  const { data } = useQuery({
-    queryKey: ['style-migration-summary'],
-    queryFn: () => getStyleMigrationSummary(),
-    staleTime: Infinity,
-  })
-  const [open, setOpen] = useState(false)
-  const show = !!data && !data.seen && data.styles > 0
-
-  useEffect(() => {
-    if (!data || data.seen) return
-    if (data.styles > 0) setOpen(true)
-    // Nothing was moved: nothing to tell
-    else void markStyleMigrationSeen()
-  }, [data])
-
-  function close() {
-    setOpen(false)
-    void markStyleMigrationSeen()
-  }
-
-  if (!show) return null
-  return (
-    <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className="sm:max-w-md" data-style-migration-notice>
-        <DialogHeader>
-          <DialogTitle>{t('styles.migration.title')}</DialogTitle>
-          <DialogDescription>
-            {t('styles.migration.body', { styles: data.styles })}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-1.5 text-sm text-muted-foreground">
-          {(data.projects > 0 || data.scenes > 0) && (
-            <p>
-              {t('styles.migration.changed', {
-                projects: data.projects,
-                scenes: data.scenes,
-              })}
-            </p>
-          )}
-          {data.lostLoraRefs > 0 && (
-            <p className="text-amber-400">
-              {t('styles.migration.lostLoras', { count: data.lostLoraRefs })}
-            </p>
-          )}
-        </div>
-        <DialogFooter>
-          <Button onClick={close}>{t('styles.migration.ok')}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <MasterDetail
+      id="styles"
+      list={listPane}
+      detail={detailPane}
+      hasSelection={!!selected}
+      onBack={() => select(null)}
+      backLabel={t('nav.styles')}
+    />
   )
 }

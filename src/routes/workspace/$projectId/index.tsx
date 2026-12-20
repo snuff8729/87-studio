@@ -40,6 +40,7 @@ import type { BulkCastChange } from '@/components/workspace/bulk-characters-dial
 import type { BulkLorasChange } from '@/components/loras/bulk-loras-dialog'
 import type { StyleChoice } from '@/lib/styles'
 import { changedKeys, mergeKeys } from '@/lib/agent/sync-draft'
+import { targetIs } from '@/lib/agent/agent-change-log'
 import {
   useFieldFocus,
   useLocalStateListener,
@@ -542,6 +543,7 @@ function WorkspacePage() {
     server: projectServerFields,
     resetKey: projectId,
     focus: promptFocus,
+    agentMatch: targetIs('project', projectId),
     getDraft: () =>
       projectSyncFields(
         promptsRef.current.generalPrompt,
