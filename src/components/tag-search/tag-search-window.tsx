@@ -142,7 +142,7 @@ export function TagSearchWindow({
       role="dialog"
       aria-label={t('tagAssist.search.title')}
       data-tag-search-window
-      className="fixed z-[60] flex flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl"
+      className="fixed z-50 flex flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl"
       style={{
         left: rect.x - origin.x,
         top: rect.y - origin.y,

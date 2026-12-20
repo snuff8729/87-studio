@@ -9,7 +9,10 @@
 // thumbnail click), forbidden settings query, Stop, queued message auto-send,
 // slash commands (/rename /new /clear /compact), auto-compaction, error notice
 // + Retry, archive / restore / delete, 📎 gallery picker, and the 390 mobile
-// sheet with the details sheet. The DB is cross-checked read-only.
+// sheet with the details sheet. Every menu/popover opened inside the window
+// (📎, title ⋯, session row ⋯ / right-click, context ring, and 📎 with the
+// window re-portaled into a dialog) is hit-tested to be painted ON TOP of it.
+// The DB is cross-checked read-only.
 //
 // REFUSES to run unless the server shows the MOCK badge (NAI_MOCK=1) and the
 // fake LLM answers on FAKE_LLM (it never sends anything to a real model).
@@ -201,6 +204,46 @@ async function ensureOpen(pg = page) {
     return
   await shortcut(pg)
   await root(pg).waitFor({ timeout: 5000 })
+}
+/**
+ * Menus/popovers opened from inside the agent window must PAINT above it, not
+ * just receive clicks (a modal menu sets pointer-events:none on everything
+ * else, so a menu hidden behind the window still "works" for a blind click).
+ * Forces pointer-events back on, then hit-tests the centre of `sel`: the top
+ * element there must be inside it, and that point must lie over the window.
+ */
+async function paintedOnTop(sel, label, pg = page) {
+  const loc = pg.locator(sel).first()
+  const visible = await loc
+    .waitFor({ state: 'visible', timeout: 3000 })
+    .then(() => true)
+    .catch(() => false)
+  if (!check(visible, `${label} is open`)) return false
+  await sleep(250) // open animation (zoom-in) settles
+  const r = await loc.evaluate((el) => {
+    const st = document.createElement('style')
+    st.textContent = '*{pointer-events:auto!important}'
+    document.head.appendChild(st)
+    try {
+      const b = el.getBoundingClientRect()
+      const x = b.x + b.width / 2
+      const y = b.y + b.height / 2
+      const w = document
+        .querySelector('[data-agent-window]')
+        ?.getBoundingClientRect()
+      const overWindow =
+        !!w && x >= w.left && x <= w.right && y >= w.top && y <= w.bottom
+      const hit = document.elementFromPoint(x, y)
+      const desc = hit
+        ? `${hit.tagName.toLowerCase()}${hit.closest('[data-agent-window]') ? ' in window' : ''}`
+        : 'nothing'
+      return { ok: !!hit && el.contains(hit), overWindow, desc }
+    } finally {
+      st.remove()
+    }
+  })
+  check(r.overWindow, `${label} overlaps the agent window (test is meaningful)`)
+  return check(r.ok, `${label} painted above the agent window (top: ${r.desc})`)
 }
 async function send(text, pg = page) {
   await input(pg).click()
@@ -666,6 +709,10 @@ if (ONLY !== 'mobile') {
     (await ring.getAttribute('data-agent-ring')) === 'warn',
     `9 context ring at warning level (${await ring.getAttribute('data-pct')}%)`,
   )
+  await ring.click()
+  await paintedOnTop('[data-agent-ring-compact]', 'Z context-ring popover')
+  await page.keyboard.press('Escape')
+  await sleep(300)
   await turn('[[s:text]] after the long one', 'auto-compact turn')
   check(
     itemsOf(S2).some(
@@ -710,6 +757,8 @@ if (ONLY !== 'mobile') {
 
   // ══════════════════════ 📎 gallery picker ══════════════════════
   await root().locator('[data-agent-attach]').click()
+  await paintedOnTop('[data-agent-attach-gallery]', 'Z 📎 menu')
+  await shot('attach-menu')
   await page.locator('[data-agent-attach-gallery]').click()
   const picker = page.locator('[data-agent-gallery-picker]')
   await picker.waitFor({ timeout: 5000 })
@@ -734,13 +783,102 @@ if (ONLY !== 'mobile') {
       .count()) === 0,
     '📎 chip removable',
   )
+  // 📎 → Upload opens the OS file chooser
+  const gimg = q1(
+    `select file_path from generated_images order by id desc limit 1`,
+  )
+  const upFile = gimg
+    ? path.join(path.dirname(DB_PATH), gimg.file_path.replace(/^data[\\/]/, ''))
+    : null
+  if (
+    check(!!upFile && fs.existsSync(upFile), `Z upload fixture (${upFile})`)
+  ) {
+    await root().locator('[data-agent-attach]').click()
+    await paintedOnTop('[data-agent-attach-upload]', 'Z 📎 menu (Upload)')
+    const chooser = page.waitForEvent('filechooser', { timeout: 4000 })
+    await page.locator('[data-agent-attach-upload]').click()
+    const fc = await chooser.catch(() => null)
+    check(!!fc, 'Z 📎 Upload opens a file chooser')
+    if (fc) {
+      await fc.setFiles(upFile)
+      check(
+        !!(await until(
+          async () =>
+            (await root()
+              .locator('[data-agent-tray] [data-agent-chip="upload"]')
+              .count()) === 1,
+          6000,
+          'uploaded chip',
+        )),
+        'Z 📎 Upload attaches an image chip',
+      )
+      await root()
+        .locator(
+          '[data-agent-tray] [data-agent-chip="upload"] [data-agent-chip-remove]',
+        )
+        .click()
+      await sleep(200)
+    }
+  }
+
+  // title ⋯ menu → display mode
+  const prevDisplay = await page.evaluate(() =>
+    localStorage.getItem('87studio-agent-display'),
+  )
+  const nextDisplay = prevDisplay === 'full' ? 'turns' : 'full'
+  await root().locator('[data-agent-more]').click()
+  await paintedOnTop(`[data-agent-display="${nextDisplay}"]`, 'Z title ⋯ menu')
+  await page.locator(`[data-agent-display="${nextDisplay}"]`).click()
+  await sleep(200)
+  check(
+    (await page.evaluate(() =>
+      localStorage.getItem('87studio-agent-display'),
+    )) === nextDisplay,
+    `Z ⋯ menu switches the display mode to ${nextDisplay}`,
+  )
+  await root().locator('[data-agent-more]').click()
+  await page.locator(`[data-agent-display="${prevDisplay ?? 'tools'}"]`).click()
+  await sleep(200)
+  // ⋯ → hide the session list; the title session dropdown then works too
+  const listShown = () =>
+    root()
+      .locator('[data-agent-session-list]')
+      .isVisible()
+      .catch(() => false)
+  await root().locator('[data-agent-more]').click()
+  await page.locator('[data-agent-toggle-list]').click()
+  await sleep(300)
+  check(!(await listShown()), 'Z ⋯ menu hides the session list')
+  await root().locator('[data-agent-session-dropdown]').click()
+  await paintedOnTop('[data-agent-new-session]', 'Z title session dropdown')
+  await page.locator('[data-agent-new-session]').click()
+  await sleep(300)
+  check(
+    (await activeId()) === null,
+    'Z title dropdown → New session starts a new conversation',
+  )
+  await root().locator('[data-agent-more]').click()
+  await page.locator('[data-agent-toggle-list]').click()
+  await sleep(300)
+  check(await listShown(), 'Z ⋯ menu shows the session list again')
 
   // ══════════════════════ 11. archive / restore / delete ══════════════════════
   const row1 = root().locator(
     `[data-agent-session-list] [data-agent-session="${S1}"]`,
   )
+  await row1.click({ button: 'right' })
+  await paintedOnTop(
+    '[data-slot="context-menu-content"] [data-agent-session-action="archive"]',
+    'Z session-row context menu',
+  )
+  await page.keyboard.press('Escape')
+  await sleep(300)
   await row1.hover()
   await row1.locator('[data-agent-session-menu]').click()
+  await paintedOnTop(
+    '[data-agent-session-action="archive"]',
+    'Z session-row ⋯ menu',
+  )
   await page.locator('[data-agent-session-action="archive"]').click()
   await until(() => sessionRow(S1).archived_at != null, 4000, 'archive')
   check(sessionRow(S1).archived_at != null, '11 archive from the row menu')
@@ -775,6 +913,34 @@ if (ONLY !== 'mobile') {
     '11 DB: its items are gone',
   )
   await shot('sessions')
+
+  // ── window re-portaled into an open dialog: its menus still paint on top ──
+  await open(`/workspace/${scene.pid}?scene=${scene.sid}`)
+  await ensureOpen()
+  await page.mouse.click(5, 450) // focus the page, not the agent input
+  await page.keyboard.press('Control+K')
+  const inDialog = await until(
+    () =>
+      page
+        .locator('[data-slot="dialog-content"] [data-agent-window]')
+        .count()
+        .then((n) => n === 1),
+    4000,
+    'window inside the scene palette dialog',
+  )
+  check(!!inDialog, 'Z window re-portals into an open dialog (Ctrl+K palette)')
+  if (inDialog) {
+    await root().locator('[data-agent-attach]').click()
+    await paintedOnTop(
+      '[data-agent-attach-gallery]',
+      'Z 📎 menu inside a dialog',
+    )
+    await shot('attach-menu-in-dialog')
+    await page.keyboard.press('Escape')
+    await sleep(300)
+    await page.keyboard.press('Escape')
+    await sleep(300)
+  }
 
   // ── DB cross-checks ──
   const kinds = new Set(itemsOf(S1).map((i) => i.kind))

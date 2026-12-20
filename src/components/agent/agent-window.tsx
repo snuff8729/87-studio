@@ -110,6 +110,10 @@ export function AgentWindow() {
   const begin = useCallback(
     (mode: 'move' | 'resize') => (e: React.PointerEvent) => {
       if (e.button !== 0) return
+      // React bubbles events from portaled children (the title-bar menus)
+      // here: only drag when the pointer is really on the bar/handle, or the
+      // pointer capture swallows the menu item's click.
+      if (!(e.currentTarget as HTMLElement).contains(e.target as Node)) return
       if ((e.target as HTMLElement).closest('button,input,[role="combobox"]'))
         return
       e.preventDefault()
@@ -143,6 +147,7 @@ export function AgentWindow() {
   }, [])
 
   function reset(e: React.MouseEvent) {
+    if (!e.currentTarget.contains(e.target as Node)) return
     if ((e.target as HTMLElement).closest('button,input,[role="combobox"]'))
       return
     const r = defaultRect(window.innerWidth, window.innerHeight, DEFAULT, MIN)
@@ -158,7 +163,7 @@ export function AgentWindow() {
       data-agent-root
       data-agent-window
       data-minimized={minimized || undefined}
-      className="fixed z-[60] flex flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl"
+      className="fixed z-50 flex flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl"
       style={{
         left: rect.x - origin.x,
         top: rect.y - origin.y,
