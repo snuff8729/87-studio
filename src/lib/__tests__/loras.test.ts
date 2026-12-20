@@ -9,6 +9,7 @@ import {
   mergeLoras,
   parseLoraOff,
   parseLoras,
+  parseStrengthDraft,
   prependTriggers,
   sanitizeLoras,
   stripPickMarkers,
@@ -263,5 +264,29 @@ describe('applyBulkSceneLoras / parseLoraOff', () => {
     expect(parseLoraOff('["a","a",1,""]')).toEqual(['a'])
     expect(parseLoraOff('{')).toEqual([])
     expect(parseLoraOff(null)).toEqual([])
+  })
+})
+
+describe('parseStrengthDraft', () => {
+  it('parses partial decimals while typing', () => {
+    expect(parseStrengthDraft('0.')).toBe(0)
+    expect(parseStrengthDraft('0.4')).toBe(0.4)
+    expect(parseStrengthDraft('0.46')).toBe(0.46)
+    expect(parseStrengthDraft('.5')).toBe(0.5)
+    expect(parseStrengthDraft('-0.')).toBe(0)
+    expect(parseStrengthDraft('-1.25')).toBe(-1.25)
+  })
+  it('returns null for text that is not a number yet', () => {
+    expect(parseStrengthDraft('')).toBeNull()
+    expect(parseStrengthDraft('-')).toBeNull()
+    expect(parseStrengthDraft('.')).toBeNull()
+    expect(parseStrengthDraft('-.')).toBeNull()
+    expect(parseStrengthDraft('1e2')).toBeNull()
+    expect(parseStrengthDraft('abc')).toBeNull()
+  })
+  it('clamps to the strength range and rounds to 2 decimals', () => {
+    expect(parseStrengthDraft('3')).toBe(2)
+    expect(parseStrengthDraft('-5')).toBe(-2)
+    expect(parseStrengthDraft('0.456')).toBe(0.46)
   })
 })

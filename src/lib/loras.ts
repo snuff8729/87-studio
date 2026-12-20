@@ -19,9 +19,25 @@ export type AppliedLora = LoraEntry & {
 export const LORA_STRENGTH_MIN = -2
 export const LORA_STRENGTH_MAX = 2
 
-function roundStrength(v: number): number {
+/** Clamp to LORA_STRENGTH_MIN..MAX and round to 2 decimals. */
+export function roundStrength(v: number): number {
   const c = Math.min(LORA_STRENGTH_MAX, Math.max(LORA_STRENGTH_MIN, v))
   return Math.round(c * 100) / 100
+}
+
+/** Text the strength input accepts while typing (partial decimals: `-`, `0.`, `.5`). */
+export const STRENGTH_DRAFT_RE = /^-?\d*\.?\d*$/
+
+/**
+ * Strength input text → clamped, 2-decimal value; null while the text is not
+ * (yet) a number (`''`, `-`, `.`, `-.`, invalid).
+ */
+export function parseStrengthDraft(text: string): number | null {
+  const t = text.trim()
+  if (!STRENGTH_DRAFT_RE.test(t) || !/\d/.test(t)) return null
+  const n = Number(t)
+  if (!Number.isFinite(n)) return null
+  return roundStrength(n) + 0 // +0 turns -0 into 0
 }
 
 /** Normalise an unknown value into LoRA rows (invalid parts dropped). */
