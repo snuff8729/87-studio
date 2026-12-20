@@ -36,6 +36,60 @@ vi.mock('../tools/read-tools', () => ({
   ],
 }))
 
+const fx = vi.hoisted(() => ({
+  applied: [] as Array<{ name: string; args: unknown }>,
+  irreversible: false,
+}))
+
+vi.mock('../tools/write-tools', () => {
+  const mk = (
+    name: string,
+    grade: 'write' | 'delete',
+    planKind: 'project' | 'scene' | 'library',
+  ) => ({
+    name,
+    grade,
+    planKind,
+    description: name,
+    parameters: { type: 'object', properties: {} },
+    preview: async () => ({
+      display: {
+        verb: grade === 'delete' ? 'delete' : 'update',
+        target: name,
+        summary: '',
+      },
+      ui: { type: 'text', text: `preview ${name}` },
+      irreversible: fx.irreversible,
+      ...(fx.irreversible && { irreversibleReason: 'gone for good' }),
+    }),
+    apply: async (args: unknown) => {
+      fx.applied.push({ name, args })
+      return {
+        llmText: `${name} ok`,
+        ui: { type: 'text', text: `${name} done` },
+        changes: [
+          {
+            targetType: 'project',
+            targetId: '1',
+            targetLabel: 'P',
+            op: 'update',
+            before: { a: 1 },
+            after: { a: 2 },
+            undoable: true,
+          },
+        ],
+      }
+    },
+  })
+  return {
+    WRITE_TOOLS: [
+      mk('fake_update', 'write', 'project'),
+      mk('fake_delete', 'delete', 'scene'),
+      mk('fake_library', 'write', 'library'),
+    ],
+  }
+})
+
 const { writeAgentSetting } = await import('../config')
 const store = await import('../store')
 const runner = await import('../runner')
@@ -48,12 +102,14 @@ type Round =
 
 let rounds: Array<Round> = []
 let requests: Array<Array<ChatMessage>> = []
+let toolLists: Array<Array<string>> = []
 let completions: Array<string> = []
 
 function fakeLlm() {
   runner.__setLlmForTests({
-    streamChat: async function* ({ messages, signal }) {
+    streamChat: async function* ({ messages, signal, tools }) {
       requests.push(messages)
+      toolLists.push(tools.map((t) => t.function.name))
       const r = rounds.shift() ?? [{ type: 'text', delta: 'default' }]
       if (r instanceof Error) throw r
       if (typeof r === 'function') {
@@ -82,7 +138,10 @@ beforeAll(() => {
 beforeEach(() => {
   rounds = []
   requests = []
+  toolLists = []
   completions = []
+  fx.applied = []
+  fx.irreversible = false
   fakeLlm()
 })
 
@@ -362,5 +421,289 @@ describe('runner', () => {
     expect(() => store.sessionAttachmentDir(1.5)).toThrow()
     expect(() => store.deleteSession('..' as unknown as number)).toThrow()
     expect(store.sessionAttachmentDir(7)).toMatch(/agent-attachments[\\/]7$/)
+  })
+})
+
+// ─── phase 2: approvals, suspension, plan mode ─────────────────────────────
+
+const calls = (
+  ...list: Array<[string, string, Record<string, unknown>?]>
+): Array<LlmEvent> => [
+  {
+    type: 'tool_calls',
+    calls: list.map(([id, name, args]) => ({
+      id,
+      name,
+      argsRaw: JSON.stringify(args ?? {}),
+    })),
+  },
+]
+
+function session(mode: 'plan' | 'confirm-all' | 'confirm-risky' | 'auto') {
+  const s = store.createSession()
+  store.updateSession(s.id, { mode })
+  return s
+}
+
+const tools = (id: number) =>
+  store.listItems(id).filter((i) => i.kind === 'tool')
+
+function toolMsg(req: Array<ChatMessage>, callId: string): string {
+  const m = req.find((x) => x.role === 'tool' && x.tool_call_id === callId)
+  return m && typeof m.content === 'string' ? m.content : ''
+}
+
+describe('runner approvals', () => {
+  it('suspends on a delete in confirm-risky, applies once on approve and continues', async () => {
+    const s = session('confirm-risky')
+    rounds = [calls(['c1', 'fake_delete']), text('after delete')]
+    await send(s.id, 'delete it')
+    const [t1] = tools(s.id)
+    expect(t1.status).toBe('awaiting')
+    expect(t1.payload).toMatchObject({
+      approval: { preview: { display: { verb: 'delete' } } },
+    })
+    expect(store.getSession(s.id)).toMatchObject({
+      status: 'needs-input',
+      pendingApprovals: 1,
+    })
+    expect(fx.applied).toEqual([])
+    expect(requests).toHaveLength(1)
+
+    expect(runner.approveToolCall(s.id, t1.id)).toBe(true)
+    // A second click is a no-op
+    expect(runner.approveToolCall(s.id, t1.id)).toBe(false)
+    await runner.whenIdle(s.id)
+    expect(fx.applied.map((a) => a.name)).toEqual(['fake_delete'])
+    const done = tools(s.id)[0]
+    expect(done.status).toBe('done')
+    expect(done.payload).toMatchObject({ result: 'fake_delete ok' })
+    expect((done.payload as { changes?: Array<number> }).changes).toHaveLength(
+      1,
+    )
+    expect(requests).toHaveLength(2)
+    expect(toolMsg(requests[1], 'c1')).toBe('fake_delete ok')
+    expect(store.listItems(s.id).at(-1)?.payload).toEqual({
+      text: 'after delete',
+    })
+    expect(store.getSession(s.id)).toMatchObject({
+      status: 'idle',
+      pendingApprovals: 0,
+    })
+    expect(runner.approveToolCall(s.id, t1.id)).toBe(false)
+  })
+
+  it('a write in confirm-risky applies without a card', async () => {
+    const s = session('confirm-risky')
+    rounds = [calls(['c1', 'fake_update', { v: 1 }]), text('ok')]
+    await send(s.id, 'edit')
+    expect(tools(s.id)[0].status).toBe('done')
+    expect(fx.applied).toEqual([{ name: 'fake_update', args: { v: 1 } }])
+    expect(store.getSession(s.id)?.status).toBe('idle')
+  })
+
+  it('a later call of the same step waits for the first one', async () => {
+    const s = session('confirm-risky')
+    rounds = [
+      calls(['c1', 'fake_delete'], ['c2', 'fake_update']),
+      text('both done'),
+    ]
+    await send(s.id, 'two')
+    expect(tools(s.id).map((t) => t.status)).toEqual(['awaiting', 'waiting'])
+    expect(fx.applied).toEqual([])
+    runner.approveToolCall(s.id, tools(s.id)[0].id)
+    await runner.whenIdle(s.id)
+    expect(fx.applied.map((a) => a.name)).toEqual([
+      'fake_delete',
+      'fake_update',
+    ])
+    expect(tools(s.id).map((t) => t.status)).toEqual(['done', 'done'])
+    // Both results are paired with the one assistant tool_calls message
+    const req = requests[1]
+    const assistant = req.find(
+      (m) => m.role === 'assistant' && 'tool_calls' in m && m.tool_calls,
+    ) as { tool_calls?: Array<{ id: string }> } | undefined
+    expect(assistant?.tool_calls?.map((c) => c.id)).toEqual(['c1', 'c2'])
+    expect(toolMsg(req, 'c2')).toBe('fake_update ok')
+  })
+
+  it('reject: the reason goes to the model and waiting calls are canceled', async () => {
+    const s = session('confirm-risky')
+    rounds = [
+      calls(['c1', 'fake_delete'], ['c2', 'fake_update']),
+      text('understood'),
+    ]
+    await send(s.id, 'two')
+    expect(
+      runner.rejectToolCall(s.id, tools(s.id)[0].id, 'keep that scene'),
+    ).toBe(true)
+    await runner.whenIdle(s.id)
+    expect(fx.applied).toEqual([])
+    expect(tools(s.id).map((t) => t.status)).toEqual(['canceled', 'canceled'])
+    const req = requests[1]
+    expect(toolMsg(req, 'c1')).toContain('Rejected by the user.')
+    expect(toolMsg(req, 'c1')).toContain('keep that scene')
+    expect(toolMsg(req, 'c2')).toContain('earlier call was rejected')
+    expect(store.getSession(s.id)?.status).toBe('idle')
+    expect(runner.rejectToolCall(s.id, tools(s.id)[0].id, 'again')).toBe(false)
+  })
+
+  it('a message sent while awaiting is the reject reason and starts no extra turn', async () => {
+    const s = session('confirm-risky')
+    rounds = [calls(['c1', 'fake_delete']), text('ok, not deleting')]
+    await send(s.id, 'delete it')
+    expect(tools(s.id)[0].status).toBe('awaiting')
+    await send(s.id, 'no wait, keep it')
+    expect(requests).toHaveLength(2)
+    expect(toolMsg(requests[1], 'c1')).toContain('no wait, keep it')
+    const users = store.listItems(s.id).filter((i) => i.kind === 'user')
+    expect(users).toHaveLength(2)
+    expect(tools(s.id)[0].status).toBe('canceled')
+    expect(store.getSession(s.id)?.queued).toEqual([])
+    expect(store.getSession(s.id)?.status).toBe('idle')
+    expect(fx.applied).toEqual([])
+  })
+
+  it('a restart keeps the card; approve afterwards works', async () => {
+    const s = session('confirm-risky')
+    rounds = [calls(['c1', 'fake_delete']), text('resumed')]
+    await send(s.id, 'delete it')
+    // A crash mid-way can leave the status at running
+    store.updateSession(s.id, { status: 'running' })
+    runner.__resetRecoveryForTests()
+    runner.recoverAgentSessions()
+    expect(store.getSession(s.id)?.status).toBe('needs-input')
+    expect(store.listItems(s.id).some((i) => i.kind === 'notice')).toBe(false)
+    expect(tools(s.id)[0].status).toBe('awaiting')
+    expect(runner.approveToolCall(s.id, tools(s.id)[0].id)).toBe(true)
+    await runner.whenIdle(s.id)
+    expect(fx.applied).toHaveLength(1)
+    expect(store.listItems(s.id).at(-1)?.payload).toEqual({ text: 'resumed' })
+  })
+
+  it('stop while suspended cancels the card and the waiting calls', async () => {
+    const s = session('confirm-risky')
+    rounds = [calls(['c1', 'fake_delete'], ['c2', 'fake_update'])]
+    await send(s.id, 'two')
+    runner.stopTurn(s.id)
+    await runner.whenIdle(s.id)
+    expect(tools(s.id).map((t) => t.status)).toEqual(['canceled', 'canceled'])
+    expect(store.getSession(s.id)).toMatchObject({
+      status: 'idle',
+      pendingApprovals: 0,
+    })
+    expect(fx.applied).toEqual([])
+    // History stays paired
+    rounds = [text('fresh')]
+    await send(s.id, 'next')
+    expect(toolMsg(requests.at(-1)!, 'c1')).toBe('Canceled.')
+  })
+
+  it('irreversible changes ask even in auto', async () => {
+    const s = session('auto')
+    fx.irreversible = true
+    rounds = [calls(['c1', 'fake_update'])]
+    await send(s.id, 'go')
+    expect(tools(s.id)[0].status).toBe('awaiting')
+    expect(store.getSession(s.id)?.status).toBe('needs-input')
+  })
+
+  it('confirm-all asks for writes; auto does not', async () => {
+    const a = session('confirm-all')
+    rounds = [calls(['c1', 'fake_update'])]
+    await send(a.id, 'go')
+    expect(tools(a.id)[0].status).toBe('awaiting')
+    const b = session('auto')
+    rounds = [calls(['c1', 'fake_delete']), text('done')]
+    await send(b.id, 'go')
+    expect(tools(b.id)[0].status).toBe('done')
+  })
+})
+
+describe('runner plan mode', () => {
+  it('hides write tools, approves a plan and enforces its kinds', async () => {
+    const s = session('plan')
+    rounds = [
+      calls([
+        'p1',
+        'propose_plan',
+        {
+          summary: 'Fix the project prompt',
+          steps: [
+            { kind: 'project', target: 'Project A', description: 'prompt' },
+          ],
+        },
+      ]),
+      calls(['c1', 'fake_update'], ['c2', 'fake_library']),
+      text('all done'),
+    ]
+    await send(s.id, 'plan it')
+    expect(toolLists[0]).toContain('propose_plan')
+    expect(toolLists[0]).not.toContain('fake_update')
+    const [plan] = tools(s.id)
+    expect(plan.status).toBe('awaiting')
+    expect(plan.payload).toMatchObject({
+      plan: { status: 'pending', summary: 'Fix the project prompt' },
+    })
+    expect(store.getSession(s.id)?.status).toBe('needs-input')
+
+    runner.approveToolCall(s.id, plan.id)
+    await runner.whenIdle(s.id)
+    expect(toolMsg(requests[1], 'p1')).toContain('Plan approved')
+    expect(toolMsg(requests[1], 'p1')).toContain('project')
+    expect(toolLists[1]).toContain('fake_update')
+    const [, upd, lib] = tools(s.id)
+    expect(upd.status).toBe('done')
+    expect(lib.status).toBe('error')
+    expect(lib.payload).toMatchObject({
+      error: 'Not in the approved plan — propose a new plan.',
+    })
+    expect(fx.applied.map((a) => a.name)).toEqual(['fake_update'])
+    expect(tools(s.id)[0].payload).toMatchObject({
+      plan: { status: 'executed' },
+    })
+    expect(store.getSession(s.id)?.mode).toBe('plan')
+  })
+
+  it('refuses write tools in plan mode without a plan', async () => {
+    const s = session('plan')
+    rounds = [calls(['c1', 'fake_update']), text('ok')]
+    await send(s.id, 'just do it')
+    expect(tools(s.id)[0].status).toBe('error')
+    expect(fx.applied).toEqual([])
+  })
+
+  it('a rejected plan keeps plan mode and reports the reason', async () => {
+    const s = session('plan')
+    rounds = [
+      calls([
+        'p1',
+        'propose_plan',
+        {
+          summary: 's',
+          steps: [{ kind: 'scene', target: 'x', description: 'y' }],
+        },
+      ]),
+      text('ok'),
+    ]
+    await send(s.id, 'plan')
+    runner.rejectToolCall(s.id, tools(s.id)[0].id, 'too much')
+    await runner.whenIdle(s.id)
+    expect(tools(s.id)[0].payload).toMatchObject({
+      plan: { status: 'rejected' },
+    })
+    expect(toolMsg(requests[1], 'p1')).toContain('too much')
+    expect(store.getSession(s.id)?.mode).toBe('plan')
+  })
+
+  it('propose_plan is refused outside plan mode', async () => {
+    const s = session('confirm-risky')
+    rounds = [
+      calls(['p1', 'propose_plan', { summary: 's', steps: [] }]),
+      text('ok'),
+    ]
+    await send(s.id, 'x')
+    expect(toolLists[0]).not.toContain('propose_plan')
+    expect(tools(s.id)[0].status).toBe('error')
   })
 })

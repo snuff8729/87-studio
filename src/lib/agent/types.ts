@@ -187,6 +187,13 @@ export type TargetType =
   | 'quick'
   | 'reserve'
 
+/** A target of a `changed` broadcast: open tabs refresh the matching data. */
+export interface ChangedTarget {
+  type: TargetType
+  id?: string
+  projectId?: number
+}
+
 /** One recorded change (`agent_changes` row). */
 export interface AgentChange {
   id: number

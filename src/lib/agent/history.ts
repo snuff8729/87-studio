@@ -154,10 +154,13 @@ function userContent(
 function toolResultText(p: ToolPayload, status: AgentItem['status']): string {
   if (p.result !== undefined) return p.result
   if (p.error) return `Error: ${p.error}`
-  if (status === 'canceled' || status === 'running') {
-    return 'Canceled: the user stopped the turn before this tool ran.'
-  }
+  if (status === 'canceled' || status === 'running') return 'Canceled.'
   return '(no result)'
+}
+
+/** What the model reads after the user undid agent changes. */
+export function undoNote(text: string): string {
+  return `[Note] The user undid: ${text}`
 }
 
 export interface BuildLlmMessagesInput {
@@ -196,13 +199,16 @@ export function buildLlmMessages(
     },
   ]
 
+  // Undo notices go to the model as a note; awaiting / waiting calls never do
   const items = input.items
     .filter(
       (i) =>
         i.seq > compactedThroughSeq &&
         i.kind !== 'reasoning' &&
-        i.kind !== 'notice' &&
-        i.kind !== 'divider',
+        i.kind !== 'divider' &&
+        (i.kind !== 'notice' || i.payload.code === 'undo') &&
+        i.status !== 'awaiting' &&
+        i.status !== 'waiting',
     )
     .sort((a, b) => a.seq - b.seq)
 
@@ -229,6 +235,11 @@ export function buildLlmMessages(
   let i = 0
   while (i < items.length) {
     const item = items[i]
+    if (item.kind === 'notice') {
+      msgs.push({ role: 'user', content: undoNote(item.payload.text) })
+      i++
+      continue
+    }
     if (item.kind === 'user') {
       let text = item.payload.text ?? ''
       const screen = (item.payload.attachments ?? []).find(

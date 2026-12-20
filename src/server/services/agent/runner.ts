@@ -3,6 +3,12 @@
  * Every timeline entry is an `agent_items` row, published to the session's
  * stream as it changes. Turns survive closing the window; a server restart
  * marks running sessions `interrupted` (`recoverAgentSessions`).
+ *
+ * Phase 2: a write call that needs the user's approval (or a `propose_plan`
+ * card) gets status `awaiting`, the later calls of its step `waiting`, and
+ * the turn SUSPENDS (session `needs-input`, no in-memory state). Approve /
+ * reject / a new message / Stop resume or end it from the DB, so a restart
+ * in between is safe.
  */
 import { randomUUID } from 'node:crypto'
 import { createLogger } from '../logger'
@@ -16,8 +22,10 @@ import { getLatestScreen } from './screen-state'
 import {
   appendItem,
   deleteSession as deleteSessionRow,
+  getItem,
   getSession,
   listItems,
+  listItemsByStatus,
   listRunningItems,
   listSessions,
   updateItem,
@@ -26,27 +34,39 @@ import {
 import { buildSystemPrompt } from './system-prompt'
 import { loadImageDataUrl } from './tools/images'
 import {
+  ToolError,
   findTool,
   getTools,
+  isWriteTool,
   toOpenAiTools,
+  toolsForMode,
   truncateForLlm,
 } from './tools/registry'
+import {
+  PROPOSE_PLAN,
+  parsePlanArgs,
+  planApprovedText,
+  planKinds,
+} from './tools/plan-tool'
+import { recordChanges } from './changes'
+import { broadcastChanged } from './client-channel'
+import type { ChangeRecordInput, WriteTool } from './tools/write-types'
+import type { AgentMode } from '@/lib/agent/modes'
+import type { AgentItem, AgentItemPayload, AgentSessionRow,
+  Attachment,
+  ChangedTarget,
+  JsonValue,
+  NoticePayload,
+  PlanKind,
+  PlanStatus,
+  QueuedMessage,
+  ScreenContext,
+  ToolPayload } from '@/lib/agent/types'
 import type { AgentConfig } from './config'
 import type { LlmEvent } from './llm-client'
 import type { ChatMessage } from '@/lib/agent/openai-types'
-import type {
-  AgentItem,
-  AgentItemPayload,
-  AgentSessionRow,
-  Attachment,
-  JsonValue,
-  NoticePayload,
-  QueuedMessage,
-  ScreenContext,
-  ToolPayload,
-} from '@/lib/agent/types'
 import type { AgentEffort, SessionOptionsInput } from '@/lib/agent/options'
-import { modeSwitchDivider } from '@/lib/agent/modes'
+import { effectiveMode, modeSwitchDivider, needsApproval, toolsExposed  } from '@/lib/agent/modes'
 import {
   MAX_HISTORY_IMAGES,
   buildLlmMessages,
@@ -183,6 +203,11 @@ export function __setLlmForTests(fake: LlmImpl | null): void {
   state.llm = fake ?? realLlm
 }
 
+/** Tests: let `recoverAgentSessions` run again (simulated restart). */
+export function __resetRecoveryForTests(): void {
+  state.recovered = false
+}
+
 export function isRunning(sessionId: number): boolean {
   return state.runs.has(sessionId)
 }
@@ -286,17 +311,402 @@ export async function sendMessage(
   startTurn(sessionId, clean)
 }
 
+/**
+ * A new user message. While the turn is suspended on a card, the message
+ * rejects the pending call(s) with its text as the reason and the turn goes
+ * on (no second turn); it also shows as a normal user bubble.
+ */
 function startTurn(sessionId: number, msg: OutgoingMessage): void {
   if (state.deleting.has(sessionId) || !getSession(sessionId)) return
   const user = add(sessionId, 'user', {
     text: msg.text,
     attachments: msg.attachments,
   })
+  for (const it of listItemsByStatus(sessionId, ['awaiting'])) {
+    rejectItem(it, msg.text)
+  }
   runTurn(sessionId, user.seq)
 }
 
+/** Stop the running turn; a suspended turn's cards and waiting calls are canceled. */
 export function stopTurn(sessionId: number): void {
-  state.runs.get(sessionId)?.abort.abort()
+  const run = state.runs.get(sessionId)
+  if (run) {
+    run.abort.abort()
+    return
+  }
+  if (!hasPendingDecision(sessionId)) return
+  cancelLeftovers(sessionId)
+  finalizePlans(sessionId, 'stopped')
+  setSession(sessionId, { status: 'idle' })
+  const next = takeNext(sessionId, { next: undefined } as RunState, 'stopped')
+  if (next) {
+    startTurn(sessionId, { text: next.text, attachments: next.attachments })
+  }
+}
+
+// ─── approvals (phase 2) ───────────────────────────────────────────────────
+
+function hasPendingDecision(sessionId: number): boolean {
+  return listItemsByStatus(sessionId, ['awaiting', 'waiting']).length > 0
+}
+
+function lastUserSeq(sessionId: number): number {
+  const u = [...listItems(sessionId)].reverse().find((i) => i.kind === 'user')
+  return u?.seq ?? 0
+}
+
+type ToolItem = Extract<AgentItem, { kind: 'tool' }>
+
+function awaitingItem(sessionId: number, itemId: number): ToolItem | null {
+  if (isRunning(sessionId) || state.deleting.has(sessionId)) return null
+  const it = getItem(itemId)
+  if (!it || it.sessionId !== sessionId || it.kind !== 'tool') return null
+  return it.status === 'awaiting' ? it : null
+}
+
+/**
+ * Approve an awaiting write call (apply it) or plan card (start carrying it
+ * out), then run the step's waiting calls and continue the turn. `false`
+ * when the item is not awaiting (already decided, a turn is running).
+ */
+export function approveToolCall(sessionId: number, itemId: number): boolean {
+  const item = awaitingItem(sessionId, itemId)
+  if (!item) return false
+  // Claim synchronously: a second approve sees a running turn
+  patch(item.id, { status: 'running' })
+  const userSeq = lastUserSeq(sessionId)
+  runTurn(sessionId, userSeq, async (signal) => {
+    const p = item.payload
+    if (p.name === PROPOSE_PLAN && p.plan) {
+      const kinds = planKinds(p.plan.steps)
+      patch(item.id, {
+        payload: {
+          ...p,
+          plan: { ...p.plan, status: 'approved' },
+          result: planApprovedText(kinds),
+        },
+        status: 'done',
+      })
+    } else {
+      const tool = findTool(p.name)
+      if (!tool || !isWriteTool(tool)) {
+        patch(item.id, {
+          payload: {
+            ...p,
+            error: `Unknown tool "${p.name}"`,
+            result: `Error: Unknown tool "${p.name}"`,
+          },
+          status: 'error',
+        })
+      } else {
+        await applyWrite(
+          sessionId,
+          item.id,
+          p,
+          tool,
+          toolCtx(sessionId, userSeq, item.id),
+        )
+      }
+    }
+    return runWaiting(sessionId, p.step, userSeq, signal)
+  })
+  return true
+}
+
+/**
+ * Reject an awaiting call / plan: the model gets "Rejected by the user." (+
+ * the reason), the step's waiting calls are canceled, the turn continues.
+ */
+export function rejectToolCall(
+  sessionId: number,
+  itemId: number,
+  reason?: string,
+): boolean {
+  const item = awaitingItem(sessionId, itemId)
+  if (!item) return false
+  rejectItem(item, reason)
+  runTurn(sessionId, lastUserSeq(sessionId))
+  return true
+}
+
+function rejectionText(reason?: string): string {
+  const r = reason?.trim()
+  return r ? `Rejected by the user.\nReason: ${r}` : 'Rejected by the user.'
+}
+
+/** Mark an awaiting item rejected and cancel the waiting calls of its step. */
+function rejectItem(item: AgentItem, reason?: string): void {
+  if (item.kind !== 'tool') return
+  const p = item.payload
+  const r = reason?.trim() || undefined
+  patch(item.id, {
+    payload: {
+      ...p,
+      ...(p.plan && { plan: { ...p.plan, status: 'rejected' as PlanStatus } }),
+      rejected: r ? { reason: r } : {},
+      result: rejectionText(r),
+    },
+    status: 'canceled',
+  })
+  for (const w of listItemsByStatus(item.sessionId, ['waiting'])) {
+    if (w.kind !== 'tool' || w.payload.step !== p.step) continue
+    patch(w.id, {
+      payload: {
+        ...w.payload,
+        result: 'Not run because an earlier call was rejected.',
+      },
+      status: 'canceled',
+    })
+  }
+}
+
+/** Awaiting / waiting items of a turn that ended without them → canceled. */
+function cancelLeftovers(sessionId: number): void {
+  for (const it of listItemsByStatus(sessionId, ['awaiting', 'waiting'])) {
+    if (it.kind !== 'tool') continue
+    const p = it.payload
+    patch(it.id, {
+      payload: {
+        ...p,
+        ...(p.plan && {
+          plan: { ...p.plan, status: 'canceled' as PlanStatus },
+        }),
+        result: 'Canceled.',
+      },
+      status: 'canceled',
+    })
+  }
+}
+
+/** The run of an approved plan ends: executed, or partial after a stop / error. */
+function finalizePlans(
+  sessionId: number,
+  outcome: 'done' | 'stopped' | 'error',
+): void {
+  for (const it of listItems(sessionId)) {
+    if (it.kind !== 'tool' || it.payload.plan?.status !== 'approved') continue
+    patch(it.id, {
+      payload: {
+        ...it.payload,
+        plan: {
+          ...it.payload.plan,
+          status: outcome === 'done' ? 'executed' : 'partial',
+        },
+      },
+    })
+  }
+}
+
+interface PlanState {
+  executing: boolean
+  allowedKinds: Set<PlanKind>
+}
+
+/** An approved plan of this turn is being carried out (plan mode only). */
+function planState(sessionId: number, mode: AgentMode): PlanState {
+  const allowed = new Set<PlanKind>()
+  if (mode === 'plan') {
+    for (const it of listItems(sessionId)) {
+      if (it.kind === 'tool' && it.payload.plan?.status === 'approved') {
+        for (const k of planKinds(it.payload.plan.steps)) allowed.add(k)
+      }
+    }
+  }
+  return { executing: allowed.size > 0, allowedKinds: allowed }
+}
+
+function sessionMode(sessionId: number): AgentMode {
+  return effectiveMode(
+    getSession(sessionId)?.mode,
+    getAgentConfig().defaultMode,
+  )
+}
+
+function toolCtx(sessionId: number, userSeq: number, itemId?: number) {
+  return {
+    sessionId,
+    screen: screenForTurn(sessionId, userSeq),
+    vision: getAgentConfig().vision,
+    ...(itemId !== undefined && { itemId }),
+  }
+}
+
+/** Default broadcast: one target per change. */
+function targetsOf(changes: Array<ChangeRecordInput>): Array<ChangedTarget> {
+  const seen = new Set<string>()
+  const out: Array<ChangedTarget> = []
+  for (const c of changes) {
+    const key = `${c.targetType}:${c.targetId}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ type: c.targetType, id: String(c.targetId) })
+  }
+  return out
+}
+
+/** Run `apply()`, persist its change records, publish and broadcast. */
+async function applyWrite(
+  sessionId: number,
+  itemId: number,
+  base: ToolPayload,
+  tool: WriteTool,
+  ctx: ReturnType<typeof toolCtx>,
+): Promise<void> {
+  try {
+    const out = await tool.apply(base.args, ctx)
+    const rows = recordChanges(sessionId, itemId, out.changes)
+    patch(itemId, {
+      payload: {
+        ...base,
+        ui: out.ui,
+        result: truncateForLlm(out.llmText),
+        changes: rows.map((r) => r.id),
+      },
+      status: 'done',
+    })
+    if (out.changes.length > 0 || out.broadcast?.length) {
+      broadcastChanged(out.broadcast ?? targetsOf(out.changes))
+    }
+  } catch (e) {
+    failItem(itemId, base, e)
+  }
+}
+
+function failItem(itemId: number, base: ToolPayload, e: unknown): void {
+  const message = e instanceof Error ? e.message : String(e)
+  const code = e instanceof ToolError ? e.code : undefined
+  patch(itemId, {
+    payload: {
+      ...base,
+      error: message,
+      result: `Error: ${message}`,
+      ...(code && { errorCode: code }),
+    },
+    status: 'error',
+  })
+}
+
+/**
+ * Run (or re-check) one tool item. Read tools run; write tools preview and
+ * either apply or suspend (`awaiting`); `propose_plan` always suspends.
+ */
+async function runCallItem(
+  sessionId: number,
+  item: ToolItem,
+  userSeq: number,
+): Promise<'done' | 'suspended'> {
+  const base = item.payload
+  const fail = (message: string, code?: string) => {
+    failItem(
+      item.id,
+      base,
+      code ? new ToolError(message, code) : new Error(message),
+    )
+    return 'done' as const
+  }
+  if (base.args === null) {
+    let parseError = 'Invalid JSON arguments'
+    try {
+      JSON.parse(base.argsRaw)
+    } catch (e) {
+      parseError = `Invalid JSON arguments: ${e instanceof Error ? e.message : String(e)}`
+    }
+    return fail(parseError)
+  }
+  const tool = findTool(base.name)
+  if (!tool) {
+    return fail(
+      `Unknown tool "${base.name}". Available tools: ${getTools()
+        .map((t) => t.name)
+        .join(', ')}`,
+    )
+  }
+  const mode = sessionMode(sessionId)
+  const plan = planState(sessionId, mode)
+  const ctx = toolCtx(sessionId, userSeq, item.id)
+
+  if (tool.name === PROPOSE_PLAN) {
+    if (mode !== 'plan') {
+      return fail(
+        'propose_plan is only available in plan mode. Make the changes with the write tools instead.',
+      )
+    }
+    try {
+      const parsed = parsePlanArgs(base.args)
+      patch(item.id, {
+        payload: { ...base, plan: { ...parsed, status: 'pending' } },
+        status: 'awaiting',
+      })
+      return 'suspended'
+    } catch (e) {
+      failItem(item.id, base, e)
+      return 'done'
+    }
+  }
+
+  if (!isWriteTool(tool)) {
+    try {
+      const out = await tool.run(base.args, ctx)
+      patch(item.id, {
+        payload: {
+          ...base,
+          ui: out.ui,
+          result: truncateForLlm(out.llmText),
+          ...(out.images?.length && { images: out.images }),
+        },
+        status: 'done',
+      })
+    } catch (e) {
+      failItem(item.id, base, e)
+    }
+    return 'done'
+  }
+
+  if (!toolsExposed(mode, plan.executing)(tool.grade)) {
+    return fail(
+      'Plan mode: data can only be changed after the user approves a plan. Propose one with propose_plan.',
+    )
+  }
+  if (plan.executing && !plan.allowedKinds.has(tool.planKind)) {
+    return fail('Not in the approved plan — propose a new plan.')
+  }
+  const withGrade: ToolPayload = { ...base, grade: tool.grade }
+  let preview
+  try {
+    preview = await tool.preview(base.args, ctx)
+  } catch (e) {
+    failItem(item.id, withGrade, e)
+    return 'done'
+  }
+  const withPreview: ToolPayload = { ...withGrade, display: preview.display }
+  if (needsApproval(mode, tool.grade, preview.irreversible, plan.executing)) {
+    patch(item.id, {
+      payload: { ...withPreview, approval: { preview } },
+      status: 'awaiting',
+    })
+    return 'suspended'
+  }
+  await applyWrite(sessionId, item.id, withPreview, tool, ctx)
+  return 'done'
+}
+
+/** After a decision: run the step's waiting calls in order (each may suspend again). */
+async function runWaiting(
+  sessionId: number,
+  step: number | undefined,
+  userSeq: number,
+  signal: AbortSignal,
+): Promise<'continue' | 'suspended'> {
+  for (const w of listItemsByStatus(sessionId, ['waiting'])) {
+    if (w.kind !== 'tool' || w.payload.step !== step) continue
+    if (signal.aborted) return 'continue'
+    const running = patch(w.id, { status: 'running' }) as ToolItem
+    if ((await runCallItem(sessionId, running, userSeq)) === 'suspended') {
+      return 'suspended'
+    }
+  }
+  return 'continue'
 }
 
 /**
@@ -305,6 +715,7 @@ export function stopTurn(sessionId: number): void {
  */
 export function retryTurn(sessionId: number, userSeq: number): boolean {
   if (isRunning(sessionId) || state.deleting.has(sessionId)) return false
+  if (hasPendingDecision(sessionId)) return false
   const items = listItems(sessionId)
   const user = items.find((i) => i.seq === userSeq && i.kind === 'user')
   if (!user) throw new Error(`user message ${userSeq} not found`)
@@ -364,14 +775,26 @@ export function sendQueuedNow(sessionId: number, id: string): void {
   }
 }
 
-/** Server start: running sessions → interrupted (no auto-resume). */
+/**
+ * Server start: running sessions → interrupted (no auto-resume). Sessions
+ * waiting on a card stay `needs-input` (approve resumes them).
+ */
 export function recoverAgentSessions(): void {
   if (state.recovered) return
   state.recovered = true
   for (const archived of [false, true]) {
     for (const s of listSessions({ archived })) {
-      if (s.status !== 'running' || isRunning(s.id)) continue
+      if (isRunning(s.id)) continue
+      if (s.status !== 'running') continue
       for (const it of listRunningItems(s.id)) {
+        updateItem(it.id, { status: 'canceled' })
+      }
+      if (listItemsByStatus(s.id, ['awaiting']).length > 0) {
+        updateSession(s.id, { status: 'needs-input' })
+        log.info('recover', 'Agent session waits for approval', { id: s.id })
+        continue
+      }
+      for (const it of listItemsByStatus(s.id, ['waiting'])) {
         updateItem(it.id, { status: 'canceled' })
       }
       const lastUser = [...listItems(s.id)]
@@ -392,7 +815,16 @@ export function recoverAgentSessions(): void {
 
 // ─── turn loop ─────────────────────────────────────────────────────────────
 
-function runTurn(sessionId: number, userSeq: number): void {
+/**
+ * Run a turn. `first` runs before the LLM loop (approval resumption) and may
+ * suspend again. A suspended turn ends the in-memory run with the session
+ * `needs-input`; queued messages wait until the turn really ends.
+ */
+function runTurn(
+  sessionId: number,
+  userSeq: number,
+  first?: (signal: AbortSignal) => Promise<'continue' | 'suspended'>,
+): void {
   const abort = new AbortController()
   let resolveDone!: () => void
   const run: RunState = {
@@ -403,9 +835,13 @@ function runTurn(sessionId: number, userSeq: number): void {
   setSession(sessionId, { status: 'running' })
 
   void (async () => {
-    let outcome: 'done' | 'stopped' | 'error' = 'done'
+    let outcome: 'done' | 'stopped' | 'error' | 'suspended' = 'done'
     try {
-      outcome = await loop(sessionId, userSeq, abort.signal)
+      if (first && (await first(abort.signal)) === 'suspended') {
+        outcome = 'suspended'
+      } else {
+        outcome = await loop(sessionId, userSeq, abort.signal)
+      }
     } catch (e) {
       if (abort.signal.aborted || isAbortError(e)) {
         outcome = 'stopped'
@@ -451,6 +887,15 @@ function runTurn(sessionId: number, userSeq: number): void {
       resolveDone()
       return
     }
+    if (outcome === 'suspended' && !run.next) {
+      setSession(sessionId, { status: 'needs-input' })
+      if (!session.title) void generateTitle(sessionId)
+      resolveDone()
+      return
+    }
+    if (outcome === 'suspended') outcome = 'stopped'
+    cancelLeftovers(sessionId)
+    finalizePlans(sessionId, outcome)
     setSession(sessionId, { status: outcome === 'error' ? 'error' : 'idle' })
 
     if (outcome === 'done' && !session.title) {
@@ -503,7 +948,15 @@ async function buildMessages(
   if (!session) throw new Error('session deleted')
   const items = listItems(sessionId)
   const locale = state.locales.get(sessionId) ?? 'en'
-  const system = buildSystemPrompt({ locale, extra: cfg.extraInstructions })
+  const mode = effectiveMode(session.mode, cfg.defaultMode)
+  const plan = planState(sessionId, mode)
+  const system = buildSystemPrompt({
+    locale,
+    extra: cfg.extraInstructions,
+    mode,
+    executingPlan: plan.executing,
+    allowedKinds: [...plan.allowedKinds],
+  })
   const images = new Map<string, string>()
   if (cfg.vision) {
     const refs = collectImageRefs(items, session.compactedThroughSeq).slice(
@@ -566,19 +1019,21 @@ async function loop(
   sessionId: number,
   userSeq: number,
   signal: AbortSignal,
-): Promise<'done' | 'stopped'> {
+): Promise<'done' | 'stopped' | 'suspended'> {
   if (!isAgentConfigured(sessionConfig(sessionId))) {
     throw new NotConfiguredError()
   }
-  const tools = getTools()
-  const openAiTools = toOpenAiTools(tools)
   let autoCompacted = false
   let contextRetried = false
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     if (signal.aborted) return 'stopped'
-    // Read per request: model / effort may change mid-turn (spec §9)
+    // Read per request: model / effort / mode may change mid-turn (spec §9)
     const cfg = sessionConfig(sessionId)
+    const mode = sessionMode(sessionId)
+    const openAiTools = toOpenAiTools(
+      toolsForMode(mode, planState(sessionId, mode).executing),
+    )
     let built = await buildMessages(sessionId, cfg)
     const used = Math.max(
       getSession(sessionId)?.contextTokens ?? 0,
@@ -614,10 +1069,22 @@ async function loop(
     if (calls.length === 0) return 'done'
 
     const step = Date.now()
-    const screen = screenForTurn(sessionId, userSeq)
-    for (const call of calls) {
+    for (let k = 0; k < calls.length; k++) {
       if (signal.aborted) return 'stopped'
-      await runToolCall(sessionId, call, step, { screen, vision: cfg.vision })
+      const item = add(
+        sessionId,
+        'tool',
+        callPayload(calls[k], step),
+        'running',
+      )
+      const r = await runCallItem(sessionId, item as ToolItem, userSeq)
+      if (r === 'suspended') {
+        // Later calls of the step wait for the decision (never run before it)
+        for (const rest of calls.slice(k + 1)) {
+          add(sessionId, 'tool', callPayload(rest, step), 'waiting')
+        }
+        return 'suspended'
+      }
     }
   }
   notice(sessionId, {
@@ -728,56 +1195,18 @@ async function streamRound(
   return calls
 }
 
-async function runToolCall(
-  sessionId: number,
+/** Tool item payload for an LLM call (args null = invalid JSON). */
+function callPayload(
   call: { id: string; name: string; argsRaw: string },
   step: number,
-  ctx: { screen: ScreenContext | null; vision: boolean },
-): Promise<void> {
+): ToolPayload {
   let args: JsonValue = null
-  let parseError: string | null = null
   try {
     args = (call.argsRaw.trim() ? JSON.parse(call.argsRaw) : {}) as JsonValue
-  } catch (e) {
-    parseError = `Invalid JSON arguments: ${e instanceof Error ? e.message : String(e)}`
+  } catch {
+    args = null
   }
-  const base: ToolPayload = {
-    callId: call.id,
-    name: call.name,
-    args,
-    argsRaw: call.argsRaw,
-    step,
-  }
-  const item = add(sessionId, 'tool', base, 'running')
-  const fail = (message: string) => {
-    patch(item.id, {
-      payload: { ...base, error: message, result: `Error: ${message}` },
-      status: 'error',
-    })
-  }
-  if (parseError) return fail(parseError)
-  const tool = findTool(call.name)
-  if (!tool) {
-    return fail(
-      `Unknown tool "${call.name}". Available tools: ${getTools()
-        .map((t) => t.name)
-        .join(', ')}`,
-    )
-  }
-  try {
-    const out = await tool.run(args, { sessionId, ...ctx })
-    patch(item.id, {
-      payload: {
-        ...base,
-        ui: out.ui,
-        result: truncateForLlm(out.llmText),
-        ...(out.images?.length && { images: out.images }),
-      },
-      status: 'done',
-    })
-  } catch (e) {
-    fail(e instanceof Error ? e.message : String(e))
-  }
+  return { callId: call.id, name: call.name, args, argsRaw: call.argsRaw, step }
 }
 
 // ─── compaction ────────────────────────────────────────────────────────────

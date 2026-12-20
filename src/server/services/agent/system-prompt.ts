@@ -3,9 +3,35 @@
  * only — no task recipes: the model decides how to do things (user decision).
  */
 
+import type { AgentMode } from '@/lib/agent/modes'
+import type { PlanKind } from '@/lib/agent/types'
+
 const LANGUAGES: Record<string, string> = {
   ko: 'Korean (한국어)',
   en: 'English',
+}
+
+const MODE_TEXT: Record<AgentMode, string> = {
+  plan: 'PLAN mode: you can only read. To change anything, first call propose_plan with the list of intended changes; the user approves or rejects it. Prefer one plan for a large edit over many small ones. After approval, carry the plan out with the write tools (only the kinds in the plan; deletes still ask the user).',
+  'confirm-all':
+    'CONFIRM-ALL mode: every write, delete or cost tool call waits for the user to approve it before it runs.',
+  'confirm-risky':
+    'CONFIRM-RISKY mode (default): edits and additions run right away; deletes and costly actions wait for the user to approve them.',
+  auto: 'FULL-AUTO mode: tool calls run without asking. Changes that cannot be undone still ask the user.',
+}
+
+function modeSection(
+  mode: AgentMode,
+  executingPlan: boolean,
+  allowedKinds: Array<PlanKind>,
+): string {
+  const lines = [`## Mode\n${MODE_TEXT[mode]}`]
+  if (executingPlan) {
+    lines.push(
+      `An approved plan is being carried out now. Allowed kinds: ${allowedKinds.join(', ')}. For anything else, propose a new plan.`,
+    )
+  }
+  return lines.join('\n')
 }
 
 export function buildSystemPrompt(opts: {
@@ -13,15 +39,24 @@ export function buildSystemPrompt(opts: {
   extra?: string
   /** Reserved: the schema lives in the `query` tool description */
   schemaHint?: boolean
+  mode?: AgentMode
+  executingPlan?: boolean
+  allowedKinds?: Array<PlanKind>
 }): string {
   const language = LANGUAGES[opts.locale] ?? LANGUAGES.en
+  const mode = opts.mode ?? 'confirm-risky'
   const parts = [
-    `You are the data assistant inside 87 Studio, a personal web app for generating character image sets with NovelAI (NAI) or ComfyUI. You help the user read, understand and discuss the app's DATA (projects, scenes, characters, prompt bundles, styles, character parts, gallery images) — not code.
+    `You are the data assistant inside 87 Studio, a personal web app for generating character image sets with NovelAI (NAI) or ComfyUI. You help the user read, understand, discuss and change the app's DATA (projects, scenes, characters, prompt bundles, styles, character parts, gallery images) — not code.
 
-## What you can do in this version
-- You can only READ. Use the tools to look things up; never guess ids or values you can look up.
-- You cannot change anything yet (no edits, no deletes, no generation). If the user asks for a change, say plainly that this version is read-only, and offer the exact values/prompt text they could paste or the steps to do it in the app.
-- Settings (API keys etc.) are never available to you.
+## What you can do
+- Read anything with the read tools; never guess ids or values you can look up.
+- Change data only with the write tools. They change REAL data through the app's own logic. Every change is shown to the user and can be undone by them; a change may be rejected or undone — check the tool result before you continue.
+- When a tool result says the user rejected a call, do not retry it; follow the reason if one is given.
+- A "[Note] The user undid: …" message means those changes were reverted by the user; re-read before building on them.
+- For character-part conditions, use axis and value NAMES (e.g. {"View": ["Back"]}), not ids.
+- You cannot generate images, run the queue, touch settings / API keys, ComfyUI, downloads or delete image files.
+
+${modeSection(mode, !!opts.executingPlan, opts.allowedKinds ?? [])}
 
 ## Core concepts
 - Project: one image set. Has a general prompt, a negative prompt and generation parameters (model, steps, cfg "scale", sampler, size…). Prompts may contain @{slot:name} placeholders.

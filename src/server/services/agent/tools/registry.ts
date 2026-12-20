@@ -1,10 +1,16 @@
-/** Agent tool registry. Phase 1 tools are all `read`. */
+/** Agent tool registry: read tools, `propose_plan` and the write tools. */
 import { READ_TOOLS } from './read-tools'
-import type { AgentTool } from './types'
+import { PROPOSE_PLAN, PROPOSE_PLAN_TOOL } from './plan-tool'
+import { WRITE_TOOLS } from './write-tools'
+import type { AnyTool } from './write-types'
 import type { OpenAiTool } from '@/lib/agent/openai-types'
+import type { AgentMode } from '@/lib/agent/modes'
+import { toolsExposed } from '@/lib/agent/modes'
 
 export type { AgentTool, ToolCtx, ToolGrade, ToolOutput } from './types'
+export type { AnyTool, WriteTool } from './write-types'
 export { ToolError } from './types'
+export { isWriteTool } from './write-types'
 
 export const LLM_RESULT_CAP = 24000
 export const TRUNCATION_NOTE = '…(truncated; narrow the query)'
@@ -14,15 +20,30 @@ export function truncateForLlm(text: string, max = LLM_RESULT_CAP): string {
   return text.slice(0, max) + TRUNCATION_NOTE
 }
 
-export function getTools(): Array<AgentTool> {
-  return READ_TOOLS
+/** Every tool (whatever the mode). */
+export function getTools(): Array<AnyTool> {
+  return [...READ_TOOLS, PROPOSE_PLAN_TOOL, ...WRITE_TOOLS]
 }
 
-export function findTool(name: string): AgentTool | undefined {
+export function findTool(name: string): AnyTool | undefined {
   return getTools().find((t) => t.name === name)
 }
 
-export function toOpenAiTools(tools: Array<AgentTool>): Array<OpenAiTool> {
+/**
+ * The tools the model sees in a mode: plan mode without an approved plan =
+ * reads only; `propose_plan` only in plan mode.
+ */
+export function toolsForMode(
+  mode: AgentMode,
+  executingPlan: boolean,
+): Array<AnyTool> {
+  const exposed = toolsExposed(mode, executingPlan)
+  return getTools().filter((t) =>
+    t.name === PROPOSE_PLAN ? mode === 'plan' : exposed(t.grade),
+  )
+}
+
+export function toOpenAiTools(tools: Array<AnyTool>): Array<OpenAiTool> {
   return tools.map((t) => ({
     type: 'function',
     function: {

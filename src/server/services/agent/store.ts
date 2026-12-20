@@ -52,7 +52,7 @@ export function nowText(): string {
 /** Session columns + the number of items waiting for the user's decision. */
 const sessionSelect = {
   ...getTableColumns(agentSessions),
-  pendingApprovals: sql<number>`(SELECT COUNT(*) FROM agent_items ai WHERE ai.session_id = ${agentSessions.id} AND ai.status = 'awaiting')`,
+  pendingApprovals: sql<number>`(SELECT COUNT(*) FROM agent_items ai WHERE ai.session_id = "agent_sessions"."id" AND ai.status = 'awaiting')`,
 }
 
 export function toSessionRow(

@@ -24,12 +24,14 @@ import {
 import { setLatestScreen } from '../services/agent/screen-state'
 import { publishGlobal } from '../services/agent/events'
 import {
+  approveToolCall,
   cancelQueued,
   compactSession,
   deleteAgentSessionNow,
   editQueued,
   pubSession,
   recoverAgentSessions,
+  rejectToolCall,
   retryTurn,
   sendMessage,
   sendQueuedNow,
@@ -332,6 +334,44 @@ export const sendAgentMessage = createServerFn({ method: 'POST' })
       attachments: data.attachments,
     })
     return { sessionId }
+  })
+
+// ─── Approvals (phase 2) ───────────────────────────────────────────────────
+
+/**
+ * Approve an `awaiting` write call or plan card. Idempotent: `ok: false`
+ * when the item is no longer awaiting (already decided) or a turn runs.
+ */
+export const approveAgentTool = createServerFn({ method: 'POST' })
+  .inputValidator((d: { sessionId: number; itemId: number }) => {
+    const o = obj(d)
+    return {
+      sessionId: posInt(o.sessionId, 'session id'),
+      itemId: posInt(o.itemId, 'item id'),
+    }
+  })
+  .handler(async ({ data }) => {
+    recoverAgentSessions()
+    return { ok: approveToolCall(data.sessionId, data.itemId) }
+  })
+
+/** Reject an `awaiting` call / plan (optional reason for the model). Idempotent. */
+export const rejectAgentTool = createServerFn({ method: 'POST' })
+  .inputValidator(
+    (d: { sessionId: number; itemId: number; reason?: string }) => {
+      const o = obj(d)
+      return {
+        sessionId: posInt(o.sessionId, 'session id'),
+        itemId: posInt(o.itemId, 'item id'),
+        reason: optStr(o.reason, 'reason', 4000),
+      }
+    },
+  )
+  .handler(async ({ data }) => {
+    recoverAgentSessions()
+    return {
+      ok: rejectToolCall(data.sessionId, data.itemId, data.reason),
+    }
   })
 
 export const stopAgentTurn = createServerFn({ method: 'POST' })
