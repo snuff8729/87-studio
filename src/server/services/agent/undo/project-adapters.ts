@@ -499,8 +499,7 @@ async function restoreOverride(id: string, b: Obj): Promise<void> {
   }
   if ('presence' in b) presence.presence = b.presence as PresenceSetting
   // stored null text: written back as null (the column is nullable)
-  if ('replacePrompt' in b)
-    presence.replacePrompt = b.replacePrompt as string
+  if ('replacePrompt' in b) presence.replacePrompt = b.replacePrompt as string
   if ('replaceNegative' in b)
     presence.replaceNegative = b.replaceNegative as string
   if (Object.keys(presence).length > 2)

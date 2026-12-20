@@ -3,11 +3,17 @@
  * / reserve, bundle / style / gallery / Quick, character parts). Undo
  * adapters register themselves in `../undo/registry.ts`.
  */
+import { GALLERY_WRITE_TOOLS } from './write-gallery'
+import { LIBRARY_TEXT_WRITE_TOOLS } from './write-library-text'
 import { PROJECT_WRITE_TOOLS } from './write-project'
+import { QUICK_WRITE_TOOLS } from './write-quick'
 import { SCENE_WRITE_TOOLS } from './write-scenes'
 import type { WriteTool } from './write-types'
 
 export const WRITE_TOOLS: Array<WriteTool> = [
   ...PROJECT_WRITE_TOOLS,
   ...SCENE_WRITE_TOOLS,
+  ...LIBRARY_TEXT_WRITE_TOOLS,
+  ...GALLERY_WRITE_TOOLS,
+  ...QUICK_WRITE_TOOLS,
 ]
