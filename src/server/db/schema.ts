@@ -770,6 +770,10 @@ export const agentSessions = sqliteTable('agent_sessions', {
   compactedThroughSeq: integer('compacted_through_seq').notNull().default(0),
   /** Prompt tokens of the last LLM request (context ring) */
   contextTokens: integer('context_tokens').notNull().default(0),
+  /** Per-session model (NULL = the settings model; 0028) */
+  model: text('model'),
+  /** Per-session reasoning effort low|medium|high (NULL = default, not sent; 0028) */
+  effort: text('effort'),
   lastSeenAt: text('last_seen_at'),
   lastActivityAt: text('last_activity_at').default(sql`(datetime('now'))`),
   archivedAt: text('archived_at'),

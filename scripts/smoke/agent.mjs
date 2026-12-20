@@ -12,7 +12,10 @@
 // sheet with the details sheet. Every menu/popover opened inside the window
 // (📎, title ⋯, session row ⋯ / right-click, context ring, and 📎 with the
 // window re-portaled into a dialog) is hit-tested to be painted ON TOP of it.
-// The DB is cross-checked read-only.
+// Toolbar (13): model picked from the list / typed (request model, divider),
+// effort → reasoning_effort, rejected effort retried without it + one
+// warning (fake-llm rejectEffort), back to the settings model, read-only mode
+// tooltip, and the toolbar row at 390. The DB is cross-checked read-only.
 //
 // REFUSES to run unless the server shows the MOCK badge (NAI_MOCK=1) and the
 // fake LLM answers on FAKE_LLM (it never sends anything to a real model).
@@ -914,6 +917,155 @@ if (ONLY !== 'mobile') {
   )
   await shot('sessions')
 
+  // ══════════════════════ 13. toolbar: model · effort · mode ══════════════════════
+  {
+    const tb = (sel) => root().locator(sel)
+    const modelBtn = tb('[data-agent-model]')
+    const effortBtn = tb('[data-agent-effort]')
+    await send('/new')
+    await sleep(400)
+    check((await activeId()) === null, '13 /new: no session yet')
+    check(
+      (await modelBtn.getAttribute('data-agent-model')) === 'fake-model',
+      '13 model shows the settings model',
+    )
+    check(
+      (await effortBtn.getAttribute('data-agent-effort')) === 'default',
+      '13 effort starts at default',
+    )
+    // mode: read-only indicator + tooltip
+    await tb('[data-agent-mode="read-only"]').hover()
+    await paintedOnTop('[data-agent-mode-tooltip]', 'Z mode tooltip')
+    await page.mouse.move(5, 5)
+    await sleep(200)
+    await shot('toolbar')
+
+    // picks before the first message apply to the session created on send
+    await effortBtn.click()
+    await paintedOnTop('[data-agent-effort-option="high"]', 'Z effort menu')
+    await page.locator('[data-agent-effort-option="high"]').click()
+    await sleep(200)
+    check(
+      (await effortBtn.getAttribute('data-agent-effort')) === 'high',
+      '13 effort picked (no session yet)',
+    )
+    await modelBtn.click()
+    await paintedOnTop(
+      '[data-agent-model-option="fake-model-pro"]',
+      'Z model picker',
+    )
+    await shot('model-picker')
+    await page.locator('[data-agent-model-option="fake-model-pro"]').click()
+    await sleep(200)
+    check(
+      (await modelBtn.getAttribute('data-agent-model')) === 'fake-model-pro',
+      '13 model picked from the list (no session yet)',
+    )
+    const m1 = await turn('[[s:text]] which model?', 'model turn 1')
+    const S3 = m1.id
+    const b1 = await bodiesSince(m1.before)
+    const streamed1 = b1.filter((b) => b.stream)
+    check(
+      streamed1.length > 0 &&
+        streamed1.every(
+          (b) => b.model === 'fake-model-pro' && b.reasoning_effort === 'high',
+        ),
+      `13 request uses the picked model + reasoning_effort (${streamed1.map((b) => `${b.model}/${b.reasoning_effort}`).join(',')})`,
+    )
+    const r3 = sessionRow(S3)
+    check(
+      r3?.model === 'fake-model-pro' && r3?.effort === 'high',
+      '13 DB: session model/effort stored',
+    )
+    check(
+      itemsOf(S3).every(
+        (i) => !(i.kind === 'divider' && i.payload.kind === 'model-switch'),
+      ),
+      '13 no model-switch divider for picks before the first message',
+    )
+    await until(() => sessionRow(S3)?.title, 5000, 'S3 title')
+    const titleReq = (await bodiesSince(m1.before)).filter((b) => !b.stream)
+    check(
+      titleReq.length > 0 &&
+        titleReq.every(
+          (b) => b.model === 'fake-model-pro' && !('reasoning_effort' in b),
+        ),
+      '13 title request: session model, no effort',
+    )
+
+    // mid-session change by typing → divider + next request uses it
+    const typed = `typed-model-${Date.now().toString(36)}`
+    await modelBtn.click()
+    await page.locator('[data-agent-model-search]').fill(typed)
+    await page.locator('[data-agent-model-use]').click()
+    const div = root().locator('[data-agent-divider="model-switch"]').last()
+    check(
+      !!(await until(() => div.isVisible(), 4000, 'model-switch divider')),
+      '13 model change adds a divider',
+    )
+    check(
+      (await div.innerText()).includes(`fake-model-pro → ${typed}`),
+      `13 divider reads "Model: fake-model-pro → ${typed}"`,
+    )
+    check(sessionRow(S3)?.model === typed, '13 DB: typed model stored')
+
+    // effort rejected by the server → retried without it + one warning
+    await fake('/__control', { rejectEffort: true })
+    const m2 = await turn('[[s:text]] effort please', 'effort-rejected turn')
+    const b2 = (await bodiesSince(m2.before)).filter((b) => b.stream)
+    check(
+      b2.length >= 2 &&
+        b2[0].model === typed &&
+        b2[0].reasoning_effort === 'high' &&
+        !('reasoning_effort' in b2[1]),
+      `13 rejected effort → retried without reasoning_effort (${b2.map((b) => b.reasoning_effort ?? '-').join(',')})`,
+    )
+    check(
+      itemsOf(S3).filter(
+        (i) => i.kind === 'notice' && i.payload.code === 'effort-unsupported',
+      ).length === 1,
+      '13 DB: one effort-unsupported notice',
+    )
+    check(
+      await root()
+        .locator('[data-agent-notice="effort-unsupported"]')
+        .isVisible(),
+      '13 effort warning shown',
+    )
+    check(sessionRow(S3)?.status === 'idle', '13 turn still completed')
+    const m3 = await turn('[[s:text]] again', 'effort-cached turn')
+    const b3 = (await bodiesSince(m3.before)).filter((b) => b.stream)
+    check(
+      b3.length > 0 && b3.every((b) => !('reasoning_effort' in b)),
+      '13 known-unsupported effort is not sent again',
+    )
+    check(
+      itemsOf(S3).filter(
+        (i) => i.kind === 'notice' && i.payload.code === 'effort-unsupported',
+      ).length === 1,
+      '13 warning not repeated',
+    )
+    await fake('/__control', { rejectEffort: false })
+
+    // back to the settings model
+    await modelBtn.click()
+    await page.locator('[data-agent-model-settings]').click()
+    await sleep(500)
+    check(sessionRow(S3)?.model == null, '13 DB: back to the settings model')
+    check(
+      (await root().locator('[data-agent-divider="model-switch"]').count()) ===
+        2,
+      '13 second divider for the switch back',
+    )
+    const m4 = await turn('[[s:text]] settings model', 'settings-model turn')
+    const b4 = (await bodiesSince(m4.before)).filter((b) => b.stream)
+    check(
+      b4.length > 0 && b4.every((b) => b.model === 'fake-model'),
+      '13 next request uses the settings model',
+    )
+    await shot('toolbar-session')
+  }
+
   // ── window re-portaled into an open dialog: its menus still paint on top ──
   await open(`/workspace/${scene.pid}?scene=${scene.sid}`)
   await ensureOpen()
@@ -969,6 +1121,36 @@ check(
 )
 check((await win().count()) === 0, '12 no floating window on mobile')
 await sleep(800)
+{
+  // toolbar row: 📎 · model · effort · mode · ring/send on one line, compact
+  const boxes = await Promise.all(
+    [
+      '[data-agent-attach]',
+      '[data-agent-model]',
+      '[data-agent-effort]',
+      '[data-agent-mode]',
+      '[data-agent-send]',
+    ].map((s) => root().locator(s).boundingBox()),
+  )
+  const mids = boxes.map((b) => (b ? b.y + b.height / 2 : -1))
+  check(
+    boxes.every(Boolean) && mids.every((m) => Math.abs(m - mids[0]) < 4),
+    `12 toolbar on one row at 390 (${mids.map(Math.round).join(',')})`,
+  )
+  check(
+    boxes.every((b) => b && b.x + b.width <= 390),
+    '12 toolbar fits the sheet width',
+  )
+  check(
+    (await root().locator('[data-agent-effort] span').first().innerText()) !==
+      '' &&
+      !(await root().locator('[data-agent-effort]').innerText()).includes(
+        'effort:',
+      ),
+    '12 effort shows the compact label',
+  )
+  await shot('mobile-toolbar')
+}
 await turn('[[s:tools]] mobile check', 'mobile tools turn')
 const mg = root().locator('[data-agent-row="group"]').last()
 await mg.locator('[role="button"]').first().click()

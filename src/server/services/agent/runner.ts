@@ -45,6 +45,7 @@ import type {
   ScreenContext,
   ToolPayload,
 } from '@/lib/agent/types'
+import type { AgentEffort } from '@/lib/agent/options'
 import {
   MAX_HISTORY_IMAGES,
   buildLlmMessages,
@@ -58,6 +59,11 @@ import {
 } from '@/lib/agent/context'
 import { LlmError } from '@/lib/agent/sse'
 import { hasLaterUser } from '@/lib/agent/retry'
+import {
+  effectiveModel,
+  effortKey,
+  modelSwitchDivider,
+} from '@/lib/agent/options'
 
 const log = createLogger('agent.runner')
 
@@ -74,6 +80,7 @@ export interface LlmImpl {
     config: Pick<AgentConfig, 'baseUrl' | 'apiKey' | 'model'>
     messages: Array<ChatMessage>
     tools: ReturnType<typeof toOpenAiTools>
+    effort?: AgentEffort | null
     signal?: AbortSignal
   }) => AsyncGenerator<LlmEvent>
   completeChat: (opts: {
@@ -106,6 +113,8 @@ interface RunnerGlobals {
   trimmed: Set<number>
   /** Sessions being deleted: nothing new may start (no queued follow-ups) */
   deleting: Set<number>
+  /** `effortKey(baseUrl, model)` that rejected reasoning_effort (warned once, not sent again) */
+  effortUnsupported: Set<string>
   recovered: boolean
   llm: LlmImpl
 }
@@ -116,11 +125,47 @@ const state: RunnerGlobals = (g.__studioAgentRunner ??= {
   locales: new Map(),
   trimmed: new Set(),
   deleting: new Set(),
+  effortUnsupported: new Set(),
   recovered: false,
   llm: realLlm,
 })
 // Older dev-server globals (before `deleting` existed)
 state.deleting ??= new Set()
+state.effortUnsupported ??= new Set()
+
+/** Settings + the session's own model (spec §9). */
+function sessionConfig(sessionId: number): AgentConfig {
+  const cfg = getAgentConfig()
+  const s = getSession(sessionId)
+  return { ...cfg, model: effectiveModel(s?.model, cfg.model) }
+}
+
+/**
+ * Change a session's model / effort. A model change in a conversation adds a
+ * `model-switch` divider; both apply from the next LLM request.
+ */
+export function setSessionOptions(
+  sessionId: number,
+  opts: { model?: string | null; effort?: AgentEffort | null },
+): AgentSessionRow | null {
+  const before = getSession(sessionId)
+  if (!before) return null
+  const patch: { model?: string | null; effort?: AgentEffort | null } = {}
+  if (opts.model !== undefined) patch.model = opts.model
+  if (opts.effort !== undefined) patch.effort = opts.effort
+  if (Object.keys(patch).length === 0) return before
+  if (opts.model !== undefined) {
+    const sw = modelSwitchDivider({
+      before: before.model,
+      after: opts.model,
+      settingsModel: getAgentConfig().model,
+      hasConversation: listItems(sessionId).some((i) => i.kind === 'user'),
+    })
+    if (sw) add(sessionId, 'divider', { kind: 'model-switch', ...sw })
+  }
+  updateSession(sessionId, patch)
+  return pubSession(sessionId)
+}
 
 export function __setLlmForTests(fake: LlmImpl | null): void {
   state.llm = fake ?? realLlm
@@ -354,7 +399,7 @@ function runTurn(sessionId: number, userSeq: number): void {
         outcome = 'stopped'
       } else {
         outcome = 'error'
-        const cfg = getAgentConfig()
+        const cfg = sessionConfig(sessionId)
         if (e instanceof NotConfiguredError) {
           notice(sessionId, {
             level: 'error',
@@ -510,8 +555,9 @@ async function loop(
   userSeq: number,
   signal: AbortSignal,
 ): Promise<'done' | 'stopped'> {
-  const cfg = getAgentConfig()
-  if (!isAgentConfigured(cfg)) throw new NotConfiguredError()
+  if (!isAgentConfigured(sessionConfig(sessionId))) {
+    throw new NotConfiguredError()
+  }
   const tools = getTools()
   const openAiTools = toOpenAiTools(tools)
   let autoCompacted = false
@@ -519,6 +565,8 @@ async function loop(
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     if (signal.aborted) return 'stopped'
+    // Read per request: model / effort may change mid-turn (spec §9)
+    const cfg = sessionConfig(sessionId)
     let built = await buildMessages(sessionId, cfg)
     const used = Math.max(
       getSession(sessionId)?.contextTokens ?? 0,
@@ -617,14 +665,28 @@ async function streamRound(
     }
   }
 
+  const key = effortKey(cfg.baseUrl, cfg.model)
+  const effort = state.effortUnsupported.has(key)
+    ? null
+    : (getSession(sessionId)?.effort ?? null)
   try {
     for await (const ev of state.llm.streamChat({
       config: cfg,
       messages,
       tools,
+      effort,
       signal,
     })) {
-      if (ev.type === 'reasoning') feed('reasoning', ev.delta)
+      if (ev.type === 'effort-dropped') {
+        if (!state.effortUnsupported.has(key)) {
+          state.effortUnsupported.add(key)
+          notice(sessionId, {
+            level: 'warning',
+            code: 'effort-unsupported',
+            text: cfg.model,
+          })
+        }
+      } else if (ev.type === 'reasoning') feed('reasoning', ev.delta)
       else if (ev.type === 'text') {
         // Don't open an assistant row for leading whitespace only
         if (!live.assistant) {
@@ -781,7 +843,7 @@ async function compact(
 ): Promise<boolean> {
   const session = getSession(sessionId)
   if (!session) return false
-  const cfg = getAgentConfig()
+  const cfg = sessionConfig(sessionId)
   const items = listItems(sessionId)
   const live = items.filter((i) => i.seq > session.compactedThroughSeq)
   const users = live.filter((i) => i.kind === 'user')
@@ -867,7 +929,7 @@ async function generateTitle(sessionId: number): Promise<void> {
     const locale = state.locales.get(sessionId) ?? 'en'
     const lang = locale === 'ko' ? 'Korean' : 'English'
     title = await state.llm.completeChat({
-      config: getAgentConfig(),
+      config: sessionConfig(sessionId),
       messages: [
         {
           role: 'user',

@@ -5,6 +5,8 @@
 import type { AgentConfig } from './config'
 import type { ChatMessage, OpenAiTool } from '@/lib/agent/openai-types'
 import type { LlmErrorKind, ToolCallAcc, ToolCallDelta } from '@/lib/agent/sse'
+import type { AgentEffort } from '@/lib/agent/options'
+import { applyEffort, isEffortUnsupported } from '@/lib/agent/options'
 import {
   LlmError,
   accumulateToolCalls,
@@ -25,6 +27,8 @@ export type LlmEvent =
     }
   | { type: 'usage'; promptTokens: number; completionTokens: number }
   | { type: 'done'; finishReason: string | null }
+  /** The server rejected `reasoning_effort`; this request was re-sent without it */
+  | { type: 'effort-dropped' }
 
 export type LlmConfig = Pick<AgentConfig, 'baseUrl' | 'apiKey' | 'model'>
 
@@ -94,6 +98,8 @@ export async function* streamChat(opts: {
   config: LlmConfig
   messages: Array<ChatMessage>
   tools: Array<OpenAiTool>
+  /** `reasoning_effort`; null/undefined = key omitted */
+  effort?: AgentEffort | null
   signal?: AbortSignal
 }): AsyncGenerator<LlmEvent> {
   const { config, messages, tools, signal } = opts
@@ -104,13 +110,20 @@ export async function* streamChat(opts: {
     stream_options: { include_usage: true },
   }
   if (tools.length) body.tools = tools
+  applyEffort(body, opts.effort)
 
   let res = await post(config, body, signal)
-  if (!res.ok && res.status === 400) {
+  // 400 fallbacks, each at most once: no stream_options, no reasoning_effort
+  while (!res.ok && res.status === 400) {
     const text = await res.text().catch(() => '')
-    if (/stream_options/i.test(text)) {
+    if ('stream_options' in body && /stream_options/i.test(text)) {
       delete body.stream_options
-      res = await post(config, body, signal)
+    } else if (
+      'reasoning_effort' in body &&
+      isEffortUnsupported(res.status, text)
+    ) {
+      delete body.reasoning_effort
+      yield { type: 'effort-dropped' }
     } else {
       throw new LlmError(
         classifyLlmError(400, text),
@@ -118,6 +131,7 @@ export async function* streamChat(opts: {
         extractErrorMessage(text) || 'HTTP 400',
       )
     }
+    res = await post(config, body, signal)
   }
   if (!res.ok) throw await errorFrom(res)
   if (!res.body) throw new LlmError('other', res.status, 'Empty response body')

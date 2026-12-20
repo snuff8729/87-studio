@@ -2015,6 +2015,7 @@ const ko: DeepStringify<typeof en> = {
       compactManual: '대화 압축됨 (/compact)',
       compacting: '압축하는 중…',
       interrupted: '중단됨',
+      modelSwitch: '모델: {{from}} → {{to}}',
     },
     notice: {
       network: 'LLM 서버에 연결할 수 없어요 ({{detail}})',
@@ -2028,6 +2029,7 @@ const ko: DeepStringify<typeof en> = {
       interrupted: '작업 중에 서버가 다시 시작됐어요',
       maxRounds: '한 턴에 도구를 {{n}}번 써서 멈췄어요',
       compactFailed: '대화를 요약하지 못해 오래된 도구 결과를 줄였어요',
+      effortUnsupported: '이 모델은 effort를 지원하지 않아 기본으로 보냈어요',
       retry: '다시 시도',
     },
     footer: {
@@ -2043,6 +2045,34 @@ const ko: DeepStringify<typeof en> = {
     showMore: '더 보기',
     showLess: '접기',
     scrollBottom: '맨 아래로',
+    toolbar: {
+      model: '모델',
+      modelSearch: '모델 검색 또는 직접 입력…',
+      useModel: '“{{name}}” 사용',
+      settingsModel: '설정 모델',
+      models: '서버의 모델',
+      noModels: '목록이 없어요 — 이름을 입력하세요',
+      loadingModels: '모델 불러오는 중…',
+      effort: 'Effort',
+      effortLabel: 'effort: {{v}}',
+      effortHint:
+        '모델이 얼마나 깊게 생각할지 (reasoning_effort). 기본 = 보내지 않음',
+      effortValue: {
+        default: '기본',
+        low: '낮음',
+        medium: '보통',
+        high: '높음',
+      },
+      effortShort: {
+        default: '기본',
+        low: '낮음',
+        medium: '보통',
+        high: '높음',
+      },
+      readOnly: '읽기 전용',
+      readOnlyHint:
+        '데이터를 바꾸는 기능이 생기면 여기서 모드를 고를 수 있어요',
+    },
     composer: {
       placeholder: '메시지를 입력하거나 /로 명령',
       send: '보내기',

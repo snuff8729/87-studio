@@ -22,6 +22,7 @@ const DIVIDER_KEY: Record<DividerPayload['kind'], TranslationKeys> = {
   'compact-manual': 'agent.divider.compactManual',
   compacting: 'agent.divider.compacting',
   interrupted: 'agent.divider.interrupted',
+  'model-switch': 'agent.divider.modelSwitch',
 }
 
 export function DividerRow({
@@ -32,7 +33,7 @@ export function DividerRow({
   const { t } = useTranslation()
   const kind = item.payload.kind
   const busy = kind === 'compacting' && item.status === 'running'
-  const isCompact = kind !== 'interrupted'
+  const isCompact = kind !== 'interrupted' && kind !== 'model-switch'
   return (
     <div
       data-agent-divider={kind}
@@ -46,7 +47,12 @@ export function DividerRow({
         isCompact && <HugeiconsIcon icon={ScissorIcon} className="size-3" />
       )}
       <span className={cn(busy && 'agent-shimmer')}>
-        {t(DIVIDER_KEY[kind])}
+        {item.payload.kind === 'model-switch'
+          ? t(DIVIDER_KEY[kind], {
+              from: item.payload.from,
+              to: item.payload.to,
+            })
+          : t(DIVIDER_KEY[kind])}
       </span>
       <span className="h-px flex-1 bg-border" />
     </div>
@@ -64,6 +70,7 @@ const NOTICE_KEY: Record<string, TranslationKeys> = {
   interrupted: 'agent.notice.interrupted',
   'max-rounds': 'agent.notice.maxRounds',
   'compact-failed': 'agent.notice.compactFailed',
+  'effort-unsupported': 'agent.notice.effortUnsupported',
 }
 
 /** Sentence for a notice code; the raw server text stays as a detail line. */

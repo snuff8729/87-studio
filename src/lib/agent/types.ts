@@ -1,3 +1,4 @@
+import type { AgentEffort } from './options'
 /**
  * Studio Agent shared types (server + client). Spec
  * `docs/superpowers/specs/2026-12-20-studio-agent-design.md`.
@@ -109,7 +110,7 @@ export interface ToolPayload {
 
 export interface NoticePayload {
   level: 'info' | 'warning' | 'error'
-  /** e.g. `network`, `auth`, `not-found`, `context`, `no-tools`, `other`, `interrupted`, `max-rounds`, `compact-failed` */
+  /** e.g. `effort-unsupported` (warning), `network`, `auth`, `not-found`, `context`, `no-tools`, `other`, `interrupted`, `max-rounds`, `compact-failed` */
   code: string
   /** Raw detail (server message, URL); the UI builds the sentence from `code` */
   text: string
@@ -117,9 +118,10 @@ export interface NoticePayload {
   retryUserSeq?: number
 }
 
-export interface DividerPayload {
-  kind: 'compact-auto' | 'compact-manual' | 'compacting' | 'interrupted'
-}
+export type DividerPayload =
+  | { kind: 'compact-auto' | 'compact-manual' | 'compacting' | 'interrupted' }
+  /** The session model changed (spec §9): `── Model: from → to ──` */
+  | { kind: 'model-switch'; from: string; to: string }
 
 export interface QueuedMessage {
   id: string
@@ -155,6 +157,10 @@ export interface AgentSessionRow {
   summary: string | null
   compactedThroughSeq: number
   contextTokens: number
+  /** Own model (null = the settings model) */
+  model: string | null
+  /** Reasoning effort (null = default, key not sent) */
+  effort: AgentEffort | null
   lastSeenAt: string | null
   lastActivityAt: string | null
   archivedAt: string | null

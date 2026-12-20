@@ -25,6 +25,8 @@ import { SlashMenu } from './slash-menu'
 import { QueuedPanel } from './queued-panel'
 import { ContextRing } from './context-ring'
 import { GalleryPickerDialog } from './gallery-picker-dialog'
+import { EffortPicker, ModeIndicator, ModelPicker } from './composer-toolbar'
+import type { AgentEffort } from '@/lib/agent/options'
 import type { Attachment } from '@/lib/agent/types'
 import type { SlashCommandName } from '@/lib/agent/slash'
 import { filterSlash, parseSlash } from '@/lib/agent/slash'
@@ -32,6 +34,7 @@ import { flushAll } from '@/lib/global-flush'
 import {
   compactAgentSession,
   sendAgentMessage,
+  setAgentSessionOptions,
   stopAgentTurn,
   uploadAgentAttachment,
 } from '@/server/functions/agent'
@@ -82,6 +85,15 @@ export function Composer() {
   const [pickerOpen, setPickerOpen] = useState(false)
   const [slashIdx, setSlashIdx] = useState(0)
   const [dragOver, setDragOver] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [narrow, setNarrow] = useState(false)
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setNarrow(el.clientWidth < 480))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const liveSession = activeSessionId != null ? session : null
   const running = liveSession?.status === 'running'
@@ -123,6 +135,7 @@ export function Composer() {
           data: { sessionId: sid, dataBase64, mime: f.type },
         })
         if (r.sessionId !== sid) {
+          if (sid == null) applyDraftOptions(r.sessionId)
           sid = r.sessionId
           setActiveSessionId(sid)
           void qc.invalidateQueries({ queryKey: ['agent-sessions'] })
@@ -136,6 +149,39 @@ export function Composer() {
         setUploading((n) => n - 1)
       }
     }
+  }
+
+  // ── model / effort (spec §9): the session's, or the draft's before it exists ──
+  const ownModel =
+    activeSessionId != null
+      ? (liveSession?.model ?? null)
+      : (draft.model ?? null)
+  const effort =
+    activeSessionId != null
+      ? (liveSession?.effort ?? null)
+      : (draft.effort ?? null)
+
+  function setOptions(opts: {
+    model?: string | null
+    effort?: AgentEffort | null
+  }) {
+    if (activeSessionId == null) {
+      setDraft((d) => ({ ...d, ...opts }))
+      return
+    }
+    setAgentSessionOptions({ data: { sessionId: activeSessionId, ...opts } })
+      .then(() => qc.invalidateQueries({ queryKey: ['agent-sessions'] }))
+      .catch(() => toast.error(t('agent.actionFailed')))
+  }
+
+  /** A session was just created (upload): give it the picks made so far. */
+  function applyDraftOptions(sessionId: number) {
+    if (draft.model === undefined && draft.effort === undefined) return
+    const opts = { model: draft.model, effort: draft.effort }
+    setDraft((d) => ({ ...d, model: undefined, effort: undefined }))
+    void setAgentSessionOptions({ data: { sessionId, ...opts } }).catch(() =>
+      toast.error(t('agent.actionFailed')),
+    )
   }
 
   async function runSlash(cmd: SlashCommandName, arg: string) {
@@ -198,7 +244,16 @@ export function Composer() {
         attachments.push({ type: 'screen', screen: screenNow })
       attachments.push(...draft.attachments)
       const r = await sendAgentMessage({
-        data: { sessionId: activeSessionId, text: value, attachments, locale },
+        data: {
+          sessionId: activeSessionId,
+          text: value,
+          attachments,
+          locale,
+          ...(activeSessionId == null && {
+            model: draft.model,
+            effort: draft.effort,
+          }),
+        },
       })
       resetDraft()
       if (r.sessionId !== activeSessionId) setActiveSessionId(r.sessionId)
@@ -249,7 +304,7 @@ export function Composer() {
     (configured || text.trim().startsWith('/'))
 
   return (
-    <div className="shrink-0 px-3 pt-1 pb-3" data-agent-composer>
+    <div ref={rootRef} className="shrink-0 px-3 pt-1 pb-3" data-agent-composer>
       {liveSession && (
         <QueuedPanel sessionId={liveSession.id} queued={liveSession.queued} />
       )}
@@ -366,6 +421,20 @@ export function Composer() {
               void uploadFiles(files)
             }}
           />
+          <ModelPicker
+            model={ownModel}
+            settingsModel={settings?.model ?? ''}
+            onChange={(model) => setOptions({ model })}
+            narrow={narrow}
+            disabled={!configured}
+          />
+          <EffortPicker
+            effort={effort}
+            onChange={(e) => setOptions({ effort: e })}
+            narrow={narrow}
+            disabled={!configured}
+          />
+          <ModeIndicator narrow={narrow} />
           {uploading > 0 && (
             <span className="size-3 animate-spin rounded-full border border-muted-foreground/40 border-t-muted-foreground" />
           )}

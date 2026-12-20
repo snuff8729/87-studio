@@ -14,6 +14,8 @@ import type {
   AgentSessionStatus,
   QueuedMessage,
 } from '@/lib/agent/types'
+import type { AgentEffort } from '@/lib/agent/options'
+import { parseEffort } from '@/lib/agent/options'
 
 export const AGENT_ATTACHMENT_DIR = 'data/agent-attachments'
 
@@ -43,6 +45,8 @@ export function toSessionRow(r: SessionDbRow): AgentSessionRow {
     summary: r.summary,
     compactedThroughSeq: r.compactedThroughSeq,
     contextTokens: r.contextTokens,
+    model: r.model?.trim() || null,
+    effort: parseEffort(r.effort),
     lastSeenAt: r.lastSeenAt,
     lastActivityAt: r.lastActivityAt,
     archivedAt: r.archivedAt,
@@ -105,6 +109,8 @@ export interface SessionPatch {
   summary?: string | null
   compactedThroughSeq?: number
   contextTokens?: number
+  model?: string | null
+  effort?: AgentEffort | null
   lastSeenAt?: string | null
   lastActivityAt?: string | null
   archivedAt?: string | null

@@ -25,7 +25,7 @@ NAI(NovelAI) 4/4.5를 활용하여 캐릭터 이미지 세트를 효율적으로
 
 - **SQLite** (better-sqlite3) — 로컬 파일 DB (`data/studio.db`)
 - **Drizzle ORM** 0.45.1 — 타입 세이프 ORM
-  - drizzle-kit 0.31.9으로 마이그레이션 관리 (0000~0026)
+  - drizzle-kit 0.31.9으로 마이그레이션 관리 (0000~0028)
   - 스키마 파일에서 TypeScript 타입 자동 추론
 
 ### UI
@@ -191,7 +191,7 @@ src/
 │   ├── loras/                 # 로라 UI: lora-list-editor(공용 줄 편집기 LoraListEditor/LoraRow/StrengthControl/TriggerChips), lora-picker(＋ Popover+Command), lora-detail(/loras 상세), scene-loras-section(SceneView), character-loras-field(Chars 탭), bulk-loras-dialog(선택 헤더 ⋯ "로라…"), applied-loras-list(생성 정보), lora-thumb, use-loras(쿼리 훅), use-lora-draft(디바운스 저장)
 │   ├── styles/                # 그림체 UI: style-detail(/styles 상세, 800ms 자동 저장), style-choice-picker(공용 선택기 없음/하나/여러 개 + 랜덤/순서대로, StyleThumb), scene-style-row(SceneView 그림체 줄), bulk-style-dialog(선택 헤더 ⋯ "그림체…"), use-styles(쿼리 훅), use-quick-styles-migration(Quick 로컬 상태 1회 변환)
 │   ├── comfy/                 # ComfyUI 엔진 UI: comfy-settings-card(설정 카드), folder-browser-dialog(서버 폴더 찾아보기), workflow-browser-dialog(워크플로 등록), workflow-status-badge, comfy-generate(Generate 차단 이유·토스트·Refs 안내), use-comfy(쿼리 훅)
-│   ├── agent/                 # 스튜디오 에이전트 UI: agent-provider(전역 상태·단축키·스트림), agent-window(플로팅 창)/agent-sheet(모바일), agent-body·session-list(세션), timeline·agent-row·agent-details·system-rows·turn-footer(타임라인), composer·slash-menu·attachment-tray·queued-panel·context-ring·gallery-picker-dialog(입력), agent-settings-card(설정), screen-reporter(현재 화면 보고)
+│   ├── agent/                 # 스튜디오 에이전트 UI: agent-provider(전역 상태·단축키·스트림), agent-window(플로팅 창)/agent-sheet(모바일), agent-body·session-list(세션), timeline·agent-row·agent-details·system-rows·turn-footer(타임라인), composer·composer-toolbar(모델·effort·모드)·slash-menu·attachment-tray·queued-panel·context-ring·gallery-picker-dialog(입력), agent-settings-card(설정), screen-reporter(현재 화면 보고)
 │   ├── queue/                 # 큐 컴포넌트
 │   │   └── queue-status-widget.tsx  # 큐 상태 위젯
 │   └── workspace/             # 워크스페이스 컴포넌트
@@ -229,7 +229,7 @@ src/
 │   ├── db/
 │   │   ├── schema.ts          # Drizzle 스키마 정의 (37개 테이블)
 │   │   ├── index.ts           # DB 연결 (better-sqlite3)
-│   │   └── migrations/        # drizzle-kit 마이그레이션 파일 (0000~0026)
+│   │   └── migrations/        # drizzle-kit 마이그레이션 파일 (0000~0028)
 │   ├── services/
 │   │   ├── prompt.ts          # 프롬프트 합성 로직
 │   │   ├── nai.ts             # NAI API 클라이언트 (모델 선택 지원)
@@ -1157,8 +1157,10 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 - 스펙: `docs/superpowers/specs/2026-12-20-studio-agent-design.md`, 계획 `docs/superpowers/plans/2026-12-20-studio-agent-phase1.md` (gitignored). 1단계 = 읽기 전용 도구 + 대화 UI(쓰기·계획 도구는 2단계)
 - **LLM**: OpenAI 호환 `/chat/completions`(스트리밍, 도구 호출). SDK 없이 `fetch` + 자체 SSE 파서(`services/agent/llm-client.ts`). 서버 실행(`services/agent/runner.ts`, 세션당 1개 턴, 최대 40라운드), 이벤트는 SSE `GET /api/agent/stream?session=&after=`(`routes/api/agent/stream.ts`; item/session/gone), 클라이언트 `use-agent-stream.ts`(오류 2회면 폴링 폴백)
 - **설정** (`settings` 키, 설정 › 에이전트 `agent-settings-card.tsx`): `agent_base_url`, `agent_api_key`(클라이언트에는 마스킹만, `getSetting`/`getAllSettings`도 반환 안 함), `agent_model`, `agent_context_tokens`(기본 128000), `agent_vision`('1'), `agent_expand_reasoning`('0'), `agent_auto_screen`('1'), `agent_extra_instructions`, `agent_default_mode`(미사용). 연결 확인 = `ping` 도구 호출 지원 여부
-- **테이블** (마이그레이션 0027): `agent_sessions`(title, status idle|running|error|interrupted, queued JSON, summary, compacted_through_seq, context_tokens, last_seen_at, last_activity_at, archived_at) · `agent_items`(session_id CASCADE, seq UNIQUE, kind user|assistant|reasoning|tool|notice|divider, payload JSON, status running|done|error|canceled). 첨부 이미지는 `data/agent-attachments/`(`/api/agent-attachments/`)
+- **테이블** (마이그레이션 0027): `agent_sessions`(title, status idle|running|error|interrupted, queued JSON, summary, compacted_through_seq, context_tokens, last_seen_at, last_activity_at, archived_at, **0028** model·effort) · `agent_items`(session_id CASCADE, seq UNIQUE, kind user|assistant|reasoning|tool|notice|divider, payload JSON, status running|done|error|canceled). 첨부 이미지는 `data/agent-attachments/`(`/api/agent-attachments/`)
 - **도구** (`services/agent/tools/`): get_current_screen, list_projects, get_project, get_scene, get_character, list_library, get_library_character, get_outfit_item, get_bundle, get_style, search_tags, preview_prompts, preview_quick, view_images, query(읽기 전용 SQL, worker + `settings` 테이블 차단 — EXPLAIN rootpage 비교)
+- **모델·effort·모드 (입력창 툴바, 스펙 §9)**: 툴바 순서 📎 · 모델 · effort · 모드 · (여백) · 링 · 전송/정지 (`composer-toolbar.tsx`, 창 폭 <480이면 모델 말줄임 + effort 아이콘·약어 + 모드 아이콘만; 모바일 시트도 같은 줄). 세션별 `agent_sessions.model`(NULL = 설정 모델) · `effort`(NULL = 기본 = `reasoning_effort` 안 보냄, low/medium/high). 모델 선택기 = Popover+Command(`listAgentModels` 목록 + 입력값 "‘x’ 사용" + 설정 모델(= NULL)). 세션 전에 고른 값은 draft에 있다가 `sendAgentMessage`의 `model`/`effort`(새 세션·아직 빈 세션만) 또는 업로드로 세션이 생기면 `setAgentSessionOptions`로 적용. 대화 중 실제 모델이 바뀌면 구분선 `model-switch` `{from,to}`("모델: A → B"). 러너는 요청마다 세션 모델·effort를 읽음, 제목·압축 요약은 세션 모델 + effort 없음. 400 본문에 `reasoning_effort`/`reasoning`이 있으면 키 없이 한 번 재시도 + 경고 알림 `effort-unsupported` 1회(서버 메모리 `effortKey(baseUrl, model)`, 이후 그 모델엔 안 보냄). 모드 = 1단계는 비활성 `🛡 읽기 전용` 표시 + 툴팁(2단계에 모드 선택기). 순수 로직 `src/lib/agent/options.ts`(applyEffort, isEffortUnsupported, effortKey, effectiveModel, modelSwitchDivider, sessionOptions; 테스트)
+- **떠 있는 창과 메뉴**: 에이전트 창·Tag Search 창은 `z-50`(Radix 팝오버/메뉴와 같은 층) — 나중에 열린 포털(메뉴·툴팁)이 DOM 순서로 위에 그려짐. 제목줄 드래그는 실제 제목줄 DOM 안의 포인터만(포털된 제목줄 메뉴의 클릭을 가로채지 않게)
 - **압축**: 컨텍스트 ≥80%면 다음 전송 전 자동, `/compact [지시]` 수동 → 구분선(✂). 최근 사용자 2턴 보존. 링: <70% 흐림, 70–90% 경고, >90% 위험
 - **UI**: 전역 플로팅 창(Ctrl/Cmd+Shift+L, 사이드바 하단 버튼 + 세션 점; 최소 420×360, 기본 760×680, 폭 ≥720이면 세션 목록 옆에; 다른 모달이 열려 있으면 그 안으로 포털), 모바일은 하단 시트. 타임라인은 Paseo 패턴: 한 행 컴포넌트(`agent-row.tsx`, 12px 아이콘·요약·↗·⚠, 상세는 최대 400px 자체 스크롤) + 한 상세 렌더러(`agent-details.tsx`), 표시 모드 full / tools(연속 도구 묶음, 기본) / turns, 턴 푸터(진행 중 시간 / "Worked for" + 복사). 입력: Enter 전송, 슬래시 `/compact /new /rename /clear`, 📎(현재 화면 칩·갤러리·업로드, 최대 8장), 진행 중 전송 = 대기열(편집·지금 보내기·취소), Stop. 오류 알림 + 다시 시도
 - **안전·순서 규칙**: agent server fn은 모든 id를 양의 정수로 검사(`src/lib/agent/validate.ts`, 첨부 업로드 경로는 `data/agent-attachments/<n>/<uuid>.png`만), 세션 삭제는 첨부 폴더가 루트 안인지 확인 + 대기열을 버리고 진행 중 턴/압축만 멈춘 뒤 바로 삭제(`deleteAgentSessionNow`). 수동 `/compact`는 턴처럼 실행(세션 running, 그동안 보낸 메시지는 대기열, Stop으로 중단), compacted_through_seq는 뒤로 가지 않음. Retry는 마지막 오류 알림에만, 더 새 사용자 메시지가 있으면 서버가 거부(`src/lib/agent/retry.ts`). 모델로 보내는 기록(`history.ts`): 요약은 system 메시지에, 연속 user 메시지는 합침, 깨진 도구 인자는 `{}`, 기록이 assistant로 끝나지 않음, 같은 이미지는 가장 최근 위치에서만 그림으로. 연결 확인에서 다른 주소 + 키 미입력이면 저장된 키를 보내지 않음. SQL worker에도 `prompt_has_tag` 등록(`src/lib/agent/prompt-tag-src.ts`, TS 버전과 같은지 테스트). 스트림은 SSE 2회 실패 시 폴링(진행 중 400ms / 대기 3s) + 10초마다 SSE 재시도
@@ -1171,7 +1173,7 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
   node scripts/smoke/fake-llm.mjs --port 8299
   PW_CORE=<playwright-core> node scripts/smoke/agent.mjs http://127.0.0.1:3100 demo-mock/data/studio.db
   ```
-  fake-llm 로그·dev 로그는 레포 밖에. 같은 데이터로 재실행 가능(매번 새 세션)
+  fake-llm 로그·dev 로그는 레포 밖에. 같은 데이터로 재실행 가능(매번 새 세션). fake-llm: `/models` = fake-model·fake-model-pro, `POST /__control {rejectEffort:true}`면 `reasoning_effort`가 든 요청에 400. 스모크는 창 안 메뉴·팝오버·툴팁이 창 위에 그려지는지 hit-test(`paintedOnTop`)
 
 ## NAI Mock 모드 (유료 API 없이 큐 테스트)
 
