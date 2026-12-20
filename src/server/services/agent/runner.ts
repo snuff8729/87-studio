@@ -161,9 +161,6 @@ const state: RunnerGlobals = (g.__studioAgentRunner ??= {
   recovered: false,
   llm: realLlm,
 })
-// Older dev-server globals (before `deleting` existed)
-state.deleting ??= new Set()
-state.effortUnsupported ??= new Set()
 
 /** Settings + the session's own model (spec §9). */
 function sessionConfig(sessionId: number): AgentConfig {

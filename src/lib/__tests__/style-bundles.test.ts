@@ -7,28 +7,17 @@ import {
   jitterDelay,
   normalizeStyleFollow,
   parseStyleParams,
-  pickImageStyle,
   sanitizeStyleParams,
   styleItemValue,
 } from '../style-bundles'
 import type { StyleInfo } from '../style-bundles'
-import type { WildcardEntry } from '../wildcard'
 
 const style = (id: number, name: string, extra: Partial<StyleInfo> = {}) => ({
-  bundleId: id,
+  id,
   name,
   negative: `neg-${name}`,
   params: { width: 1024, height: 1024, steps: 20, scale: 6 },
   ...extra,
-})
-
-const wc = (over: Partial<WildcardEntry>): WildcardEntry => ({
-  id: 0,
-  bundleId: 9,
-  bundle: 'wc',
-  mode: 'sequential',
-  options: ['a', 'b'],
-  ...over,
 })
 
 describe('normalizeStyleFollow', () => {
@@ -42,55 +31,6 @@ describe('normalizeStyleFollow', () => {
     })
     expect(normalizeStyleFollow({ steps: false, scale: 0 }).steps).toBe(false)
     expect(normalizeStyleFollow({ steps: false, scale: 0 }).scale).toBe(true)
-  })
-})
-
-describe('pickImageStyle', () => {
-  const a = style(1, 'A')
-  const b = style(2, 'B')
-
-  it('returns null with no slots', () => {
-    expect(pickImageStyle([], [], [])).toBeNull()
-  })
-
-  it('first static slot wins', () => {
-    const slots = [
-      { kind: 'static' as const, style: a },
-      { kind: 'static' as const, style: b },
-    ]
-    expect(pickImageStyle(slots, [], [])).toBe(a)
-  })
-
-  it('uses the picked wildcard option style', () => {
-    const entries = [wc({ optionStyles: [a, b] })]
-    const slots = [{ kind: 'wildcard' as const, wildcardId: 0 }]
-    expect(pickImageStyle(slots, entries, [{ id: 0, index: 1 }])).toBe(b)
-    expect(pickImageStyle(slots, entries, [{ id: 0, index: 0 }])).toBe(a)
-  })
-
-  it('falls through to the next slot when the picked option has no style', () => {
-    const entries = [wc({ optionStyles: [a, null] })]
-    const slots = [
-      { kind: 'wildcard' as const, wildcardId: 0 },
-      { kind: 'static' as const, style: b },
-    ]
-    expect(pickImageStyle(slots, entries, [{ id: 0, index: 0 }])).toBe(a)
-    expect(pickImageStyle(slots, entries, [{ id: 0, index: 1 }])).toBe(b)
-  })
-
-  it('a fixed wildcard uses its single option', () => {
-    const entries = [wc({ mode: 'fixed', options: ['x'], optionStyles: [b] })]
-    const slots = [{ kind: 'wildcard' as const, wildcardId: 0 }]
-    expect(pickImageStyle(slots, entries, [{ id: 0, index: 5 }])).toBe(b)
-  })
-
-  it('static before wildcard wins', () => {
-    const entries = [wc({ optionStyles: [b, b] })]
-    const slots = [
-      { kind: 'static' as const, style: a },
-      { kind: 'wildcard' as const, wildcardId: 0 },
-    ]
-    expect(pickImageStyle(slots, entries, [{ id: 0, index: 0 }])).toBe(a)
   })
 })
 

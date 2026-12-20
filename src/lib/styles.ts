@@ -78,8 +78,8 @@ export interface StyleSnapshot {
   negative: string
   params: StyleParams
   loras: Array<LoraEntry>
-  /** The style's engine (absent in old jobs = fits any engine) */
-  engine?: StyleEngine
+  /** The style's engine */
+  engine: StyleEngine
 }
 
 /** `ResolvedPrompts.styleChoice`: the styles one image picks from. */
@@ -132,10 +132,10 @@ export function prependStylePrompt(
   return g ? `${s}, ${general.trimStart()}` : s
 }
 
-/** The negative / settings part of a snapshot in the shape the old helpers take. */
+/** The negative / settings part of a snapshot (`applyStyleToParams` etc.). */
 export function snapshotToStyleInfo(style: StyleSnapshot): StyleInfo {
   return {
-    bundleId: style.id,
+    id: style.id,
     name: style.name,
     negative: style.negative,
     params: style.params,
@@ -219,14 +219,6 @@ export function resolveSnapshotTexts(
   }
 }
 
-/** Does a style of `styleEngine` apply to `engine`? (unknown = old job → yes) */
-export function styleFitsEngine(
-  styleEngine: StyleEngine | undefined,
-  engine: StyleEngine,
-): boolean {
-  return styleEngine === undefined || styleEngine === engine
-}
-
 /** The engine a Params object uses (`engine: 'comfyui'`, else NovelAI). */
 export function paramsEngine(params: Record<string, unknown>): StyleEngine {
   return params.engine === 'comfyui' ? 'comfyui' : 'nai'
@@ -258,15 +250,14 @@ export function otherEngineIds(
 
 /**
  * The part of a choice copy a job of `engine` uses: styles of the other
- * engine are dropped (old copies without an engine stay); nothing left →
- * undefined (no style).
+ * engine are dropped; nothing left → undefined (no style).
  */
 export function snapshotForEngine(
   snap: StyleChoiceSnapshot | undefined,
   engine: StyleEngine,
 ): StyleChoiceSnapshot | undefined {
   if (!snap) return undefined
-  const styles = snap.styles.filter((s) => styleFitsEngine(s.engine, engine))
+  const styles = snap.styles.filter((s) => s.engine === engine)
   if (styles.length === 0) return undefined
   if (styles.length === snap.styles.length) return snap
   return { ...snap, styles }
@@ -286,17 +277,4 @@ export function engineSwitchLosses(
       ? !!(p.sampler || p.scheduler)
       : !!(p.comfySampler || p.comfyScheduler)
   return { sampler, loras: to === 'nai' ? style.loras.length : 0 }
-}
-
-/**
- * Engine of a style made before styles had one (migration 0030 rule):
- * LoRAs or ComfyUI sampler names → ComfyUI, else NovelAI.
- */
-export function inferStyleEngine(
-  params: StyleParams,
-  loraCount: number,
-): StyleEngine {
-  return loraCount > 0 || params.comfySampler || params.comfyScheduler
-    ? 'comfyui'
-    : 'nai'
 }

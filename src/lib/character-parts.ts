@@ -144,27 +144,24 @@ function cleanVars(v: unknown): Record<string, string> | undefined {
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-/** Tolerant: accepts the legacy `number[]` as well as entries (or a mix). */
+/** Outfit entries `[{id, vars?}]` (invalid items dropped). */
 export function parseOutfitEntries(raw: unknown): Array<OutfitEntry> {
   const v = parseJson(raw)
   if (!Array.isArray(v)) return []
   const out: Array<OutfitEntry> = []
   for (const e of v) {
-    if (typeof e === 'number' && Number.isFinite(e)) {
-      out.push({ id: e })
-    } else if (e && typeof e === 'object' && !Array.isArray(e)) {
-      const rec = e as Record<string, unknown>
-      if (typeof rec.id !== 'number' || !Number.isFinite(rec.id)) continue
-      const vars = cleanVars(rec.vars)
-      out.push(vars ? { id: rec.id, vars } : { id: rec.id })
-    }
+    if (!e || typeof e !== 'object' || Array.isArray(e)) continue
+    const rec = e as Record<string, unknown>
+    if (typeof rec.id !== 'number' || !Number.isFinite(rec.id)) continue
+    const vars = cleanVars(rec.vars)
+    out.push(vars ? { id: rec.id, vars } : { id: rec.id })
   }
   return out
 }
 
-/** Normalize input (`number[]` or entries) into clean entries. */
+/** Normalize input entries into clean entries. */
 export function toOutfitEntries(
-  input: ReadonlyArray<number | OutfitEntry>,
+  input: ReadonlyArray<OutfitEntry>,
 ): Array<OutfitEntry> {
   return parseOutfitEntries(input)
 }
@@ -174,7 +171,7 @@ export function outfitEntryIds(raw: unknown): Array<number> {
 }
 
 export function stringifyOutfitEntries(
-  input: ReadonlyArray<number | OutfitEntry>,
+  input: ReadonlyArray<OutfitEntry>,
 ): string {
   return JSON.stringify(toOutfitEntries(input))
 }
@@ -480,8 +477,6 @@ export function composeParts(args: {
   values: AxisValues
   /** Library areas (parents enable child expansion); numbers = known ids only */
   areas?: Array<AreaNode> | Array<number>
-  /** @deprecated alias of `areas` */
-  knownAreaIds?: Array<number>
 }): {
   char: string
   outfit: string
@@ -506,7 +501,7 @@ export function composeParts(args: {
     visible,
     hidden,
     items: vis,
-  } = visibleItems(items, values, axes, args.areas ?? args.knownAreaIds)
+  } = visibleItems(items, values, axes, args.areas)
   const byItem = new Map(vis.map((v) => [v.itemId, v]))
   const outfitParts: Array<string> = []
   const contributingItemIds: Array<number> = []

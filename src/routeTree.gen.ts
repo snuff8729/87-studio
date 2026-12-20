@@ -26,7 +26,6 @@ import { Route as WorkspaceProjectIdRouteRouteImport } from './routes/workspace/
 import { Route as WorkspaceProjectIdIndexRouteImport } from './routes/workspace/$projectId/index'
 import { Route as ApiAgentStreamRouteImport } from './routes/api/agent/stream'
 import { Route as ApiAgentClientRouteImport } from './routes/api/agent/client'
-import { Route as WorkspaceProjectIdScenesSceneIdRouteImport } from './routes/workspace/$projectId/scenes/$sceneId'
 
 const GalleryRouteRoute = GalleryRouteRouteImport.update({
   id: '/gallery',
@@ -113,12 +112,6 @@ const ApiAgentClientRoute = ApiAgentClientRouteImport.update({
   path: '/api/agent/client',
   getParentRoute: () => rootRouteImport,
 } as any)
-const WorkspaceProjectIdScenesSceneIdRoute =
-  WorkspaceProjectIdScenesSceneIdRouteImport.update({
-    id: '/scenes/$sceneId',
-    path: '/scenes/$sceneId',
-    getParentRoute: () => WorkspaceProjectIdRouteRoute,
-  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -138,7 +131,6 @@ export interface FileRoutesByFullPath {
   '/api/agent/client': typeof ApiAgentClientRoute
   '/api/agent/stream': typeof ApiAgentStreamRoute
   '/workspace/$projectId/': typeof WorkspaceProjectIdIndexRoute
-  '/workspace/$projectId/scenes/$sceneId': typeof WorkspaceProjectIdScenesSceneIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -156,7 +148,6 @@ export interface FileRoutesByTo {
   '/api/agent/client': typeof ApiAgentClientRoute
   '/api/agent/stream': typeof ApiAgentStreamRoute
   '/workspace/$projectId': typeof WorkspaceProjectIdIndexRoute
-  '/workspace/$projectId/scenes/$sceneId': typeof WorkspaceProjectIdScenesSceneIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -177,7 +168,6 @@ export interface FileRoutesById {
   '/api/agent/client': typeof ApiAgentClientRoute
   '/api/agent/stream': typeof ApiAgentStreamRoute
   '/workspace/$projectId/': typeof WorkspaceProjectIdIndexRoute
-  '/workspace/$projectId/scenes/$sceneId': typeof WorkspaceProjectIdScenesSceneIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -199,7 +189,6 @@ export interface FileRouteTypes {
     | '/api/agent/client'
     | '/api/agent/stream'
     | '/workspace/$projectId/'
-    | '/workspace/$projectId/scenes/$sceneId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -217,7 +206,6 @@ export interface FileRouteTypes {
     | '/api/agent/client'
     | '/api/agent/stream'
     | '/workspace/$projectId'
-    | '/workspace/$projectId/scenes/$sceneId'
   id:
     | '__root__'
     | '/'
@@ -237,7 +225,6 @@ export interface FileRouteTypes {
     | '/api/agent/client'
     | '/api/agent/stream'
     | '/workspace/$projectId/'
-    | '/workspace/$projectId/scenes/$sceneId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -378,13 +365,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAgentClientRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/workspace/$projectId/scenes/$sceneId': {
-      id: '/workspace/$projectId/scenes/$sceneId'
-      path: '/scenes/$sceneId'
-      fullPath: '/workspace/$projectId/scenes/$sceneId'
-      preLoaderRoute: typeof WorkspaceProjectIdScenesSceneIdRouteImport
-      parentRoute: typeof WorkspaceProjectIdRouteRoute
-    }
   }
 }
 
@@ -404,13 +384,11 @@ const GalleryRouteRouteWithChildren = GalleryRouteRoute._addFileChildren(
 
 interface WorkspaceProjectIdRouteRouteChildren {
   WorkspaceProjectIdIndexRoute: typeof WorkspaceProjectIdIndexRoute
-  WorkspaceProjectIdScenesSceneIdRoute: typeof WorkspaceProjectIdScenesSceneIdRoute
 }
 
 const WorkspaceProjectIdRouteRouteChildren: WorkspaceProjectIdRouteRouteChildren =
   {
     WorkspaceProjectIdIndexRoute: WorkspaceProjectIdIndexRoute,
-    WorkspaceProjectIdScenesSceneIdRoute: WorkspaceProjectIdScenesSceneIdRoute,
   }
 
 const WorkspaceProjectIdRouteRouteWithChildren =

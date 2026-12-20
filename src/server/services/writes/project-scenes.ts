@@ -153,7 +153,7 @@ export async function updateCharacterOverrideParts(data: {
   sceneId: number
   characterId: number
   axisValues?: Record<string, number>
-  outfitItemIds?: Array<number | OutfitEntry> | null
+  outfitItemIds?: Array<OutfitEntry> | null
 }) {
   const patch: { axisValues?: string; outfitItemIds?: string | null } = {}
   if (data.axisValues !== undefined) {

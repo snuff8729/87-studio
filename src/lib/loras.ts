@@ -1,6 +1,6 @@
 /**
- * LoRA rows (project / character / scene / style bundle) — pure logic:
- * sanitising stored values, style-bundle markers, trigger insertion and the
+ * LoRA rows (project / character / scene / style) — pure logic:
+ * sanitising stored values, style markers, trigger insertion and the
  * per-image merge (spec `2026-12-20-comfy-loras-design.md` §3.5, §3.6).
  */
 
@@ -17,6 +17,7 @@ export type LoraSource = 'project' | 'character' | 'scene' | 'style'
 export type AppliedLora = LoraEntry & {
   from: LoraSource
   character?: string
+  /** from 'style': the style's name */
   bundle?: string
 }
 
@@ -94,19 +95,19 @@ export function loraFolder(name: string): string {
   return parts.slice(0, -1).join(' / ')
 }
 
-// ─── Style bundle markers ──────────────────────────────────────────────────
+// ─── Style markers ─────────────────────────────────────────────────────────
 
 /**
- * Marker left where a style with LoRAs is expanded: a style bundle id (old
- * jobs) or `s<styleId>` for a style (`@/lib/styles`).
+ * Marker left in front of the prompt of an image's style with LoRAs; `key` =
+ * `s<styleId>` (`@/lib/styles`).
  */
-export function styleMarker(key: number | string): string {
+export function styleMarker(key: string): string {
   return `@{sl:${key}}`
 }
 
-export const STYLE_MARKER_RE = /@\{sl:(s?\d+)\}/g
+export const STYLE_MARKER_RE = /@\{sl:(s\d+)\}/g
 
-/** Marker keys in `texts` (`"5"`, `"s3"`), in order of appearance, unique. */
+/** Marker keys in `texts` (`"s3"`), in order of appearance, unique. */
 export function collectStyleMarkers(texts: Array<string>): Array<string> {
   const out: Array<string> = []
   for (const t of texts) {
@@ -127,7 +128,7 @@ export function collectStyleMarkers(texts: Array<string>): Array<string> {
  */
 function replaceMarkers(text: string, insert: (key: string) => string): string {
   if (!text.includes('@{sl:')) return text
-  const re = /@\{sl:(s?\d+)\}/
+  const re = /@\{sl:(s\d+)\}/
   let out = ''
   let rest = text
   for (;;) {
@@ -153,7 +154,7 @@ function replaceMarkers(text: string, insert: (key: string) => string): string {
         out = outTrim.replace(/,$/, '')
         after = ''
       } else if (outTrim === '' || outTrim.endsWith(',')) {
-        // `a, @{sl:1}, b` → `a, b`
+        // `a, @{sl:s1}, b` → `a, b`
         after = afterTrim.slice(1).trimStart()
       }
     }
@@ -162,26 +163,9 @@ function replaceMarkers(text: string, insert: (key: string) => string): string {
   return out
 }
 
-/** Remove style markers (NAI engine, previews). */
+/** Remove style markers (NAI engine). */
 export function stripStyleMarkers(text: string): string {
   return replaceMarkers(text, () => '')
-}
-
-/** Stored wildcard picks without style markers in `option` (image metadata). */
-export function stripPickMarkers<T extends { option: string }>(
-  picks: Array<T>,
-): Array<T> {
-  return picks.map((p) => ({ ...p, option: stripStyleMarkers(p.option) }))
-}
-
-/** Wildcard entries without style markers in their options (image metadata). */
-export function stripWildcardOptionMarkers<
-  T extends { options: Array<string> },
->(wildcards: Array<T> | undefined): Array<T> | undefined {
-  return wildcards?.map((w) => ({
-    ...w,
-    options: w.options.map(stripStyleMarkers),
-  }))
 }
 
 // ─── Triggers ──────────────────────────────────────────────────────────────
@@ -228,7 +212,7 @@ const RANK: Record<LoraSource, number> = {
 
 /**
  * LoRAs for one image: project (minus the ones turned off in the scene) →
- * characters (in order) → scene → style bundles. A name appears once, at its
+ * characters (in order) → scene → style. A name appears once, at its
  * first position; strength (and `from`) come from the most specific
  * location: scene > character > style > project (ties: first one).
  * Triggers = union of the keywords turned on wherever it appears.
@@ -284,10 +268,9 @@ export function mergeLoras(layers: {
 /**
  * Final per-image texts and LoRAs (after the wildcard pick). NAI (`comfy`
  * false): markers removed, no keywords, no LoRAs. ComfyUI: each style marker
- * becomes that bundle's keywords (before its content), project + scene
+ * becomes that style's keywords (before its prompt), project + scene
  * keywords go in front of the general prompt, each character's keywords in
- * front of its prompt; LoRAs merged by `mergeLoras` (style bundles in marker
- * order, general prompt first).
+ * front of its prompt; LoRAs merged by `mergeLoras` (styles in marker order).
  */
 export function applyLorasToImage(args: {
   general: string

@@ -10,7 +10,8 @@ export function parseAppliedLoras(value: unknown): Array<AppliedLora> {
   const base = sanitizeLoras(value)
   return base.map((l) => {
     const raw = value.find(
-      (v) => v && typeof v === 'object' && (v as { name?: unknown }).name === l.name,
+      (v) =>
+        v && typeof v === 'object' && (v as { name?: unknown }).name === l.name,
     ) as Record<string, unknown> | undefined
     const from = raw?.from
     const out: AppliedLora = {
@@ -26,7 +27,7 @@ export function parseAppliedLoras(value: unknown): Array<AppliedLora> {
   })
 }
 
-/** Source badge text: Project / Scene / character name / style bundle name */
+/** Source badge text: Project / Scene / character name / style name */
 export function useLoraSourceLabel() {
   const { t } = useTranslation()
   return (l: AppliedLora) =>

@@ -1,5 +1,5 @@
 import { createServerFn } from '@tanstack/react-start'
-import { asc, desc, eq, ne, sql } from 'drizzle-orm'
+import { asc, desc, eq, sql } from 'drizzle-orm'
 import { db } from '../db'
 import {
   bundleTagAssignments,
@@ -10,27 +10,16 @@ import {
 } from '../db/schema'
 import { createLogger } from '../services/logger'
 import { writePreviewImage } from '../services/preview-image'
-import { isStyleMigrationDone } from '../services/style-migration-runner'
 import * as bundleWrites from '../services/writes/bundles'
-import type { StyleParams } from '@/lib/style-bundles'
 import type { BundleKind, WildcardMode } from '@/lib/wildcard'
-import type { LoraEntry } from '@/lib/loras'
-import { parseStyleParams } from '@/lib/style-bundles'
-import { parseLoras } from '@/lib/loras'
 
 const log = createLogger('fn.bundles')
-
-/** Leftover style bundles are hidden once the migration has completed. */
-function hideStyleBundles() {
-  return isStyleMigrationDone(db) ? ne(promptBundles.kind, 'style') : undefined
-}
 
 export const listBundles = createServerFn({ method: 'GET' }).handler(
   async () => {
     const bundles = db
       .select()
       .from(promptBundles)
-      .where(hideStyleBundles())
       .orderBy(asc(promptBundles.name))
       .all()
 
@@ -59,11 +48,8 @@ export const listBundles = createServerFn({ method: 'GET' }).handler(
         .orderBy(asc(bundleTags.name))
         .all()
 
-      const { styleParams, loras, ...rest } = b
       return {
-        ...rest,
-        styleParams: parseStyleParams(styleParams),
-        loras: parseLoras(loras),
+        ...b,
         imageCount: count?.count ?? 0,
         thumbnailPath,
         tags,
@@ -81,19 +67,10 @@ export const listBundleNames = createServerFn({ method: 'GET' }).handler(
         content: promptBundles.content,
         kind: promptBundles.kind,
         wildcardMode: promptBundles.wildcardMode,
-        negative: promptBundles.negative,
-        styleParams: promptBundles.styleParams,
-        loras: promptBundles.loras,
       })
       .from(promptBundles)
-      .where(hideStyleBundles())
       .orderBy(asc(promptBundles.name))
       .all()
-      .map((b) => ({
-        ...b,
-        styleParams: parseStyleParams(b.styleParams),
-        loras: b.kind === 'style' ? parseLoras(b.loras) : [],
-      }))
   },
 )
 
@@ -129,8 +106,6 @@ export const getBundle = createServerFn({ method: 'GET' })
 
     return {
       ...bundle,
-      styleParams: parseStyleParams(bundle.styleParams),
-      loras: parseLoras(bundle.loras),
       imageCount: count?.count ?? 0,
     }
   })
@@ -143,9 +118,6 @@ export const createBundle = createServerFn({ method: 'POST' })
       content?: string
       kind?: BundleKind
       wildcardMode?: WildcardMode
-      negative?: string
-      styleParams?: StyleParams
-      loras?: Array<LoraEntry>
     }) => data,
   )
   .handler(async ({ data }) => bundleWrites.createBundle(data))
@@ -154,20 +126,15 @@ const PREVIEW_DIR = 'data/bundle-previews'
 
 /**
  * "Save as text bundle": create a text bundle from an image (styles:
- * `createStyleFromImage`; `kind: 'style'` is refused).
+ * `createStyleFromImage`).
  * - `imageId` (gallery image): becomes the thumbnail and is linked to the bundle
  * - `imageData` (base64 upload, not in the DB): stored as a 512px webp preview
  */
 export const createBundleFromImage = createServerFn({ method: 'POST' })
   .inputValidator(
     (data: {
-      kind: BundleKind
       name: string
       content: string
-      negative?: string
-      styleParams?: StyleParams
-      /** Style: LoRAs (with their turned-on keywords) taken from the image */
-      loras?: Array<LoraEntry>
       imageId?: number
       imageData?: string
     }) => data,
@@ -175,8 +142,6 @@ export const createBundleFromImage = createServerFn({ method: 'POST' })
   .handler(async ({ data }) => {
     const name = data.name.trim()
     if (!name) throw new Error('EMPTY_BUNDLE_NAME')
-    // Styles are saved with `createStyleFromImage` (functions/styles.ts)
-    if (data.kind === 'style') throw new Error('STYLE_IS_NOT_A_BUNDLE')
     const kind = 'text'
 
     const bundle = db.transaction((tx) => {
@@ -254,9 +219,6 @@ export const updateBundle = createServerFn({ method: 'POST' })
       content?: string
       kind?: BundleKind
       wildcardMode?: WildcardMode
-      negative?: string
-      styleParams?: StyleParams
-      loras?: Array<LoraEntry>
     }) => data,
   )
   .handler(async ({ data }) => bundleWrites.updateBundle(data))
