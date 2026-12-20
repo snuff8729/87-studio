@@ -215,6 +215,11 @@ const KINDS = {
   axis: ['Axis', '축'],
   area: ['Body area', '부위'],
   lora: ['LoRA', '로라'],
+  pack: ['Pack', '팩'],
+  reference: ['Reference', '참조 이미지'],
+  bookmark: ['Bookmark', '북마크'],
+  bookmarkImage: ['Bookmark image', '북마크 이미지'],
+  match: ['Match', '대결'],
 } as const
 
 /** `씬 "웃음"` / `Scene "웃음"` */
@@ -257,14 +262,22 @@ const FIELDS: Record<string, [string, string]> = {
   outfit: ['Outfit', '의상'],
   coverRules: ['Cover rules', '가림 규칙'],
   variables: ['Variables', '변수'],
-  thumbnailImageId: ['Thumbnail', '썸네일'],
   loraOff: ['Project LoRAs off here', '이 씬에서 끈 프로젝트 로라'],
-  index: ['Position in list', '순서'],
   values: ['Values', '값'],
   parentId: ['Parent area', '상위 부위'],
   entries: ['Items', '아이템'],
   defaultStrength: ['Default strength', '기본 강도'],
   triggers: ['Keywords', '키워드'],
+  thumbnailImageId: ['Thumbnail', '썸네일'],
+  index: ['Order', '순서'],
+  sortOrder: ['Order', '순서'],
+  strength: ['Strength', '강도'],
+  informationExtracted: ['Information extracted', '정보 추출량'],
+  fidelity: ['Fidelity', '충실도'],
+  referenceMode: ['Reference mode', '참조 모드'],
+  enabled: ['On', '사용'],
+  result: ['Result', '결과'],
+  count: ['Images', '장수'],
 }
 
 /** Human label of a (possibly flattened) field: `expression`, `Parameters · steps`. */
@@ -431,7 +444,7 @@ export function defineWriteTool(def: {
   name: string
   description: string
   parameters: Record<string, unknown>
-  grade: 'write' | 'delete'
+  grade: 'write' | 'delete' | 'cost'
   planKind: PlanKind
   plan: (args: Obj, ctx: ToolCtx) => Promise<WritePlan>
 }): WriteTool {

@@ -5,7 +5,12 @@
  */
 import { asc, desc, eq, inArray } from 'drizzle-orm'
 import { db } from '../../../db'
-import { characters, projects, styles } from '../../../db/schema'
+import {
+  characters,
+  generatedImages,
+  projects,
+  styles,
+} from '../../../db/schema'
 import * as characterWrites from '../../writes/characters'
 import * as projectWrites from '../../writes/projects'
 import {
@@ -81,6 +86,25 @@ export function characterOrThrow(id: number, projectId?: number) {
 }
 
 export const projectHref = (id: number) => `/workspace/${id}`
+
+/** A gallery image of the project (thumbnail choice). */
+export function projectImageOrThrow(projectId: number, imageId: number) {
+  const img = db
+    .select({ id: generatedImages.id, projectId: generatedImages.projectId })
+    .from(generatedImages)
+    .where(eq(generatedImages.id, imageId))
+    .get()
+  if (img && img.projectId === projectId) return img
+  const list = db
+    .select({ id: generatedImages.id })
+    .from(generatedImages)
+    .where(eq(generatedImages.projectId, projectId))
+    .orderBy(desc(generatedImages.id))
+    .limit(11)
+    .all()
+    .map((r) => ({ id: r.id, name: `image #${r.id}` }))
+  throw unknownRef('image id (of this project)', imageId, list)
+}
 
 /** Styles by id or name → ids (errors list valid styles). */
 export function resolveStyles(refs: Array<unknown>): Array<number> {
@@ -165,6 +189,12 @@ function projectPlan(
         const upd: Parameters<typeof projectWrites.updateProject>[0] = { id }
         for (const k of ['name', 'generalPrompt', 'negativePrompt'] as const)
           if (k in after) upd[k] = String(after[k] ?? '')
+        if ('description' in after)
+          upd.description = (after.description ?? null) as unknown as string
+        if ('thumbnailImageId' in after)
+          upd.thumbnailImageId = (after.thumbnailImageId ?? null) as
+            | number
+            | null
         const params = Object.fromEntries(
           keys
             .filter((k) => k.startsWith('parameters.'))
@@ -207,11 +237,17 @@ function projectPlan(
 const updateProject = defineWriteTool({
   name: 'update_project',
   description:
-    "Change a project's name, general prompt and/or negative prompt. Pass only the fields to change; the text REPLACES the current value (read it first with get_project when editing part of a prompt). Prompts use NAI syntax (Danbooru tags, `1.2::tag::` weights, `@{slot:name}` placeholders, `@{bundle:name}` references).",
+    "Change a project's name, description, thumbnail, general prompt and/or negative prompt. Pass only the fields to change; the text REPLACES the current value (read it first with get_project when editing part of a prompt). Prompts use NAI syntax (Danbooru tags, `1.2::tag::` weights, `@{slot:name}` placeholders, `@{bundle:name}` references). thumbnailImageId = one of the project's gallery images shown as its cover (null = automatic: the newest image).",
   parameters: schema(
     {
       projectId: S.int('Project id'),
       name: S.str('New project name'),
+      description: S.str('Project description ("" clears it)'),
+      thumbnailImageId: {
+        type: ['integer', 'null'],
+        description:
+          'Cover image: a gallery image id of this project; null = automatic',
+      },
       generalPrompt: S.str('Full new general (positive) prompt'),
       negativePrompt: S.str('Full new negative prompt'),
     },
@@ -229,9 +265,18 @@ const updateProject = defineWriteTool({
       const v = optText(o, k)
       if (v !== undefined) next[k] = v
     }
+    const description = optText(o, 'description')
+    if (description !== undefined)
+      next.description = description === '' ? null : description
+    if (o.thumbnailImageId !== undefined) {
+      const img =
+        o.thumbnailImageId === null ? null : reqInt(o, 'thumbnailImageId')
+      if (img !== null) projectImageOrThrow(id, img)
+      next.thumbnailImageId = img
+    }
     if (Object.keys(next).length === 0)
       throw new ToolError(
-        'Nothing to change: pass name, generalPrompt or negativePrompt',
+        'Nothing to change: pass name, description, thumbnailImageId, generalPrompt or negativePrompt',
       )
     return Promise.resolve(projectPlan(l, id, next, ''))
   },

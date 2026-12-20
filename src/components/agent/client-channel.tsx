@@ -24,7 +24,10 @@ import {
 } from './screen-reporter'
 import type { ClientAction } from '@/lib/agent/client-actions'
 import type { ChangedTarget, JsonValue } from '@/lib/agent/types'
-import { recordAgentChange } from '@/lib/agent/agent-change-log'
+import {
+  AGENT_CHANGED_EVENT,
+  recordAgentChange,
+} from '@/lib/agent/agent-change-log'
 import {
   LOCAL_STATE_EVENT,
   actionStorageKey,
@@ -118,6 +121,9 @@ export function ClientChannel() {
       }
       // before the refetch: its new values must find the change recorded
       recordAgentChange(targets)
+      window.dispatchEvent(
+        new CustomEvent(AGENT_CHANGED_EVENT, { detail: { targets } }),
+      )
       const inv = invalidationFor(targets)
       if (inv.router) void router.invalidate()
       for (const k of inv.queryKeys) void qc.invalidateQueries({ queryKey: k })

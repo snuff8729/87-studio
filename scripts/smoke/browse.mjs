@@ -1110,12 +1110,12 @@ async function settingsPage(w, h, tag) {
   )
   const control = desktop ? nav : chips
   check(
-    (await control.locator('button').count()) === 8,
-    `settings ${tag}: 8 sections in the nav (ComfyUI added)`,
+    (await control.locator('button').count()) === 9,
+    `settings ${tag}: 9 sections in the nav (ComfyUI, Agent added)`,
   )
   check(
-    (await page.locator('section[id^="settings-"]').count()) === 8,
-    `settings ${tag}: 8 section cards`,
+    (await page.locator('section[id^="settings-"]').count()) === 9,
+    `settings ${tag}: 9 section cards`,
   )
   if (!desktop) {
     const top = await chips.evaluate((el) => el.getBoundingClientRect().top)

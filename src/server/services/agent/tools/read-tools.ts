@@ -25,6 +25,7 @@ import {
   synthesizePrompts,
 } from '../../prompt'
 import { getDanbooruDb, searchTagsFor } from '../../tag-index'
+import { bundleTagNames } from '../undo/library-text-adapters'
 import { queryTool } from './query-tool'
 import { ToolError } from './types'
 import type { LibraryAxis, LibraryData } from '../../parts'
@@ -364,6 +365,7 @@ const getProject: AgentTool = {
       id: p.id,
       name: p.name,
       description: p.description ?? undefined,
+      thumbnailImageId: p.thumbnailImageId ?? undefined,
       generalPrompt: p.generalPrompt ?? '',
       negativePrompt: p.negativePrompt ?? '',
       parameters: params,
@@ -462,6 +464,7 @@ const getScene: AgentTool = {
       projectLorasOff: JSON.parse(s.scene.loraOff || '[]') as Array<string>,
       style: sceneStyle ? styleChoiceOut(sceneStyle) : 'follows project',
       imageCount,
+      thumbnailImageId: s.scene.thumbnailImageId ?? undefined,
       characters: chars.map((c) => {
         const o = overrides.find((x) => x.characterId === c.id)
         return {
@@ -829,7 +832,7 @@ const getBundle: AgentTool = {
   name: 'get_bundle',
   grade: 'read',
   description:
-    'Read a prompt bundle by name (the name used in @{bundle:name}): kind (text = fixed snippet, wildcard = one option per line), content, wildcard mode and description.',
+    'Read a prompt bundle by name (the name used in @{bundle:name}): kind (text = fixed snippet, wildcard = one option per line), content, wildcard mode, description, tags and thumbnail image id.',
   parameters: schema({ name: { type: 'string', description: 'Bundle name' } }, [
     'name',
   ]),
@@ -858,6 +861,8 @@ const getBundle: AgentTool = {
       description: b.description ?? undefined,
       content: b.content,
       ...(b.kind === 'wildcard' && { wildcardMode: b.wildcardMode }),
+      tags: bundleTagNames(b.id),
+      thumbnailImageId: b.thumbnailImageId ?? undefined,
     }
     return result(data, kv(data))
   },
@@ -902,6 +907,7 @@ const getStyle: AgentTool = {
       negative: s.negative,
       settings: parseStyleParams(s.params),
       loras: parseLoras(s.loras),
+      thumbnailImageId: s.thumbnailImageId ?? undefined,
     }
     return result(data, kv(data))
   },

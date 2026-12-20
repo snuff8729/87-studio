@@ -161,6 +161,9 @@ export const PLAN_KINDS = [
   'quick',
   'reserve',
   'lora',
+  'reference',
+  'bookmark',
+  'tournament',
 ] as const
 export type PlanKind = (typeof PLAN_KINDS)[number]
 
@@ -204,6 +207,16 @@ export type TargetType =
   | 'axis'
   | 'area'
   | 'lora'
+  /** Project scene pack */
+  | 'pack'
+  /** Reference image (vibe / precise) */
+  | 'reference'
+  /** Tag bookmark */
+  | 'bookmark'
+  /** One image of a tag bookmark */
+  | 'bookmark-image'
+  /** One tournament match */
+  | 'match'
 
 /** A target of a `changed` broadcast: open tabs refresh the matching data. */
 export interface ChangedTarget {

@@ -1,8 +1,9 @@
 import { createServerFn } from '@tanstack/react-start'
-import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '../db'
 import { generatedImages, tournamentMatches } from '../db/schema'
 import { createLogger } from '../services/logger'
+import * as tournamentWrites from '../services/writes/tournament'
 
 const log = createLogger('fn.tournament')
 
@@ -142,144 +143,15 @@ export const recordMatch = createServerFn({ method: 'POST' })
     }) => input,
   )
   .handler(async ({ data }) => {
-    const { projectSceneId, image1Id, image2Id, result } = data
-
-    db.insert(tournamentMatches)
-      .values({ projectSceneId, image1Id, image2Id, result })
-      .run()
-
-    // Update W/L counts
-    if (result === 'left') {
-      db.update(generatedImages)
-        .set({ tournamentWins: sql`${generatedImages.tournamentWins} + 1` })
-        .where(eq(generatedImages.id, image1Id))
-        .run()
-      db.update(generatedImages)
-        .set({ tournamentLosses: sql`${generatedImages.tournamentLosses} + 1` })
-        .where(eq(generatedImages.id, image2Id))
-        .run()
-    } else if (result === 'right') {
-      db.update(generatedImages)
-        .set({ tournamentLosses: sql`${generatedImages.tournamentLosses} + 1` })
-        .where(eq(generatedImages.id, image1Id))
-        .run()
-      db.update(generatedImages)
-        .set({ tournamentWins: sql`${generatedImages.tournamentWins} + 1` })
-        .where(eq(generatedImages.id, image2Id))
-        .run()
-    } else if (result === 'both_win') {
-      db.update(generatedImages)
-        .set({ tournamentWins: sql`${generatedImages.tournamentWins} + 1` })
-        .where(eq(generatedImages.id, image1Id))
-        .run()
-      db.update(generatedImages)
-        .set({ tournamentWins: sql`${generatedImages.tournamentWins} + 1` })
-        .where(eq(generatedImages.id, image2Id))
-        .run()
-    } else {
-      // both_lose
-      db.update(generatedImages)
-        .set({ tournamentLosses: sql`${generatedImages.tournamentLosses} + 1` })
-        .where(eq(generatedImages.id, image1Id))
-        .run()
-      db.update(generatedImages)
-        .set({ tournamentLosses: sql`${generatedImages.tournamentLosses} + 1` })
-        .where(eq(generatedImages.id, image2Id))
-        .run()
-    }
-
-    log.info('recordMatch', 'Tournament match recorded', {
-      projectSceneId,
-      image1Id,
-      image2Id,
-      result,
-    })
-
+    await tournamentWrites.recordMatch(data)
     return { ok: true }
   })
 
 export const undoLastMatch = createServerFn({ method: 'POST' })
   .inputValidator((projectSceneId: number) => projectSceneId)
-  .handler(async ({ data: projectSceneId }) => {
-    const last = db
-      .select()
-      .from(tournamentMatches)
-      .where(eq(tournamentMatches.projectSceneId, projectSceneId))
-      .orderBy(desc(tournamentMatches.id))
-      .limit(1)
-      .get()
-
-    if (!last) return { undone: null }
-
-    const { image1Id, image2Id, result } = last
-
-    // Reverse W/L
-    if (result === 'left') {
-      db.update(generatedImages)
-        .set({
-          tournamentWins: sql`max(0, ${generatedImages.tournamentWins} - 1)`,
-        })
-        .where(eq(generatedImages.id, image1Id))
-        .run()
-      db.update(generatedImages)
-        .set({
-          tournamentLosses: sql`max(0, ${generatedImages.tournamentLosses} - 1)`,
-        })
-        .where(eq(generatedImages.id, image2Id))
-        .run()
-    } else if (result === 'right') {
-      db.update(generatedImages)
-        .set({
-          tournamentLosses: sql`max(0, ${generatedImages.tournamentLosses} - 1)`,
-        })
-        .where(eq(generatedImages.id, image1Id))
-        .run()
-      db.update(generatedImages)
-        .set({
-          tournamentWins: sql`max(0, ${generatedImages.tournamentWins} - 1)`,
-        })
-        .where(eq(generatedImages.id, image2Id))
-        .run()
-    } else if (result === 'both_win') {
-      db.update(generatedImages)
-        .set({
-          tournamentWins: sql`max(0, ${generatedImages.tournamentWins} - 1)`,
-        })
-        .where(eq(generatedImages.id, image1Id))
-        .run()
-      db.update(generatedImages)
-        .set({
-          tournamentWins: sql`max(0, ${generatedImages.tournamentWins} - 1)`,
-        })
-        .where(eq(generatedImages.id, image2Id))
-        .run()
-    } else if (result === 'both_lose') {
-      db.update(generatedImages)
-        .set({
-          tournamentLosses: sql`max(0, ${generatedImages.tournamentLosses} - 1)`,
-        })
-        .where(eq(generatedImages.id, image1Id))
-        .run()
-      db.update(generatedImages)
-        .set({
-          tournamentLosses: sql`max(0, ${generatedImages.tournamentLosses} - 1)`,
-        })
-        .where(eq(generatedImages.id, image2Id))
-        .run()
-    }
-
-    db.delete(tournamentMatches).where(eq(tournamentMatches.id, last.id)).run()
-
-    log.info('undoMatch', 'Tournament match undone', {
-      projectSceneId,
-      matchId: last.id,
-      image1Id,
-      image2Id,
-      result,
-    })
-
-    return { undone: last }
-  })
+  .handler(async ({ data: projectSceneId }) =>
+    tournamentWrites.undoLastMatch(projectSceneId),
+  )
 
 export const resetTournament = createServerFn({ method: 'POST' })
   .inputValidator((projectSceneId: number) => projectSceneId)

@@ -330,6 +330,21 @@ export async function addProjectScene(data: {
   })
 }
 
+/** Generic scene update (name / placeholders JSON / thumbnail; null = automatic). */
+export async function updateProjectScene(data: {
+  id: number
+  name?: string
+  placeholders?: string
+  thumbnailImageId?: number | null
+}) {
+  const { id, ...updates } = data
+  db.update(projectScenes)
+    .set({ ...updates, updatedAt: new Date().toISOString() })
+    .where(eq(projectScenes.id, id))
+    .run()
+  return { success: true }
+}
+
 export async function renameProjectScene(data: { id: number; name: string }) {
   db.update(projectScenes)
     .set({ name: data.name, updatedAt: new Date().toISOString() })

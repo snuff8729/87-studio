@@ -23,6 +23,7 @@ import { Separator } from '@/components/ui/separator'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { PromptTagImages } from '@/components/tag-gallery/prompt-tag-images'
 import { useTranslation } from '@/lib/i18n'
+import { useAgentChanged } from '@/components/agent/use-agent-changed'
 import { fineLabel } from '@/lib/tag-categories'
 import { useTagSearch } from '@/components/tag-search/tag-search-provider'
 import {
@@ -146,6 +147,12 @@ export function TagGalleryContent({
     refreshList()
     refreshTags()
   }, [refreshList, refreshTags])
+
+  // The agent changed a bookmark: reload (the detail follows `bookmarks`)
+  useAgentChanged(['bookmark', 'bookmark-image'], () => {
+    refreshList()
+    refreshTags()
+  })
 
   useEffect(() => {
     onCountChange?.(bookmarks.length)
@@ -509,6 +516,7 @@ export function TagGalleryContent({
                   key={bm.id}
                   onClick={() => onSelectTag(bm.name)}
                   data-list-row
+                  data-bookmark-row={bm.name}
                   data-active={isActive || undefined}
                   className={`flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left transition-colors ${
                     isActive ? 'bg-primary/15' : 'hover:bg-accent'

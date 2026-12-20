@@ -62,6 +62,8 @@ export function projectSnapshot(id: number): Snap | null {
   if (!p) return null
   return {
     name: p.name,
+    description: p.description ?? null,
+    thumbnailImageId: p.thumbnailImageId ?? null,
     generalPrompt: p.generalPrompt ?? '',
     negativePrompt: p.negativePrompt ?? '',
     ...flat('parameters', parseObj(p.parameters)),
@@ -73,6 +75,10 @@ export async function restoreProject(id: number, before: Obj): Promise<void> {
   if (!p) throw new Error('Project not found')
   const upd: Parameters<typeof projectWrites.updateProject>[0] = { id }
   if ('name' in before) upd.name = String(before.name ?? '')
+  if ('description' in before)
+    upd.description = (before.description ?? null) as unknown as string
+  if ('thumbnailImageId' in before)
+    upd.thumbnailImageId = (before.thumbnailImageId ?? null) as number | null
   if ('generalPrompt' in before)
     upd.generalPrompt = String(before.generalPrompt ?? '')
   if ('negativePrompt' in before)
@@ -389,12 +395,22 @@ export function sceneInfo(id: number) {
     .get()
 }
 
+/** Scene snapshot without its order (a create record must not depend on the neighbours). */
+export function sceneCreateSnapshot(id: number): Snap | null {
+  const snap = sceneSnapshot(id)
+  if (!snap) return null
+  const { index: _index, ...rest } = snap
+  return rest
+}
+
 export function sceneSnapshot(id: number): Snap | null {
   const s = sceneRow(id)
   if (!s) return null
   return {
     name: s.name,
     packId: s.projectScenePackId,
+    index: sceneIndex(id),
+    thumbnailImageId: s.thumbnailImageId ?? null,
     ...flat('placeholders', parseObj(s.placeholders)),
     ...flat('axisValues', parseAxisValues(s.axisValues)),
     style: toJson(parseSceneStyle(s.style)),
@@ -416,7 +432,11 @@ export function sceneIndex(id: number): number {
     .findIndex((r) => r.id === id)
 }
 
-async function moveToIndex(projectId: number, id: number, index: number) {
+export async function moveToIndex(
+  projectId: number,
+  id: number,
+  index: number,
+) {
   for (let guard = 0; guard < 500; guard++) {
     const cur = sceneIndex(id)
     if (cur < 0 || cur === index) return
@@ -447,6 +467,11 @@ async function restoreScene(id: number, b: Obj): Promise<void> {
       await sceneWrites.renameProjectScene({ id, name: b.name })
   }
   if (typeof b.index === 'number') await moveToIndex(projectId, id, b.index)
+  if ('thumbnailImageId' in b)
+    await sceneWrites.updateProjectScene({
+      id,
+      thumbnailImageId: (b.thumbnailImageId ?? null) as number | null,
+    })
   const ph = unflat('placeholders', b)
   if (ph) {
     const cur = parseObj(sceneRow(id)?.placeholders)
@@ -510,7 +535,7 @@ export function sceneFull(id: number): Snap | null {
   }) as Snap
 }
 
-async function recreateScene(before: Obj): Promise<string> {
+export async function recreateScene(before: Obj): Promise<string> {
   const { row, projectId, index, overrides } = before as unknown as {
     row: SceneRow
     projectId: number
@@ -613,6 +638,8 @@ export function sceneInUse(id: number, after?: Json | null): string | null {
   const added = Object.entries(now).some(
     ([k, v]) =>
       !k.startsWith('#') &&
+      // the order follows other scenes; not a value of this one
+      k !== 'index' &&
       !empty(v) &&
       (!(k in created) ||
         // LoRAs set since creation (a created scene's are recorded empty)

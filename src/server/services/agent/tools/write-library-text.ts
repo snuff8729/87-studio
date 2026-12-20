@@ -13,6 +13,7 @@ import {
   bundleRow,
   bundleSnapshot,
   bundleTagNames,
+  imageExists,
   styleImageCount,
   styleRow,
   styleSnapshot,
@@ -92,6 +93,27 @@ function assertFreeBundleName(name: string, exceptId?: number) {
 const bundleHref = (name: string) =>
   `/bundles?bundle=${encodeURIComponent(name)}`
 
+/** Normalized tag list (trim + lowercase, unique, sorted like the snapshot). */
+function tagsArg(o: Obj): Array<string> | undefined {
+  const list = strList(o, 'tags')
+  if (!list) return undefined
+  return [
+    ...new Set(list.map((t) => t.trim().toLowerCase()).filter(Boolean)),
+  ].sort()
+}
+
+/** `thumbnailImageId`: an existing gallery image id, null = none / automatic. */
+function thumbArg(o: Obj): number | null | undefined {
+  if (o.thumbnailImageId === undefined) return undefined
+  if (o.thumbnailImageId === null) return null
+  const id = Number(o.thumbnailImageId)
+  if (!Number.isInteger(id) || !imageExists(id))
+    throw new ToolError(
+      `Unknown gallery image id ${JSON.stringify(o.thumbnailImageId)} (use view_images or query to find one)`,
+    )
+  return id
+}
+
 function modeArg(v: unknown): WildcardMode | undefined {
   if (v === undefined || v === null) return undefined
   if (v !== 'random' && v !== 'sequential')
@@ -102,13 +124,15 @@ function modeArg(v: unknown): WildcardMode | undefined {
 const createBundle = defineWriteTool({
   name: 'create_bundle',
   description:
-    'Create a prompt bundle: a reusable prompt snippet referenced as `@{bundle:name}` in any prompt. kind "text" (default) is inserted as is; kind "wildcard" = one option per non-empty line, one picked per image (wildcardMode random | sequential). Bundle names are unique.',
+    'Create a prompt bundle: a reusable prompt snippet referenced as `@{bundle:name}` in any prompt. kind "text" (default) is inserted as is; kind "wildcard" = one option per non-empty line, one picked per image (wildcardMode random | sequential). Bundle names are unique. Optional description and tags (classification labels on the bundles page).',
   parameters: schema(
     {
       name: S.str('Bundle name (used in @{bundle:name})'),
       content: S.str('Bundle text (wildcard: one option per line)'),
       kind: { type: 'string', enum: ['text', 'wildcard'] },
       wildcardMode: { type: 'string', enum: ['random', 'sequential'] },
+      description: S.str('Short description'),
+      tags: S.strs('Bundle tags (lowercase labels)'),
     },
     ['name'],
   ),
@@ -123,6 +147,8 @@ const createBundle = defineWriteTool({
     if (kind !== 'text' && kind !== 'wildcard')
       throw new ToolError('"kind" must be "text" or "wildcard"')
     const wildcardMode = modeArg(o.wildcardMode)
+    const description = optText(o, 'description')
+    const tags = tagsArg(o)
     const target = kindLabel(l, 'bundle', name)
     return Promise.resolve({
       display: {
@@ -131,7 +157,16 @@ const createBundle = defineWriteTool({
         summary: kind,
         href: bundleHref(name),
       },
-      entries: diffEntries(l, {}, { content, kind }),
+      entries: diffEntries(
+        l,
+        {},
+        {
+          content,
+          kind,
+          ...(description && { description }),
+          ...(tags?.length && { tags }),
+        },
+      ),
       run: async () => {
         let row
         try {
@@ -140,7 +175,13 @@ const createBundle = defineWriteTool({
             content,
             kind,
             ...(wildcardMode && { wildcardMode }),
+            ...(description && { description }),
           })
+          if (tags?.length)
+            await bundleWrites.setBundleTags({
+              bundleId: row.id,
+              tagNames: tags,
+            })
         } catch (e) {
           throw writeError(e)
         }
@@ -166,13 +207,20 @@ const createBundle = defineWriteTool({
 const updateBundle = defineWriteTool({
   name: 'update_bundle',
   description:
-    'Change a prompt bundle (find it by "id" or "name"): newName, content (REPLACES the text), wildcardMode. Renaming does not update `@{bundle:…}` references in prompts.',
+    'Change a prompt bundle (find it by "id" or "name"): newName, description, content (REPLACES the text), kind ("text" ↔ "wildcard": a wildcard picks one line per image), wildcardMode, tags (REPLACES the tag list), thumbnailImageId (a gallery image id; null = none). Renaming does not update `@{bundle:…}` references in prompts.',
   parameters: schema({
     id: S.int('Bundle id'),
     name: S.str('Bundle name (to find it)'),
     newName: S.str('New name'),
+    description: S.str('Description ("" clears it)'),
     content: S.str('Full new content'),
+    kind: { type: 'string', enum: ['text', 'wildcard'] },
     wildcardMode: { type: 'string', enum: ['random', 'sequential'] },
+    tags: S.strs('Full new tag list'),
+    thumbnailImageId: {
+      type: ['integer', 'null'],
+      description: 'Gallery image id shown as the thumbnail; null = none',
+    },
   }),
   grade: 'write',
   planKind: 'bundle',
@@ -189,9 +237,21 @@ const updateBundle = defineWriteTool({
     if (content !== undefined) next.content = content
     const mode = modeArg(o.wildcardMode)
     if (mode) next.wildcardMode = mode
+    const description = optText(o, 'description')
+    if (description !== undefined)
+      next.description = description === '' ? null : description
+    if (o.kind !== undefined) {
+      if (o.kind !== 'text' && o.kind !== 'wildcard')
+        throw new ToolError('"kind" must be "text" or "wildcard"')
+      next.kind = o.kind
+    }
+    const tags = tagsArg(o)
+    if (tags) next.tags = tags
+    const thumb = thumbArg(o)
+    if (thumb !== undefined) next.thumbnailImageId = thumb
     if (Object.keys(next).length === 0)
       throw new ToolError(
-        'Nothing to change: pass newName, content or wildcardMode',
+        'Nothing to change: pass newName, description, content, kind, wildcardMode, tags or thumbnailImageId',
       )
     const cur = bundleSnapshot(b.id) ?? {}
     const keys = changedKeys(pick(cur, Object.keys(next)), next)
@@ -216,7 +276,23 @@ const updateBundle = defineWriteTool({
             ...('wildcardMode' in after && {
               wildcardMode: after.wildcardMode as WildcardMode,
             }),
+            ...('description' in after && {
+              description: (after.description ?? null) as unknown as string,
+            }),
+            ...('kind' in after && {
+              kind: after.kind as 'text' | 'wildcard',
+            }),
           })
+          if ('tags' in after)
+            await bundleWrites.setBundleTags({
+              bundleId: b.id,
+              tagNames: (after.tags ?? []) as Array<string>,
+            })
+          if ('thumbnailImageId' in after)
+            await bundleWrites.setBundleThumbnail({
+              bundleId: b.id,
+              imageId: (after.thumbnailImageId ?? null) as number | null,
+            })
         }
         return {
           llm: { ok: true, bundleId: b.id, changed: keys },
@@ -522,7 +598,7 @@ const createStyle = defineWriteTool({
 const updateStyle = defineWriteTool({
   name: 'update_style',
   description:
-    'Change a style (find it by "id" or "name"): newName, engine (switching clears the other engine\'s sampler/scheduler and, to "nai", the LoRAs), prompt / negative (REPLACE the text), params {set, unset} (merged into the settings; only keys of the style\'s engine), loras (replaces the list; ComfyUI styles only).',
+    'Change a style (find it by "id" or "name"): newName, engine (switching clears the other engine\'s sampler/scheduler and, to "nai", the LoRAs), prompt / negative (REPLACE the text), params {set, unset} (merged into the settings; only keys of the style\'s engine), loras (replaces the list; ComfyUI styles only), thumbnailImageId (a gallery image id; null = automatic).',
   parameters: schema({
     id: S.int('Style id'),
     name: S.str('Style name (to find it)'),
@@ -542,6 +618,11 @@ const updateStyle = defineWriteTool({
       },
     },
     loras: LORAS_SCHEMA,
+    thumbnailImageId: {
+      type: ['integer', 'null'],
+      description:
+        'Gallery image id shown as the thumbnail; null = automatic (uploaded preview / icon)',
+    },
   }),
   grade: 'write',
   planKind: 'style',
@@ -586,6 +667,8 @@ const updateStyle = defineWriteTool({
         )
       next.loras = toJson(loras)
     }
+    const thumb = thumbArg(o)
+    if (thumb !== undefined) next.thumbnailImageId = thumb
     if (Object.keys(next).length === 0) throw new ToolError('Nothing to change')
     const cur = styleSnapshot(s.id) ?? {}
     const keys = changedKeys(pick(cur, Object.keys(next)), next)
@@ -624,6 +707,11 @@ const updateStyle = defineWriteTool({
             ...('negative' in after && { negative: String(after.negative) }),
             ...(paramsTouched && { params: params }),
             ...('loras' in after && { loras: lorasArg(after.loras) ?? [] }),
+            ...('thumbnailImageId' in after && {
+              thumbnailImageId: (after.thumbnailImageId ?? null) as
+                | number
+                | null,
+            }),
           })
         }
         return {

@@ -21,6 +21,7 @@ import {
   overrideId,
   overrideSnapshot,
   reserveTargetId,
+  sceneCreateSnapshot,
   sceneFull,
   sceneImageCount,
   sceneIndex,
@@ -250,7 +251,7 @@ const addScene = defineWriteTool({
               // `#overrides`: what a copied scene came with (undo keeps
               // values the user enters later — sceneInUse)
               after: {
-                ...sceneSnapshot(scene.id),
+                ...sceneCreateSnapshot(scene.id),
                 '#overrides': sceneOverridesDigest(scene.id),
               },
               undoable: true,

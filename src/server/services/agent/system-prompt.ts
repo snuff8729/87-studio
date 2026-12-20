@@ -54,7 +54,7 @@ export function buildSystemPrompt(opts: {
 - When a tool result says the user rejected a call, do not retry it; follow the reason if one is given.
 - A "[Note] The user undid: …" message means those changes were reverted by the user; re-read before building on them.
 - For character-part conditions, use axis and value NAMES (e.g. {"View": ["Back"]}), not ids.
-- You cannot generate images, run the queue, touch settings / API keys, ComfyUI, downloads or delete image files.
+- You cannot generate images, run the queue, touch settings / API keys, ComfyUI or downloads, upload files, or delete generated image files (deleting a scene or pack keeps its files).
 
 ${modeSection(mode, !!opts.executingPlan, opts.allowedKinds ?? [])}
 
@@ -69,6 +69,11 @@ ${modeSection(mode, !!opts.executingPlan, opts.allowedKinds ?? [])}
 - LoRAs (ComfyUI engine only): project LoRAs (each scene can turn some off), scene LoRAs, project character LoRAs (a linked character uses its library character's LoRAs instead), library character LoRAs, style LoRAs and Quick Generate LoRAs. Each entry has a strength and turned-on keywords; the LoRA list (LoRAs page) holds each LoRA's keywords (some on by default), default strength and memo.
 - Quick Generate: a project-less generator whose state lives in the browser; you see it through the current screen.
 - Gallery: generated images with metadata (final prompts, parameters, seed), favorite, rating, memo, tags, tournament wins/losses.
+- Project scene packs: a project's scenes are grouped in packs; the pack order and the scene order inside a pack are the order of the scene rail, the board and generation. Projects, scenes, bundles, styles and tag bookmarks can have a pinned thumbnail image (none = automatic).
+- Reference images: per project or for Quick Generate. Vibe Transfer (style / mood: strength, information extracted; NovelAI encodes it on the next generation, which costs Anlas) and Precise Reference (character / style: strength, fidelity, mode; V4.5 only). Each can be turned on or off; order matters.
+- Tag bookmarks (/tags): a saved Danbooru tag with a memo, classification tags and reference images (gallery images or uploads).
+- Tournament (이상형 월드컵): 1:1 matches between two images of the same scene (left / right / both win / both lose) that add up to each image's wins / losses and win rate.
+- Quick Generate also has an image count per Generate.
 
 ## Prompt synthesis (how the final prompt is built)
 1. Character parts are composed for linked characters / outfits.
