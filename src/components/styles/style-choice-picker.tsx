@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Add01Icon,
+  Alert02Icon,
   ArrowUpRight01Icon,
   Cancel01Icon,
 } from '@hugeicons/core-free-icons'
@@ -10,7 +11,8 @@ import { StyleThumb } from './style-thumb'
 import { useStyles } from './use-styles'
 import type { StyleListItem } from './use-styles'
 import type { StyleChoice, StyleChoiceMode, StylePick } from '@/lib/styles'
-import { NO_STYLE } from '@/lib/styles'
+import type { StyleEngine } from '@/lib/style-bundles'
+import { NO_STYLE, otherEngineIds, stylesForEngine } from '@/lib/styles'
 import { Segmented } from '@/components/common/segmented'
 import { Button } from '@/components/ui/button'
 import {
@@ -40,6 +42,11 @@ import {
 import { useTranslation } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
+const ENGINE_LABEL: Record<StyleEngine, string> = {
+  nai: 'NovelAI',
+  comfyui: 'ComfyUI',
+}
+
 /** Row subtitle: settings summary · LoRA count. */
 export function useStyleRowSummary() {
   const { t } = useTranslation()
@@ -66,21 +73,34 @@ export type StyleChoiceChange = { explicit: boolean }
  * Style choice: 없음 / 하나 / 여러 개. Single = Select (thumbnail · name ·
  * summary) + ↗ open the style; multi = chips in add order + ＋ search, and
  * 랜덤 / 순서대로. A mode without a style yet is kept locally (stored as none)
- * until the value changes from outside.
+ * until the value changes from outside. Only styles of `engine` are offered;
+ * a chosen style of the other engine stays (muted, "다른 엔진용 — 적용 안
+ * 됨") and is skipped when generating.
  */
 export function StyleChoicePicker({
   value,
   onChange,
+  engine,
   className,
 }: {
   value: StyleChoice
   onChange: (next: StyleChoice, change: StyleChoiceChange) => void
+  /** The engine the choice is used with (project / Quick Params) */
+  engine: StyleEngine
   className?: string
 }) {
   const { t } = useTranslation()
   const { data: list, isLoading } = useStyles()
-  const styles = list ?? []
-  const byId = new Map(styles.map((s) => [s.id, s]))
+  const allStyles = list ?? []
+  const byId = new Map(allStyles.map((s) => [s.id, s]))
+  const styles = stylesForEngine(allStyles, engine)
+  const otherIds = new Set(
+    otherEngineIds(value, (id) => byId.get(id)?.engine, engine),
+  )
+  const otherHint = (id: number) =>
+    t('styleChoice.otherEngineHint', {
+      engine: ENGINE_LABEL[byId.get(id)?.engine ?? 'nai'],
+    })
   const rowSummary = useStyleRowSummary()
 
   // "하나"/"여러 개" with nothing picked yet: shown locally, stored as none
@@ -133,9 +153,14 @@ export function StyleChoicePicker({
   // a deleted style (generation treats it as none) once the list is loaded
   const singleDeleted =
     mode === 'single' && singleId != null && !isLoading && !byId.has(singleId)
+  // chosen, but made for the other engine (kept, not applied)
+  const singleOther =
+    mode === 'single' && singleId != null && otherIds.has(singleId)
 
   const [addOpen, setAddOpen] = useState(false)
-  const noStyles = !isLoading && styles.length === 0
+  // nothing to offer for this engine (a chosen other-engine style still shows)
+  const noStyles =
+    !isLoading && styles.length === 0 && ids.every((id) => !otherIds.has(id))
 
   return (
     <div className={cn('space-y-2', className)} data-style-choice={mode}>
@@ -156,7 +181,9 @@ export function StyleChoicePicker({
           className="rounded-md border border-dashed px-3 py-2.5 text-xs text-muted-foreground"
           data-style-empty
         >
-          {t('styleChoice.empty')}{' '}
+          {allStyles.length > 0
+            ? t('styleChoice.noneForEngine', { engine: ENGINE_LABEL[engine] })
+            : t('styleChoice.empty')}{' '}
           <Link
             to="/styles"
             search={{ style: undefined, imageDetail: undefined }}
@@ -176,10 +203,11 @@ export function StyleChoicePicker({
             <SelectTrigger
               className={cn(
                 'h-10 min-w-0 flex-1 text-sm',
-                singleDeleted && 'text-muted-foreground',
+                (singleDeleted || singleOther) && 'text-muted-foreground',
               )}
               data-style-select
               data-style-deleted={singleDeleted ? singleId : undefined}
+              data-style-other-engine={singleOther ? singleId : undefined}
             >
               <SelectValue placeholder={t('styleChoice.choose')} />
             </SelectTrigger>
@@ -194,6 +222,28 @@ export function StyleChoicePicker({
                     <StyleThumb url={null} className="size-7 opacity-60" />
                     <span className="truncate text-sm">
                       {t('styleChoice.deleted')}
+                    </span>
+                  </span>
+                </SelectItem>
+              )}
+              {singleOther && (
+                <SelectItem
+                  value={String(singleId)}
+                  disabled
+                  className="hidden"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <StyleThumb
+                      url={byId.get(singleId)?.thumbUrl}
+                      className="size-7 opacity-60"
+                    />
+                    <span className="min-w-0 text-left">
+                      <span className="block truncate text-sm">
+                        {byId.get(singleId)?.name}
+                      </span>
+                      <span className="block truncate text-[11px] text-amber-400">
+                        {t('styleChoice.otherEngine')}
+                      </span>
                     </span>
                   </span>
                 </SelectItem>
@@ -241,24 +291,53 @@ export function StyleChoicePicker({
         </div>
       )}
 
+      {singleOther && (
+        <p
+          className="flex items-start gap-1.5 text-xs text-amber-400"
+          data-style-other-engine-note
+        >
+          <HugeiconsIcon
+            icon={Alert02Icon}
+            className="mt-0.5 size-3.5 shrink-0"
+          />
+          <span>
+            {t('styleChoice.otherEngine')} · {otherHint(singleId)}
+          </span>
+        </p>
+      )}
+
       {mode === 'multi' && !noStyles && (
         <>
           <div className="flex flex-wrap items-center gap-1.5">
             {ids.map((id) => {
               const s = byId.get(id)
+              const other = otherIds.has(id)
               return (
                 <span
                   key={id}
                   data-style-chip={id}
+                  data-style-other-engine={other ? id : undefined}
+                  title={other ? otherHint(id) : s?.name}
                   className={cn(
-                    'inline-flex h-7 max-w-full items-center gap-1 rounded-md border border-primary/30 bg-primary/10 pr-0.5 pl-1 text-xs',
+                    'inline-flex h-7 max-w-full items-center gap-1 rounded-md border pr-0.5 pl-1 text-xs',
+                    other
+                      ? 'border-dashed border-amber-400/50 bg-transparent text-muted-foreground'
+                      : 'border-primary/30 bg-primary/10',
                     !s && 'opacity-60',
                   )}
                 >
-                  <StyleThumb url={s?.thumbUrl} className="size-5 rounded" />
-                  <span className="max-w-36 truncate" title={s?.name}>
+                  <StyleThumb
+                    url={s?.thumbUrl}
+                    className={cn('size-5 rounded', other && 'opacity-50')}
+                  />
+                  <span className="max-w-36 truncate">
                     {s?.name ?? t('styleChoice.deleted')}
                   </span>
+                  {other && (
+                    <span className="shrink-0 text-[10px] text-amber-400">
+                      {t('styleChoice.otherEngine')}
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() =>

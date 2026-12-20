@@ -1741,6 +1741,7 @@ if (ONLY === '' || ONLY === 'write') {
     await fake('/__control', {
       vars: {
         styleName,
+        styleEngine: 'nai',
         stylePrompt: 'masterpiece, watercolor',
         styleNegative: pr.negative_prompt,
         styleParams,
@@ -1776,10 +1777,11 @@ if (ONLY === '' || ONLY === 'write') {
     const st = q1(`select * from styles where name = ?`, styleName)
     check(
       st &&
+        st.engine === 'nai' &&
         st.negative === pr.negative_prompt &&
         JSON.stringify(JSON.parse(st.params || '{}')) ===
           JSON.stringify(styleParams),
-      'P6 DB: style has the project negative and params',
+      'P6 DB: NovelAI style with the project negative and params',
     )
     const choice = JSON.parse(proj().parameters || '{}').style
     check(
@@ -2065,7 +2067,10 @@ if (ONLY === '' || ONLY === 'write') {
     /** Types in bursts with pauses past the 800 ms autosave; returns the text. */
     async function typeAcross(ed, label) {
       await ed.waitFor({ timeout: 15000 })
-      await ed.click()
+      // the floating agent window may cover the editor: focus it directly then
+      await ed
+        .click({ timeout: 4000 })
+        .catch(() => ed.evaluate((el) => el.focus()))
       await page.keyboard.press('Control+End')
       let typed = ''
       for (let i = 0; i < 3; i++) {

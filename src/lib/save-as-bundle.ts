@@ -4,7 +4,7 @@
  * draft of a text / style bundle. Pure logic for the dialog.
  */
 import type { NAIMetadata } from '@/lib/nai-metadata'
-import type { StyleParams } from '@/lib/style-bundles'
+import type { StyleEngine, StyleParams } from '@/lib/style-bundles'
 import type { LoraEntry } from '@/lib/loras'
 import { naiMetadataToParams, naiMetadataToPrompts } from '@/lib/nai-import'
 import { sanitizeStyleParams } from '@/lib/style-bundles'
@@ -42,6 +42,8 @@ function comfyNames(params: StyleParams): StyleParams {
 }
 
 export interface BundleDraftSource {
+  /** The image's engine: the style is made for it */
+  engine: StyleEngine
   /** General prompt (character prompts are not included) */
   prompt: string
   negative: string
@@ -85,6 +87,7 @@ export function draftFromNaiMetadata(metadata: NAIMetadata): BundleDraftSource {
     })
   }
   return {
+    engine: metadata.studio87?.engine === 'comfyui' ? 'comfyui' : 'nai',
     prompt: prompts.generalPrompt,
     negative: prompts.negativePrompt,
     params,
@@ -108,6 +111,7 @@ export function draftFromStoredMetadata(stored: unknown): BundleDraftSource {
   const params = meta?.engine === 'comfyui' ? comfyNames(all) : all
   const loras = styleLorasFromMetadata(meta?.loras)
   return {
+    engine: meta?.engine === 'comfyui' ? 'comfyui' : 'nai',
     prompt:
       typeof prompts.generalPrompt === 'string' ? prompts.generalPrompt : '',
     negative:

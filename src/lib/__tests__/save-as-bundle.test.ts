@@ -29,6 +29,7 @@ describe('draftFromStoredMetadata', () => {
         },
       }),
     )
+    expect(d.engine).toBe('nai')
     expect(d.prompt).toBe('watercolor, soft light')
     expect(d.negative).toBe('lowres')
     expect(d.params).toEqual({
@@ -44,6 +45,7 @@ describe('draftFromStoredMetadata', () => {
 
   it('tolerates broken / empty metadata', () => {
     expect(draftFromStoredMetadata('{nope')).toEqual({
+      engine: 'nai',
       prompt: '',
       negative: '',
       params: {},
@@ -56,6 +58,7 @@ describe('draftFromStoredMetadata', () => {
       engine: 'comfyui',
       parameters: { sampler: 'euler', scheduler: 'karras', steps: 20 },
     })
+    expect(d.engine).toBe('comfyui')
     expect(d.params).toEqual({
       steps: 20,
       comfySampler: 'euler',
@@ -115,6 +118,7 @@ describe('draftFromNaiMetadata (87 Studio ComfyUI image)', () => {
         parameters: { sampler: 'dpmpp_2m', scheduler: 'karras', steps: 20 },
       },
     })
+    expect(d.engine).toBe('comfyui')
     expect(d.params.sampler).toBeUndefined()
     expect(d.params.scheduler).toBeUndefined()
     expect(d.params.comfySampler).toBe('dpmpp_2m')

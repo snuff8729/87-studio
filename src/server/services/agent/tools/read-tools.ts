@@ -34,7 +34,11 @@ import type { AxisValues, Condition } from '@/lib/character-parts'
 import { parseAxisValues, parseOutfitEntries } from '@/lib/character-parts'
 import { parsePositionSpec } from '@/lib/character-positions'
 import { parseLoras } from '@/lib/loras'
-import { parseSceneStyle, sanitizeStyleChoice } from '@/lib/styles'
+import {
+  paramsEngine,
+  parseSceneStyle,
+  sanitizeStyleChoice,
+} from '@/lib/styles'
 import { parseStyleParams } from '@/lib/style-bundles'
 
 // ─── helpers ────────────────────────────────────────────────────────────────
@@ -722,7 +726,7 @@ const getStyle: AgentTool = {
   name: 'get_style',
   grade: 'read',
   description:
-    'Read a style (그림체) by id or name: prompt (put in front of the general prompt), negative (appended), settings (size, steps, cfg, sampler…) and LoRAs. Call with neither to list all styles.',
+    'Read a style (그림체) by id or name: engine (nai | comfyui — a style only applies to generations of its own engine), prompt (put in front of the general prompt), negative (appended), settings (size, steps, cfg, sampler…) and LoRAs (ComfyUI only). Call with neither to list all styles.',
   parameters: schema({
     id: { type: 'integer', description: 'Style id' },
     name: { type: 'string', description: 'Style name' },
@@ -732,7 +736,12 @@ const getStyle: AgentTool = {
     const name = strArg(args, 'name')
     if (id === undefined && !name) {
       const rows = db
-        .select({ id: styles.id, name: styles.name, prompt: styles.prompt })
+        .select({
+          id: styles.id,
+          name: styles.name,
+          engine: styles.engine,
+          prompt: styles.prompt,
+        })
         .from(styles)
         .orderBy(asc(styles.sortOrder), asc(styles.id))
         .all()
@@ -747,6 +756,7 @@ const getStyle: AgentTool = {
     const data = {
       id: s.id,
       name: s.name,
+      engine: s.engine,
       prompt: s.prompt,
       negative: s.negative,
       settings: parseStyleParams(s.params),
@@ -825,6 +835,7 @@ const previewQuick: AgentTool = {
         }),
         globalAxisValues: parseAxisValues(extra.globalAxisValues ?? {}),
         style: sanitizeStyleChoice(params.style),
+        engine: paramsEngine(params),
       }),
     )
     const data = promptsOut(p)

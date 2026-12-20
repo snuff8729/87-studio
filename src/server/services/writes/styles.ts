@@ -6,9 +6,14 @@ import { db } from '../../db'
 import { projectScenes, projects, styles } from '../../db/schema'
 import { existsSync, unlinkSync } from '../../data-fs'
 import { createLogger } from '../logger'
-import type { StyleParams } from '@/lib/style-bundles'
+import type { StyleEngine, StyleParams } from '@/lib/style-bundles'
 import type { LoraEntry } from '@/lib/loras'
-import { parseStyleParams, sanitizeStyleParams } from '@/lib/style-bundles'
+import {
+  paramsForEngine,
+  parseStyleParams,
+  sanitizeStyleEngine,
+  sanitizeStyleParams,
+} from '@/lib/style-bundles'
 import { parseLoras, sanitizeLoras } from '@/lib/loras'
 import {
   parseSceneStyle,
@@ -25,6 +30,8 @@ export interface StyleRow {
   negative: string
   params: StyleParams
   loras: Array<LoraEntry>
+  /** The engine the style is made for (other engines skip it) */
+  engine: StyleEngine
   thumbnailImageId: number | null
   previewPath: string | null
   updatedAt: string | null
@@ -40,6 +47,7 @@ export function toRow(r: StyleDbRow): StyleRow {
     negative: r.negative,
     params: parseStyleParams(r.params),
     loras: parseLoras(r.loras),
+    engine: sanitizeStyleEngine(r.engine),
     thumbnailImageId: r.thumbnailImageId,
     previewPath: r.previewPath,
     updatedAt: r.updatedAt,
@@ -92,8 +100,27 @@ export function styleUsage(id: number) {
   return { projectIds, sceneIds }
 }
 
+/**
+ * Values stored for a style of `engine`: params keep only that engine's
+ * sampler / scheduler; a NovelAI style has no LoRAs.
+ */
+export function styleValuesFor(
+  engine: StyleEngine,
+  params: unknown,
+  loras: unknown,
+): { params: string; loras: string } {
+  return {
+    params: JSON.stringify(
+      paramsForEngine(sanitizeStyleParams(params), engine),
+    ),
+    loras: JSON.stringify(engine === 'nai' ? [] : sanitizeLoras(loras)),
+  }
+}
+
 export async function createStyle(data: {
   name: string
+  /** Required: 'nai' | 'comfyui' (anything else = NovelAI) */
+  engine: StyleEngine
   prompt?: string
   negative?: string
   params?: StyleParams
@@ -101,18 +128,19 @@ export async function createStyle(data: {
 }) {
   const name = cleanName(data.name)
   assertFreeName(name)
+  const engine = sanitizeStyleEngine(data.engine)
   const r = db
     .insert(styles)
     .values({
       name,
+      engine,
       prompt: data.prompt ?? '',
       negative: data.negative ?? '',
-      params: JSON.stringify(sanitizeStyleParams(data.params ?? {})),
-      loras: JSON.stringify(sanitizeLoras(data.loras ?? [])),
+      ...styleValuesFor(engine, data.params ?? {}, data.loras ?? []),
     })
     .returning()
     .get()
-  log.info('create', 'Style created', { styleId: r.id, name })
+  log.info('create', 'Style created', { styleId: r.id, name, engine })
   return toRow(r)
 }
 
@@ -123,11 +151,36 @@ export async function updateStyle(data: {
   negative?: string
   params?: StyleParams
   loras?: Array<LoraEntry>
+  /**
+   * Switch the engine: the other engine's sampler / scheduler are dropped and
+   * (to NovelAI) the LoRAs cleared
+   */
+  engine?: StyleEngine
   /** null = back to automatic (uploaded preview / icon) */
   thumbnailImageId?: number | null
 }) {
   const set: Partial<typeof styles.$inferInsert> = {
     updatedAt: new Date().toISOString(),
+  }
+  // Params / LoRAs are always stored for the style's (new) engine
+  if (
+    data.engine !== undefined ||
+    data.params !== undefined ||
+    data.loras !== undefined
+  ) {
+    const cur = db.select().from(styles).where(eq(styles.id, data.id)).get()
+    if (!cur) throw new Error('STYLE_NOT_FOUND')
+    const engine = sanitizeStyleEngine(data.engine ?? cur.engine)
+    const v = styleValuesFor(
+      engine,
+      data.params ?? parseStyleParams(cur.params),
+      data.loras ?? parseLoras(cur.loras),
+    )
+    set.engine = engine
+    if (data.engine !== undefined || data.params !== undefined)
+      set.params = v.params
+    if (data.engine !== undefined || data.loras !== undefined)
+      set.loras = v.loras
   }
   if (data.name !== undefined) {
     set.name = cleanName(data.name)
@@ -135,10 +188,6 @@ export async function updateStyle(data: {
   }
   if (data.prompt !== undefined) set.prompt = data.prompt
   if (data.negative !== undefined) set.negative = data.negative
-  if (data.params !== undefined)
-    set.params = JSON.stringify(sanitizeStyleParams(data.params))
-  if (data.loras !== undefined)
-    set.loras = JSON.stringify(sanitizeLoras(data.loras))
   if (data.thumbnailImageId !== undefined)
     set.thumbnailImageId = data.thumbnailImageId
   db.update(styles).set(set).where(eq(styles.id, data.id)).run()

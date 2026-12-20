@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { StyleChoicePicker } from './style-choice-picker'
 import { useStyleSummary } from './use-styles'
 import type { StyleChoice } from '@/lib/styles'
+import type { StyleEngine } from '@/lib/style-bundles'
 import { NO_STYLE } from '@/lib/styles'
 import { Segmented } from '@/components/common/segmented'
 import { Button } from '@/components/ui/button'
@@ -23,6 +24,7 @@ export function BulkStyleDialog({
   onOpenChange,
   count,
   projectStyle,
+  engine,
   onApply,
 }: {
   open: boolean
@@ -30,6 +32,8 @@ export function BulkStyleDialog({
   /** Checked scenes */
   count: number
   projectStyle: StyleChoice
+  /** Project engine: only its styles are offered */
+  engine: StyleEngine
   /** null = follow the project */
   onApply: (style: StyleChoice | null) => Promise<void>
 }) {
@@ -91,6 +95,7 @@ export function BulkStyleDialog({
               key={resetKey}
               value={choice}
               onChange={setChoice}
+              engine={engine}
             />
           )}
           <p

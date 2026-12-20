@@ -41,7 +41,7 @@ import type { QuickFields, QuickSnapshot } from '@/lib/agent/client-actions'
 import type { StyleChoice } from '@/lib/styles'
 import type { WildcardMode } from '@/lib/wildcard'
 import { parseLoras } from '@/lib/loras'
-import { parseStyleParams } from '@/lib/style-bundles'
+import { parseStyleParams, sanitizeStyleEngine } from '@/lib/style-bundles'
 import {
   parseSceneStyle,
   removeStyleId,
@@ -225,6 +225,7 @@ export function styleSnapshot(id: number): Snap | null {
   if (!s) return null
   return {
     name: s.name,
+    engine: s.engine,
     prompt: s.prompt,
     negative: s.negative,
     ...flat('params', parseStyleParams(s.params) as Obj),
@@ -259,6 +260,7 @@ async function restoreStyle(id: number, b: Obj): Promise<void> {
   const params = unflat('params', b)
   await styleWrites.updateStyle({
     id,
+    ...('engine' in b && { engine: sanitizeStyleEngine(b.engine) }),
     ...('name' in b && { name: String(b.name) }),
     ...('prompt' in b && { prompt: String(b.prompt ?? '') }),
     ...('negative' in b && { negative: String(b.negative ?? '') }),
@@ -318,6 +320,7 @@ async function recreateStyle(before: Obj): Promise<string> {
   }
   const created = await styleWrites.createStyle({
     name: row.name,
+    engine: sanitizeStyleEngine(row.engine),
     prompt: row.prompt,
     negative: row.negative,
     params: parseStyleParams(row.params),

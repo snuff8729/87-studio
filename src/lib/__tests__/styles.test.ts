@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   effectiveStyleChoice,
+  engineSwitchLosses,
+  inferStyleEngine,
+  otherEngineIds,
+  paramsEngine,
   prependStylePrompt,
   previewStylePrompt,
   removeStyleId,
@@ -8,7 +12,10 @@ import {
   resolveStyleForImage,
   sanitizeStyleChoice,
   snapshotChoice,
+  snapshotForEngine,
   styleChoiceSummary,
+  styleFitsEngine,
+  stylesForEngine,
 } from '../styles'
 import type { StyleSnapshot } from '../styles'
 
@@ -151,5 +158,85 @@ describe('resolveSnapshotTexts', () => {
       ['prompt:b prompt', 'negative:'],
     ])
     expect(s.prompt).toBe('@{slot:x}, oil')
+  })
+})
+
+describe('one engine per style', () => {
+  const nai = { ...snap(1, 'n'), engine: 'nai' as const }
+  const comfy = { ...snap(2, 'c'), engine: 'comfyui' as const }
+  const old = snap(3, 'old') // copy from an old job (no engine)
+
+  it('styleFitsEngine / paramsEngine', () => {
+    expect(styleFitsEngine('nai', 'nai')).toBe(true)
+    expect(styleFitsEngine('comfyui', 'nai')).toBe(false)
+    expect(styleFitsEngine(undefined, 'comfyui')).toBe(true)
+    expect(paramsEngine({ engine: 'comfyui' })).toBe('comfyui')
+    expect(paramsEngine({})).toBe('nai')
+    expect(paramsEngine({ engine: 'x' })).toBe('nai')
+  })
+
+  it('stylesForEngine keeps the order of one engine', () => {
+    const list = [
+      { id: 1, engine: 'nai' as const },
+      { id: 2, engine: 'comfyui' as const },
+      { id: 3, engine: 'nai' as const },
+    ]
+    expect(stylesForEngine(list, 'nai').map((s) => s.id)).toEqual([1, 3])
+    expect(stylesForEngine(list, 'comfyui').map((s) => s.id)).toEqual([2])
+  })
+
+  it('otherEngineIds reports only known styles of the other engine', () => {
+    const engines = new Map([
+      [1, 'nai' as const],
+      [2, 'comfyui' as const],
+    ])
+    const choice = {
+      mode: 'multi' as const,
+      ids: [1, 2, 9],
+      pick: 'random' as const,
+    }
+    expect(otherEngineIds(choice, (id) => engines.get(id), 'nai')).toEqual([2])
+    expect(otherEngineIds(choice, (id) => engines.get(id), 'comfyui')).toEqual([
+      1,
+    ])
+  })
+
+  it('snapshotForEngine drops the other engine; empty → no style', () => {
+    const s = { pick: 'random' as const, styles: [nai, comfy, old] }
+    expect(snapshotForEngine(s, 'nai')?.styles.map((x) => x.id)).toEqual([1, 3])
+    expect(snapshotForEngine(s, 'comfyui')?.styles.map((x) => x.id)).toEqual([
+      2, 3,
+    ])
+    const onlyComfy = { pick: 'single' as const, styles: [comfy] }
+    expect(snapshotForEngine(onlyComfy, 'nai')).toBeUndefined()
+    expect(snapshotForEngine(onlyComfy, 'comfyui')).toBe(onlyComfy)
+    expect(snapshotForEngine(undefined, 'nai')).toBeUndefined()
+  })
+
+  it('engineSwitchLosses lists what the switch clears', () => {
+    const p = { steps: 20, comfySampler: 'euler' }
+    expect(engineSwitchLosses({ params: p, loras: [1, 2] }, 'nai')).toEqual({
+      sampler: true,
+      loras: 2,
+    })
+    expect(
+      engineSwitchLosses(
+        { params: { sampler: 'k_euler' }, loras: [] },
+        'comfyui',
+      ),
+    ).toEqual({ sampler: true, loras: 0 })
+    expect(
+      engineSwitchLosses({ params: { steps: 20 }, loras: [] }, 'nai'),
+    ).toEqual({
+      sampler: false,
+      loras: 0,
+    })
+  })
+
+  it('inferStyleEngine: LoRAs or ComfyUI names → ComfyUI', () => {
+    expect(inferStyleEngine({}, 1)).toBe('comfyui')
+    expect(inferStyleEngine({ comfyScheduler: 'simple' }, 0)).toBe('comfyui')
+    expect(inferStyleEngine({ sampler: 'k_euler' }, 0)).toBe('nai')
+    expect(inferStyleEngine({}, 0)).toBe('nai')
   })
 })

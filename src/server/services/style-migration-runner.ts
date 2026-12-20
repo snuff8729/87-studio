@@ -30,6 +30,9 @@ import type * as schema from '../db/schema'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import type { MigrationProject, MigrationRecord } from '@/lib/style-migration'
 import { planStyleMigration } from '@/lib/style-migration'
+import { paramsForEngine, parseStyleParams } from '@/lib/style-bundles'
+import { inferStyleEngine } from '@/lib/styles'
+import { parseLoras } from '@/lib/loras'
 
 const log = createLogger('styleMigration')
 
@@ -156,14 +159,20 @@ export function runStyleMigration(
       styleBundles.forEach((b, i) => {
         const name = freeStyleName(b.name, taken)
         taken.add(name)
+        // an old style bundle with LoRAs was made for ComfyUI (rule of 0030)
+        const params = parseStyleParams(b.styleParams)
+        const engine = inferStyleEngine(params, parseLoras(b.loras).length)
         const row = tx
           .insert(styles)
           .values({
             name,
             prompt: b.content,
             negative: b.negative,
-            params: b.styleParams,
+            params: b.styleParams
+              ? JSON.stringify(paramsForEngine(params, engine))
+              : null,
             loras: b.loras,
+            engine,
             thumbnailImageId: b.thumbnailImageId,
             sortOrder: i,
           })

@@ -110,7 +110,11 @@ import {
   useComfyGenerateBlock,
 } from '@/components/comfy/comfy-generate'
 import { useStyleMap } from '@/components/styles/use-styles'
-import { parseSceneStyle, sanitizeStyleChoice } from '@/lib/styles'
+import {
+  paramsEngine,
+  parseSceneStyle,
+  sanitizeStyleChoice,
+} from '@/lib/styles'
 import { getLibrary } from '@/server/functions/library'
 import { ScenePackDialog } from '@/components/workspace/scene-pack-dialog'
 import { ImportDialog } from '@/components/workspace/import-dialog'
@@ -1407,9 +1411,11 @@ function WorkspacePage() {
     () => sanitizeStyleChoice(params.style),
     [params.style],
   )
+  const projectEngine = paramsEngine(params)
   const bulkStyle = useMemo(
     () => ({
       projectStyle,
+      engine: projectEngine,
       onApply: async (style: StyleChoice | null) => {
         try {
           await bulkSetSceneStyle({
@@ -1425,7 +1431,7 @@ function WorkspacePage() {
         }
       },
     }),
-    [projectStyle, checkedVisibleIds, router, t],
+    [projectStyle, projectEngine, checkedVisibleIds, router, t],
   )
 
   const bulkCast = useMemo(

@@ -376,6 +376,10 @@ check(
   'migration: 3 style bundles → styles rows (prompt, negative, params, LoRAs)',
 )
 check(
+  S.ink?.engine === 'comfyui' && S.water?.engine === 'nai' && S.oil?.engine === 'nai',
+  `migration: engine from the old bundle (LoRAs → ComfyUI) ink=${S.ink?.engine} water=${S.water?.engine}`,
+)
+check(
   q1(`select count(*) c from prompt_bundles where kind = 'style'`).c === 0 &&
     q1(`select 1 from prompt_bundles where name = 'sm-wc'`) != null,
   'migration: style bundles deleted, the wildcard bundle kept',
@@ -458,6 +462,9 @@ check(
 
 // ── 2. /styles CRUD ──
 await page.locator('[data-new-style]').click()
+await page.locator('[data-new-style-popover]').waitFor({ timeout: 5000 })
+await shot('new-choice-1440')
+await page.locator('[data-new-style-engine="nai"]').click()
 const created = await until(
   () => q1(`select * from styles where name like 'New style%' order by id desc`),
   8000,
@@ -465,6 +472,14 @@ const created = await until(
 )
 const nameInput = page.locator('[data-style-name]')
 await nameInput.waitFor({ timeout: 8000 })
+check(
+  created?.engine === 'nai' &&
+    (await page.locator('[data-style-engine="nai"]').count()) === 1 &&
+    (await page.locator('[data-lora-section="style"]').count()) === 0 &&
+    (await page.locator('[data-style-sampler]').count()) === 1 &&
+    (await page.locator('[data-style-comfy-sampler]').count()) === 0,
+  `styles: ＋ New → NovelAI style (engine ${created?.engine}), one sampler row, no LoRA section`,
+)
 await nameInput.fill('sm-water')
 check(
   await page
@@ -511,6 +526,74 @@ check(
   'styles: edits survive a reload',
 )
 await shot('detail-1440')
+
+// ＋ New → ComfyUI: its own sampler row + LoRAs; switching to NovelAI asks
+{
+  await page.locator('[data-new-style]').click()
+  await page.locator('[data-new-style-engine="comfyui"]').click()
+  const c = await until(
+    () =>
+      q1(
+        `select * from styles where name like 'New style%' and engine = 'comfyui' order by id desc`,
+      ),
+    8000,
+    'ComfyUI style created',
+  )
+  await page.locator(`[data-style-detail="${c?.id}"]`).waitFor({ timeout: 8000 })
+  await page.locator('[data-style-name]').fill('sm-comfy')
+  await until(() => styleRow('sm-comfy')?.id === c?.id, 6000, 'comfy rename saved')
+  check(
+    (await page.locator('[data-style-engine="comfyui"]').count()) === 1 &&
+      (await page.locator('[data-lora-section="style"]').count()) === 1 &&
+      (await page.locator(`[data-style-item="${c?.id}"] [data-style-engine-badge="comfyui"]`).count()) === 1,
+    'styles: ＋ New → ComfyUI style (LoRA section, ComfyUI badge in the list)',
+  )
+  // values only ComfyUI can use, then switch → confirm lists them
+  run(
+    'update styles set params = ?, loras = ? where id = ?',
+    JSON.stringify({ steps: 24, comfySampler: 'euler', comfyScheduler: 'simple' }),
+    JSON.stringify([{ name: 'ink.safetensors', strength: 0.6, triggers: [] }]),
+    c.id,
+  )
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForTimeout(800)
+  await page.locator(`[data-style-detail="${c.id}"]`).waitFor({ timeout: 10000 })
+  await page.locator('[data-lora-row]').first().waitFor({ timeout: 8000 }).catch(() => {})
+  await shot('detail-comfy-1440')
+  await page.locator('[data-style-engine] [data-segment="nai"]').click()
+  const ask = page.locator('[data-style-engine-confirm]')
+  check(
+    await ask
+      .waitFor({ timeout: 5000 })
+      .then(
+        async () =>
+          (await ask.locator('[data-style-engine-loss="sampler"]').count()) === 1 &&
+          (await ask.locator('[data-style-engine-loss="loras"]').count()) === 1,
+      )
+      .catch(() => false),
+    'styles: switching ComfyUI → NovelAI asks first (sampler + LoRAs listed)',
+  )
+  await ask.getByRole('button').last().click()
+  await until(() => styleRow('sm-comfy')?.engine === 'nai', 6000, 'engine switched')
+  const sw = styleRow('sm-comfy')
+  check(
+    sw?.engine === 'nai' &&
+      JSON.stringify(json(sw?.params)) === JSON.stringify({ steps: 24 }) &&
+      JSON.stringify(json(sw?.loras)) === '[]',
+    `styles: switched → ComfyUI sampler + LoRAs cleared (${sw?.params} ${sw?.loras})`,
+  )
+  // back to ComfyUI: nothing to lose → no question
+  await page.locator('[data-style-engine] [data-segment="comfyui"]').click()
+  await until(() => styleRow('sm-comfy')?.engine === 'comfyui', 6000, 'engine back')
+  check(
+    styleRow('sm-comfy')?.engine === 'comfyui' &&
+      (await page.locator('[data-style-engine-confirm]').count()) === 0,
+    'styles: switching with nothing to clear does not ask',
+  )
+  // back to sm-new for the duplicate / delete steps
+  await page.locator(`[data-style-item="${created?.id}"]`).click()
+  await page.locator(`[data-style-detail="${created?.id}"]`).waitFor({ timeout: 8000 })
+}
 // duplicate
 await page.locator('[data-style-menu]').click()
 await page.locator('[data-style-duplicate]').click()
@@ -616,6 +699,11 @@ check(
 )
 await styleSection.locator('[data-segment="single"]').click()
 await styleSection.locator('[data-style-select]').click()
+await page.locator(`[role="option"][data-style-option="${S.water.id}"]`).waitFor({ timeout: 5000 })
+check(
+  (await page.locator(`[role="option"][data-style-option="${S.ink.id}"]`).count()) === 0,
+  'Params (NovelAI project): the ComfyUI style sm-ink is not offered',
+)
 await page.locator(`[role="option"][data-style-option="${S.water.id}"]`).click()
 await until(() => sameChoice(projStyle(P1), 'single', [S.water.id]), 6000, 'single water saved')
 check(sameChoice(projStyle(P1), 'single', [S.water.id]), 'Params: One · sm-water saved')
@@ -710,7 +798,7 @@ check(
   )
   await page.keyboard.press('Escape')
 }
-// scene 3 "this scene only" = ink
+// scene 3 "this scene only" = oil
 const s3 = p1Scenes[2]
 await open(`/workspace/${P1}?scene=${s3.id}`)
 const row = page.locator('[data-scene-style]')
@@ -725,31 +813,62 @@ const pop = page.locator('[data-scene-style-popover]')
 await pop.waitFor({ timeout: 5000 })
 await pop.locator('[data-segment="single"]').click()
 await pop.locator('[data-style-select]').click()
-await page.locator(`[role="option"][data-style-option="${S.ink.id}"]`).click()
-await until(() => sameChoice(sceneStyle(s3.id), 'single', [S.ink.id]), 6000, 'scene style saved')
+await page.locator(`[role="option"][data-style-option="${S.oil.id}"]`).waitFor({ timeout: 5000 })
 check(
-  sameChoice(sceneStyle(s3.id), 'single', [S.ink.id]),
-  'scene row: "this scene only" = ink saved',
+  (await page.locator(`[role="option"][data-style-option="${S.ink.id}"]`).count()) === 0,
+  'scene row (NovelAI project): the ComfyUI style is not offered',
+)
+await page.locator(`[role="option"][data-style-option="${S.oil.id}"]`).click()
+await until(() => sameChoice(sceneStyle(s3.id), 'single', [S.oil.id]), 6000, 'scene style saved')
+check(
+  sameChoice(sceneStyle(s3.id), 'single', [S.oil.id]),
+  'scene row: "this scene only" = oil saved',
 )
 await page.keyboard.press('Escape')
 await until(async () => (await row.getAttribute('data-scene-style')) === 'scene', 4000, 'own badge')
 check(
   (await row.locator('[data-scene-style-own]').count()) === 1 &&
-    /sm-ink/.test(await row.locator('[data-scene-style-value]').innerText()),
-  'scene row: "This scene only" badge + sm-ink',
+    /sm-oil/.test(await row.locator('[data-scene-style-value]').innerText()),
+  'scene row: "This scene only" badge + sm-oil',
 )
 await shot('scene-row-1440')
-// scene 1 + scene 3 → scene 1 water (in order, index 0), scene 3 ink
+// scene 1 + scene 3 → scene 1 water (in order, index 0), scene 3 oil
 await setCounts([1, 0, 1])
 const mix = await generate('scene override', 2)
 const mix1 = mix.find((m) => m.project_scene_id === p1Scenes[0].id)
 const mix3 = mix.find((m) => m.project_scene_id === s3.id)
 check(
   mix1?.meta.style?.name === 'sm-water' &&
-    mix3?.meta.style?.name === 'sm-ink' &&
-    mix3?.meta.prompts.generalPrompt.startsWith('ink sketch, 1girl') &&
-    !mix3?.meta.prompts.generalPrompt.includes('inky'),
-  `scene override: scene 1 project style, scene 3 its own (NAI: no LoRA keyword) (${mix1?.meta.style?.name} / ${mix3?.meta.style?.name})`,
+    mix3?.meta.style?.name === 'sm-oil' &&
+    mix3?.meta.prompts.generalPrompt.startsWith('oil painting (medium), 1girl'),
+  `scene override: scene 1 project style, scene 3 its own (${mix1?.meta.style?.name} / ${mix3?.meta.style?.name})`,
+)
+// a ComfyUI style left in a NovelAI choice: shown as "other engine", skipped
+run(
+  'update project_scenes set style = ? where id = ?',
+  JSON.stringify({ mode: 'multi', ids: [S.oil.id, S.ink.id], pick: 'sequential' }),
+  s3.id,
+)
+await open(`/workspace/${P1}?scene=${s3.id}`)
+await row.waitFor({ timeout: 10000 })
+await row.locator('[data-scene-style-change]').click()
+await pop.waitFor({ timeout: 5000 })
+check(
+  (await pop.locator(`[data-style-chip][data-style-other-engine]`).count()) === 1,
+  'scene row: a ComfyUI style in a NovelAI choice is marked "other engine"',
+)
+await shot('other-engine-1440')
+await page.keyboard.press('Escape')
+await setCounts([0, 0, 2])
+const skip = await generate('other engine skipped', 2)
+check(
+  skip.length === 2 &&
+    skip.every(
+      (m) =>
+        m.meta.style?.name === 'sm-oil' &&
+        !m.meta.prompts.generalPrompt.includes('ink sketch'),
+    ),
+  `other engine: the ComfyUI style is skipped, Generate not blocked (${skip.map((m) => m.meta.style?.name)})`,
 )
 await row.locator('[data-scene-style-change]').click()
 await pop.locator('[data-scene-style-reset]').click()

@@ -5,7 +5,7 @@
  * `2026-12-20-styles-split-design.md` §3.2–3.4).
  */
 import type { LoraEntry } from '@/lib/loras'
-import type { StyleInfo, StyleParams } from '@/lib/style-bundles'
+import type { StyleEngine, StyleInfo, StyleParams } from '@/lib/style-bundles'
 
 export type StyleChoiceMode = 'none' | 'single' | 'multi'
 export type StylePick = 'random' | 'sequential'
@@ -78,6 +78,8 @@ export interface StyleSnapshot {
   negative: string
   params: StyleParams
   loras: Array<LoraEntry>
+  /** The style's engine (absent in old jobs = fits any engine) */
+  engine?: StyleEngine
 }
 
 /** `ResolvedPrompts.styleChoice`: the styles one image picks from. */
@@ -215,4 +217,86 @@ export function resolveSnapshotTexts(
       negative: resolve(s.negative, 'negative'),
     })),
   }
+}
+
+/** Does a style of `styleEngine` apply to `engine`? (unknown = old job → yes) */
+export function styleFitsEngine(
+  styleEngine: StyleEngine | undefined,
+  engine: StyleEngine,
+): boolean {
+  return styleEngine === undefined || styleEngine === engine
+}
+
+/** The engine a Params object uses (`engine: 'comfyui'`, else NovelAI). */
+export function paramsEngine(params: Record<string, unknown>): StyleEngine {
+  return params.engine === 'comfyui' ? 'comfyui' : 'nai'
+}
+
+/** Styles a picker offers for this engine (list order kept). */
+export function stylesForEngine<T extends { engine: StyleEngine }>(
+  styles: ReadonlyArray<T>,
+  engine: StyleEngine,
+): Array<T> {
+  return styles.filter((s) => s.engine === engine)
+}
+
+/**
+ * Ids in a choice whose style is made for the other engine: kept in the
+ * choice, shown as "다른 엔진용 — 적용 안 됨" and skipped when generating.
+ * Unknown (deleted / not loaded) ids are not reported.
+ */
+export function otherEngineIds(
+  choice: StyleChoice,
+  engineOf: (id: number) => StyleEngine | undefined,
+  engine: StyleEngine,
+): Array<number> {
+  return choice.ids.filter((id) => {
+    const e = engineOf(id)
+    return e !== undefined && e !== engine
+  })
+}
+
+/**
+ * The part of a choice copy a job of `engine` uses: styles of the other
+ * engine are dropped (old copies without an engine stay); nothing left →
+ * undefined (no style).
+ */
+export function snapshotForEngine(
+  snap: StyleChoiceSnapshot | undefined,
+  engine: StyleEngine,
+): StyleChoiceSnapshot | undefined {
+  if (!snap) return undefined
+  const styles = snap.styles.filter((s) => styleFitsEngine(s.engine, engine))
+  if (styles.length === 0) return undefined
+  if (styles.length === snap.styles.length) return snap
+  return { ...snap, styles }
+}
+
+/**
+ * What switching a style to `to` would clear: the other engine's sampler /
+ * scheduler and (to NovelAI) its LoRAs.
+ */
+export function engineSwitchLosses(
+  style: { params: StyleParams; loras: ReadonlyArray<unknown> },
+  to: StyleEngine,
+): { sampler: boolean; loras: number } {
+  const p = style.params
+  const sampler =
+    to === 'comfyui'
+      ? !!(p.sampler || p.scheduler)
+      : !!(p.comfySampler || p.comfyScheduler)
+  return { sampler, loras: to === 'nai' ? style.loras.length : 0 }
+}
+
+/**
+ * Engine of a style made before styles had one (migration 0030 rule):
+ * LoRAs or ComfyUI sampler names → ComfyUI, else NovelAI.
+ */
+export function inferStyleEngine(
+  params: StyleParams,
+  loraCount: number,
+): StyleEngine {
+  return loraCount > 0 || params.comfySampler || params.comfyScheduler
+    ? 'comfyui'
+    : 'nai'
 }

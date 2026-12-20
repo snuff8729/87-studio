@@ -1070,7 +1070,6 @@ const en = {
     textDesc: 'A fixed snippet inserted where you reference it.',
     styleClear: 'Clear (use project value)',
     styleCustomSize: 'Custom',
-    styleComfyFromNai: 'From NovelAI · {{value}}',
     descriptionPlaceholder: 'Description (optional)',
     usage: 'Usage: @{{{name}}}',
     tags: 'Tags',
@@ -1084,6 +1083,9 @@ const en = {
   styles: {
     search: 'Search styles…',
     newShort: 'New',
+    newFor: 'New style for…',
+    newNai: 'NovelAI style',
+    newComfy: 'ComfyUI style',
     defaultName: 'New style',
     noStyles: 'No styles yet',
     noStylesDesc:
@@ -1127,6 +1129,14 @@ const en = {
         '{{projects}} projects and {{scenes}} scenes use this style; they will switch to no style. Images already waiting in the queue are still made with it.',
       deleted: 'Style deleted',
       deleteFailed: 'Couldn’t delete the style',
+      engine: 'Engine',
+      engineHint: 'The style is used only when generating with this engine.',
+      engineSwitchTitle: 'Switch to {{engine}}?',
+      engineSwitchDesc:
+        'These values can’t be used with {{engine}} and will be cleared:',
+      engineSwitchSampler: 'Sampler / scheduler',
+      engineSwitchLoras: 'LoRAs ({{count}})',
+      engineSwitchAction: 'Switch',
     },
     save: {
       open: 'Save as style',
@@ -1153,6 +1163,7 @@ const en = {
       createdBundle: 'Bundle "{{name}}" created',
       openBundle: 'Open bundle',
       failed: 'Couldn’t save',
+      engine: 'For {{engine}} (the engine of this image)',
     },
     filter: {
       menu: 'Style',
@@ -1772,6 +1783,10 @@ const en = {
   },
   styleChoice: {
     title: 'Style',
+    otherEngine: 'For the other engine — not applied',
+    otherEngineHint:
+      'This style is made for {{engine}}; it is skipped when generating with this engine.',
+    noneForEngine: 'No {{engine}} styles yet.',
     none: 'None',
     single: 'One',
     multi: 'Several',
@@ -1833,6 +1848,11 @@ const en = {
     openInfo: 'Open LoRA info',
     empty: 'No LoRAs',
     projectTitle: 'Project LoRAs',
+    fromStyle: 'Style · {{name}}',
+    styleLorasHint:
+      'Applied with the chosen style (read-only here — edit them in the style).',
+    styleLorasPerImage:
+      'Each image gets only the LoRAs of the style picked for it.',
     projectHint: 'Applied to every image of this project.',
     quickHint: 'Applied to every image.',
     characterTitle: 'Character LoRAs',

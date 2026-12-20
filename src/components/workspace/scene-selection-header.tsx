@@ -28,6 +28,7 @@ import type {
 } from './bulk-characters-dialog'
 import type { ScenePositionSpec } from '@/lib/character-positions'
 import type { StyleChoice } from '@/lib/styles'
+import type { StyleEngine } from '@/lib/style-bundles'
 import { BulkLorasDialog } from '@/components/loras/bulk-loras-dialog'
 import { BulkStyleDialog } from '@/components/styles/bulk-style-dialog'
 import { Button } from '@/components/ui/button'
@@ -116,6 +117,8 @@ export function SceneSelectionHeader({
   /** Bulk scene style (omitted = no action) */
   style?: {
     projectStyle: StyleChoice
+    /** Project engine: only its styles are offered */
+    engine: StyleEngine
     /** null = follow the project */
     onApply: (style: StyleChoice | null) => Promise<void>
   }
@@ -327,6 +330,7 @@ export function SceneSelectionHeader({
           onOpenChange={setStyleOpen}
           count={count}
           projectStyle={style.projectStyle}
+          engine={style.engine}
           onApply={style.onApply}
         />
       )}

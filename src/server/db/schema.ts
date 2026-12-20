@@ -732,6 +732,8 @@ export const styles = sqliteTable('styles', {
   params: text('params'),
   /** JSON LoraEntry[] (ComfyUI engine only) */
   loras: text('loras').notNull().default('[]'),
+  /** 'nai' | 'comfyui': the engine the style is made for (other engines skip it) */
+  engine: text('engine').notNull().default('nai'),
   thumbnailImageId: integer('thumbnail_image_id'),
   /** Logical path of an uploaded preview `data/style-previews/<id>.webp` */
   previewPath: text('preview_path'),

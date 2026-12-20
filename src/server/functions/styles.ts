@@ -14,12 +14,16 @@ import {
   readStyleMigrationRecord,
 } from '../services/style-migration-runner'
 import * as styleWrites from '../services/writes/styles'
-import { cleanName, styleUsage, toRow } from '../services/writes/styles'
-import type { StyleParams } from '@/lib/style-bundles'
+import {
+  cleanName,
+  styleUsage,
+  styleValuesFor,
+  toRow,
+} from '../services/writes/styles'
+import type { StyleEngine, StyleParams } from '@/lib/style-bundles'
 import type { LoraEntry } from '@/lib/loras'
 import type { StyleDbRow } from '../services/writes/styles'
-import { formatStyleSummary, sanitizeStyleParams } from '@/lib/style-bundles'
-import { sanitizeLoras } from '@/lib/loras'
+import { formatStyleSummary, sanitizeStyleEngine } from '@/lib/style-bundles'
 
 const log = createLogger('fn.styles')
 
@@ -78,7 +82,7 @@ export const listStyles = createServerFn({ method: 'GET' }).handler(
       return {
         ...row,
         /** Settings summary (`832×1216 · 28 steps · …`); LoRA count is `loras.length` */
-        summary: formatStyleSummary(row.params),
+        summary: formatStyleSummary(row.params, row.engine),
         thumbUrl: thumbUrl(
           r,
           r.thumbnailImageId != null
@@ -121,7 +125,7 @@ export const getStyle = createServerFn({ method: 'GET' })
     const row = toRow(r)
     return {
       ...row,
-      summary: formatStyleSummary(row.params),
+      summary: formatStyleSummary(row.params, row.engine),
       thumbUrl: thumbUrl(r, thumbnailPathOf(r.thumbnailImageId)),
       imageCount: count?.n ?? 0,
       recentImages,
@@ -136,6 +140,7 @@ export const createStyle = createServerFn({ method: 'POST' })
   .inputValidator(
     (data: {
       name: string
+      engine: StyleEngine
       prompt?: string
       negative?: string
       params?: StyleParams
@@ -153,6 +158,8 @@ export const updateStyle = createServerFn({ method: 'POST' })
       negative?: string
       params?: StyleParams
       loras?: Array<LoraEntry>
+      /** Switch the engine (other engine's values are cleared) */
+      engine?: StyleEngine
       /** null = back to automatic (uploaded preview / icon) */
       thumbnailImageId?: number | null
     }) => data,
@@ -181,6 +188,7 @@ export const duplicateStyle = createServerFn({ method: 'POST' })
         negative: src.negative,
         params: src.params,
         loras: src.loras,
+        engine: src.engine,
         sortOrder: src.sortOrder,
       })
       .returning()
@@ -207,6 +215,8 @@ export const createStyleFromImage = createServerFn({ method: 'POST' })
   .inputValidator(
     (data: {
       name: string
+      /** The image's engine ('comfyui' for ComfyUI images) */
+      engine: StyleEngine
       prompt: string
       negative?: string
       params?: StyleParams
@@ -218,6 +228,7 @@ export const createStyleFromImage = createServerFn({ method: 'POST' })
   )
   .handler(async ({ data }) => {
     const name = cleanName(data.name)
+    const engine = sanitizeStyleEngine(data.engine)
     const style = db.transaction((tx) => {
       const dup = tx
         .select({ id: styles.id })
@@ -229,10 +240,10 @@ export const createStyleFromImage = createServerFn({ method: 'POST' })
         .insert(styles)
         .values({
           name,
+          engine,
           prompt: data.prompt,
           negative: data.negative ?? '',
-          params: JSON.stringify(sanitizeStyleParams(data.params ?? {})),
-          loras: JSON.stringify(sanitizeLoras(data.loras ?? [])),
+          ...styleValuesFor(engine, data.params ?? {}, data.loras ?? []),
           thumbnailImageId: data.imageId ?? null,
         })
         .returning()

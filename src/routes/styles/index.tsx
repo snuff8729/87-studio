@@ -8,13 +8,20 @@ import {
   PaintBrush02Icon,
   Search01Icon,
 } from '@hugeicons/core-free-icons'
+import type { StyleEngine } from '@/lib/style-bundles'
 import { StyleDetail } from '@/components/styles/style-detail'
 import { StyleThumb } from '@/components/styles/style-thumb'
+import { EngineBadge } from '@/components/styles/engine-badge'
 import { STYLES_KEY, useStyles } from '@/components/styles/use-styles'
 import { MasterDetail } from '@/components/common/master-detail'
 import { usePageHeader } from '@/components/layout/breadcrumb-context'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useTranslation } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
@@ -47,6 +54,7 @@ function StylesPage() {
   const styles = useMemo(() => data ?? [], [data])
   const [query, setQuery] = useState('')
   const [creating, setCreating] = useState(false)
+  const [newOpen, setNewOpen] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
   /** The style just created: its name field gets the focus */
   const [focusNameId, setFocusNameId] = useState<number | null>(null)
@@ -67,12 +75,14 @@ function StylesPage() {
     ? styles.filter((s) => s.name.toLowerCase().includes(q))
     : styles
 
-  async function handleCreate() {
+  async function handleCreate(engine: StyleEngine) {
     if (creating) return
     setCreating(true)
+    setNewOpen(false)
     try {
       const row = await createStyle({
         data: {
+          engine,
           name: freeName(
             t('styles.defaultName'),
             styles.map((s) => s.name),
@@ -115,17 +125,42 @@ function StylesPage() {
             data-style-search
           />
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          className="h-8 shrink-0"
-          disabled={creating}
-          onClick={() => void handleCreate()}
-          data-new-style
-        >
-          <HugeiconsIcon icon={Add01Icon} className="size-4" />
-          {t('styles.newShort')}
-        </Button>
+        <Popover open={newOpen} onOpenChange={setNewOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 shrink-0"
+              disabled={creating}
+              data-new-style
+            >
+              <HugeiconsIcon icon={Add01Icon} className="size-4" />
+              {t('styles.newShort')}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            className="w-60 space-y-1 p-1.5"
+            data-block-shortcuts
+            data-new-style-popover
+          >
+            <p className="px-2 pt-1 pb-1.5 text-xs text-muted-foreground">
+              {t('styles.newFor')}
+            </p>
+            {(['nai', 'comfyui'] as const).map((e) => (
+              <button
+                key={e}
+                type="button"
+                onClick={() => void handleCreate(e)}
+                data-new-style-engine={e}
+                className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+              >
+                <EngineBadge engine={e} />
+                {e === 'nai' ? t('styles.newNai') : t('styles.newComfy')}
+              </button>
+            ))}
+          </PopoverContent>
+        </Popover>
       </div>
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {filtered.length === 0 ? (
@@ -175,8 +210,11 @@ function StylesPage() {
               >
                 <StyleThumb url={s.thumbUrl} className="size-10" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">
-                    {s.name}
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate text-sm font-medium">
+                      {s.name}
+                    </span>
+                    <EngineBadge engine={s.engine} />
                   </span>
                   {summary && (
                     <span className="block truncate text-xs text-muted-foreground">

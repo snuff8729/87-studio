@@ -239,6 +239,7 @@ const FIELDS: Record<string, [string, string]> = {
   prompt: ['Prompt', '프롬프트'],
   negative: ['Negative', '네거티브'],
   loras: ['LoRAs', '로라'],
+  engine: ['Engine', '엔진'],
   isFavorite: ['Favorite', '즐겨찾기'],
   rating: ['Rating', '별점'],
   memo: ['Memo', '메모'],

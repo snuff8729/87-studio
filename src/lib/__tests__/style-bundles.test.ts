@@ -153,16 +153,22 @@ describe('applyStyleToParams', () => {
     expect(r.applied).toEqual([])
   })
 
-  it('ComfyUI jobs mark the sampler applied without NovelAI names', () => {
-    const comfyOnly = style(1, 'A', { params: { comfySampler: 'euler' } })
+  it('ComfyUI jobs set the ComfyUI names only', () => {
+    const comfyOnly = style(1, 'A', {
+      params: { comfySampler: 'euler', comfyScheduler: 'simple' },
+    })
     const r = applyStyleToParams(base, comfyOnly, follow, 'comfyui')
     expect(r.applied).toEqual(['sampler'])
-    expect(r.parameters).toEqual(base)
+    expect(r.parameters).toEqual({
+      ...base,
+      comfySampler: 'euler',
+      comfyScheduler: 'simple',
+    })
+    // NovelAI names are never turned into ComfyUI names
     const naiOnly = style(1, 'A', { params: { sampler: 'k_dpmpp_2m' } })
     const r2 = applyStyleToParams(base, naiOnly, follow, 'comfyui')
-    expect(r2.applied).toEqual(['sampler'])
-    // the run maps it (styleComfySampler); the NovelAI key stays as it was
-    expect(r2.parameters.sampler).toBe('k_euler')
+    expect(r2.applied).toEqual([])
+    expect(r2.parameters).toEqual(base)
     const off = applyStyleToParams(
       base,
       comfyOnly,
@@ -177,7 +183,7 @@ describe('hasStyleSampler', () => {
   it('counts the names of the engine', () => {
     expect(hasStyleSampler({ comfySampler: 'euler' }, 'nai')).toBe(false)
     expect(hasStyleSampler({ comfyScheduler: 'karras' }, 'comfyui')).toBe(true)
-    expect(hasStyleSampler({ scheduler: 'native' }, 'comfyui')).toBe(true)
+    expect(hasStyleSampler({ scheduler: 'native' }, 'comfyui')).toBe(false)
     expect(hasStyleSampler({ scheduler: 'native' }, 'nai')).toBe(true)
     expect(hasStyleSampler({}, 'comfyui')).toBe(false)
   })
@@ -192,15 +198,14 @@ describe('styleItemValue (sampler)', () => {
   it('shows the names of the engine', () => {
     expect(styleItemValue(p, 'sampler')).toBe('Euler a / native')
     expect(styleItemValue(p, 'sampler', 'nai')).toBe('Euler a / native')
-    // unset ComfyUI scheduler = the NovelAI one as ComfyUI gets it
-    expect(styleItemValue(p, 'sampler', 'comfyui')).toBe('dpmpp_2m / normal')
+    expect(styleItemValue(p, 'sampler', 'comfyui')).toBe('dpmpp_2m')
   })
   it('is undefined when the engine has nothing', () => {
     expect(styleItemValue({ comfySampler: 'euler' }, 'sampler')).toBeUndefined()
     expect(styleItemValue({}, 'sampler', 'comfyui')).toBeUndefined()
-    expect(styleItemValue({ sampler: 'k_euler' }, 'sampler', 'comfyui')).toBe(
-      'euler',
-    )
+    expect(
+      styleItemValue({ sampler: 'k_euler' }, 'sampler', 'comfyui'),
+    ).toBeUndefined()
   })
 })
 
@@ -290,18 +295,20 @@ describe('formatStyleSummary', () => {
       }),
     ).toBe('832×1216 · 28 steps · CFG 5 · Rescale 0 · Euler a / karras')
   })
-  it('adds ComfyUI names (both when both are set)', () => {
-    expect(
-      formatStyleSummary({
-        steps: 20,
-        sampler: 'k_euler',
-        comfySampler: 'euler',
-        comfyScheduler: 'karras',
-      }),
-    ).toBe('20 steps · Euler · ComfyUI euler / karras')
-    expect(formatStyleSummary({ comfyScheduler: 'simple' })).toBe(
-      'ComfyUI simple',
+  it("shows only the style's own engine names", () => {
+    const p = {
+      steps: 20,
+      sampler: 'k_euler',
+      comfySampler: 'euler',
+      comfyScheduler: 'karras',
+    }
+    expect(formatStyleSummary(p)).toBe('20 steps · Euler')
+    expect(formatStyleSummary(p, 'nai')).toBe('20 steps · Euler')
+    expect(formatStyleSummary(p, 'comfyui')).toBe('20 steps · euler / karras')
+    expect(formatStyleSummary({ comfyScheduler: 'simple' }, 'comfyui')).toBe(
+      'simple',
     )
+    expect(formatStyleSummary({ comfyScheduler: 'simple' })).toBe('')
   })
   it('omits missing items', () => {
     expect(formatStyleSummary({ steps: 20 })).toBe('20 steps')
