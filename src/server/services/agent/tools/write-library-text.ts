@@ -327,6 +327,8 @@ const PARAM_KEYS = [
   'cfgRescale',
   'sampler',
   'scheduler',
+  'comfySampler',
+  'comfyScheduler',
 ] as const
 
 function paramsArg(v: Obj | undefined): StyleParams | undefined {
@@ -355,15 +357,32 @@ const styleHref = (id: number) => `/styles?style=${id}`
 const PARAMS_SCHEMA = {
   type: 'object',
   description:
-    'Style settings applied with the style: width, height, steps, scale (CFG), cfgRescale, sampler, scheduler',
+    'Style settings applied with the style: width, height, steps, scale (CFG), cfgRescale, sampler/scheduler (NovelAI names, used by NovelAI jobs), comfySampler/comfyScheduler (ComfyUI KSampler names, used by ComfyUI jobs; unset = the NovelAI name mapped)',
   properties: {
     width: { type: 'integer' },
     height: { type: 'integer' },
     steps: { type: 'integer' },
     scale: { type: 'number' },
     cfgRescale: { type: 'number' },
-    sampler: { type: 'string' },
-    scheduler: { type: 'string' },
+    sampler: {
+      type: 'string',
+      description:
+        'NovelAI sampler: k_euler_ancestral, k_euler, k_dpmpp_2s_ancestral, k_dpmpp_2m, k_dpmpp_sde, ddim_v3',
+    },
+    scheduler: {
+      type: 'string',
+      description:
+        'NovelAI scheduler: native, karras, exponential, polyexponential',
+    },
+    comfySampler: {
+      type: 'string',
+      description:
+        'ComfyUI KSampler sampler_name, e.g. euler_ancestral, dpmpp_2m',
+    },
+    comfyScheduler: {
+      type: 'string',
+      description: 'ComfyUI KSampler scheduler, e.g. normal, karras',
+    },
   },
 }
 

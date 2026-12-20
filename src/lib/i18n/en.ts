@@ -1070,6 +1070,7 @@ const en = {
     textDesc: 'A fixed snippet inserted where you reference it.',
     styleClear: 'Clear (use project value)',
     styleCustomSize: 'Custom',
+    styleComfyFromNai: 'From NovelAI · {{value}}',
     descriptionPlaceholder: 'Description (optional)',
     usage: 'Usage: @{{{name}}}',
     tags: 'Tags',

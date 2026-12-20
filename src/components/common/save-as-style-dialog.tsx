@@ -82,7 +82,14 @@ function valueText(
     case 'cfgRescale':
       return String(p.cfgRescale)
     case 'sampler':
-      return [p.sampler, p.scheduler].filter(Boolean).join(' · ')
+      return [
+        [p.sampler, p.scheduler].filter(Boolean).join(' · '),
+        p.comfySampler || p.comfyScheduler
+          ? `ComfyUI ${[p.comfySampler, p.comfyScheduler].filter(Boolean).join(' · ')}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' / ')
   }
 }
 
@@ -239,7 +246,9 @@ function SaveAsStyleBody({
         className="flex max-h-[90vh] flex-col gap-0 p-0 sm:max-w-xl"
         onOpenAutoFocus={(e) => {
           e.preventDefault()
-          contentEl?.querySelector<HTMLInputElement>('[data-save-name]')?.focus()
+          contentEl
+            ?.querySelector<HTMLInputElement>('[data-save-name]')
+            ?.focus()
         }}
       >
         <DialogHeader className="px-4 pt-4 pb-3 pr-10">
@@ -457,7 +466,9 @@ function SaveAsStyleBody({
           if (!o) setExpand(null)
         }}
         title={
-          expand === 'negative' ? t('styles.save.negative') : t('styles.save.prompt')
+          expand === 'negative'
+            ? t('styles.save.negative')
+            : t('styles.save.prompt')
         }
         value={expand === 'negative' ? negative : prompt}
         onChange={expand === 'negative' ? setNegative : setPrompt}

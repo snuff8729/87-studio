@@ -49,7 +49,7 @@ import {
   comfyNumericValues,
   recordedSeed,
 } from '@/lib/comfy-run'
-import { naiSamplerToComfy, naiSchedulerToComfy } from '@/lib/comfy-samplers'
+import { styleComfySampler } from '@/lib/comfy-samplers'
 import { refreshedPendingParams } from '@/lib/comfy-sync'
 import {
   applyLorasToImage,
@@ -948,6 +948,7 @@ async function processJob(jobId: number) {
         baseParameters,
         imageStyle,
         normalizeStyleFollow(styleFollow),
+        isComfy ? 'comfyui' : 'nai',
       )
       // Random resolution: pick per image; the actual size is what gets stored
       // (it wins over a style resolution, which is skipped when it is on)
@@ -957,11 +958,12 @@ async function processJob(jobId: number) {
       // Saved metadata keeps the actual width/height, not the random flag
       const { randomResolution: _random, ...savedParameters } = imageParameters
       if (isComfy) {
-        // only needed to map a followed style sampler to ComfyUI names
+        // only needed to map a followed style's NovelAI sampler names
         if (
           comfySamplers === undefined &&
           imageStyle &&
-          styled.applied.includes('sampler')
+          styled.applied.includes('sampler') &&
+          !(imageStyle.params.comfySampler && imageStyle.params.comfyScheduler)
         )
           comfySamplers = await getComfySamplerLists().catch(() => null)
         const done = await runComfyImage({
@@ -1154,21 +1156,17 @@ async function runComfyImage(args: {
   const jobId = job.id
   if (!snap?.api) throw new Error('ComfyUI 워크플로 사본이 없어요')
 
-  // Style sampler/scheduler (NAI names) → ComfyUI names; unmapped → project value
+  // Style sampler/scheduler, per item: its ComfyUI name → its NovelAI name
+  // mapped → the project value
   let sampler = str(p.comfySampler)
   let scheduler = str(p.comfyScheduler)
   let applied = args.styleApplied
   if (args.style && applied.includes('sampler')) {
-    const sp = args.style.params
-    const s = sp.sampler
-      ? naiSamplerToComfy(sp.sampler, args.samplers?.samplers ?? [])
-      : undefined
-    const sc = sp.scheduler
-      ? naiSchedulerToComfy(sp.scheduler, args.samplers?.schedulers ?? [])
-      : undefined
-    if (s) sampler = s
-    if (sc) scheduler = sc
-    if (!s && !sc) applied = applied.filter((k) => k !== 'sampler')
+    const s = styleComfySampler(args.style.params, args.samplers)
+    if (s.sampler) sampler = s.sampler
+    if (s.scheduler) scheduler = s.scheduler
+    if (!s.sampler && !s.scheduler)
+      applied = applied.filter((k) => k !== 'sampler')
   }
 
   // Positions go to the character list (no model check: ComfyUI has no V3 rule)
