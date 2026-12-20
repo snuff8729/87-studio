@@ -17,7 +17,16 @@ beforeAll(() => {
     INSERT INTO settings VALUES ('agent_api_key', 'sk-secret');
     CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT);
     CREATE VIEW v_s AS SELECT * FROM settings;
+    CREATE TABLE generated_images (id INTEGER PRIMARY KEY, metadata TEXT);
   `)
+  const img = d.prepare('INSERT INTO generated_images (metadata) VALUES (?)')
+  for (const p of [
+    '1girl, blue_hair',
+    'long blue hair',
+    '1.1::blue hair::, solo',
+  ]) {
+    img.run(JSON.stringify({ prompts: { generalPrompt: p } }))
+  }
   const ins = d.prepare('INSERT INTO projects (name) VALUES (?)')
   d.transaction(() => {
     for (let i = 0; i < 500; i++) ins.run(i === 0 ? 'x'.repeat(5000) : `p${i}`)
@@ -123,6 +132,14 @@ describe('runReadOnlyQuery', () => {
     expect(await reason('delete from projects')).toBe('shape')
     expect(await reason('select 1; select 2')).toBe('shape')
     expect(await reason('pragma table_info(projects)')).toBe('shape')
+  })
+
+  it('has prompt_has_tag like the app connection', async () => {
+    const r = await runReadOnlyQuery(
+      "SELECT id FROM generated_images WHERE prompt_has_tag(metadata, 'blue hair') = 1 ORDER BY id",
+      { dbPath },
+    )
+    expect(r.rows).toEqual([[1], [3]])
   })
 
   it('reports SQL errors', async () => {

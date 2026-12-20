@@ -186,10 +186,9 @@ describe('runner', () => {
     const divider = store.listItems(s.id).find((i) => i.kind === 'divider')
     expect(divider?.payload).toEqual({ kind: 'compact-auto' })
     const retry = requests.at(-1)!
-    expect(retry[1]).toEqual({
-      role: 'user',
-      content: '[Conversation summary]\nFake summary',
-    })
+    expect(retry[0].role).toBe('system')
+    expect(retry[0].content).toContain('Fake summary')
+    expect(retry[1].role).toBe('user')
     expect(JSON.stringify(retry)).not.toContain('"one"')
     expect(session.status).toBe('idle')
   })
@@ -264,5 +263,104 @@ describe('runner', () => {
       code: 'interrupted',
       retryUserSeq: 1,
     })
+  })
+
+  it('deleting a running session drops its queue and starts nothing', async () => {
+    const s = store.createSession()
+    const gate = () =>
+      async function* (signal?: AbortSignal) {
+        yield { type: 'text', delta: 'working' } as LlmEvent
+        await new Promise<void>((r) =>
+          signal?.addEventListener('abort', () => r()),
+        )
+      }
+    rounds = [gate(), text('should not run'), text('nor this')]
+    await runner.sendMessage(s.id, { text: 'first', attachments: [] })
+    await vi.waitFor(() => expect(runner.isRunning(s.id)).toBe(true))
+    await runner.sendMessage(s.id, { text: 'q1', attachments: [] })
+    await runner.sendMessage(s.id, { text: 'q2', attachments: [] })
+    await runner.deleteAgentSessionNow(s.id)
+    expect(store.getSession(s.id)).toBeNull()
+    expect(runner.isRunning(s.id)).toBe(false)
+    expect(requests).toHaveLength(1)
+    await expect(
+      runner.sendMessage(s.id, { text: 'late', attachments: [] }),
+    ).rejects.toThrow()
+  })
+
+  it('refuses a stale retry once a newer message exists', async () => {
+    const s = store.createSession()
+    rounds = [new LlmError('auth', 401, 'bad key')]
+    await send(s.id, 'one')
+    expect(store.getSession(s.id)?.status).toBe('error')
+    rounds = [text('two reply')]
+    await send(s.id, 'two')
+    const before = requests.length
+    expect(runner.retryTurn(s.id, 1)).toBe(false)
+    expect(requests.length).toBe(before)
+    // The latest message can still be retried after its own error
+    rounds = [new LlmError('auth', 401, 'bad key')]
+    await send(s.id, 'three')
+    const three = store
+      .listItems(s.id)
+      .filter((i) => i.kind === 'user')
+      .at(-1)!
+    rounds = [text('ok now')]
+    expect(runner.retryTurn(s.id, three.seq)).toBe(true)
+    await runner.whenIdle(s.id)
+    expect(store.getSession(s.id)?.status).toBe('idle')
+  })
+
+  it('manual compaction runs like a turn and queues messages sent meanwhile', async () => {
+    const s = store.createSession()
+    for (const t of ['a', 'b', 'c']) {
+      rounds = [text(`re ${t}`)]
+      await send(s.id, t)
+    }
+    let release!: (v: string) => void
+    runner.__setLlmForTests({
+      streamChat: async function* ({ messages }) {
+        requests.push(messages)
+        yield { type: 'text', delta: 'after compaction' }
+        yield { type: 'done', finishReason: 'stop' }
+      },
+      completeChat: ({ messages }) => {
+        const c = messages[0].content
+        if (typeof c === 'string' && c.startsWith('Summarize')) {
+          return new Promise<string>((r) => (release = r))
+        }
+        return Promise.resolve('Fake title')
+      },
+    })
+    const done = runner.compactSession(s.id)
+    await vi.waitFor(() => expect(runner.isRunning(s.id)).toBe(true))
+    expect(store.getSession(s.id)?.status).toBe('running')
+    // A second /compact while busy is refused
+    expect(await runner.compactSession(s.id)).toBe(false)
+    await runner.sendMessage(s.id, { text: 'during', attachments: [] })
+    expect(store.getSession(s.id)?.queued.map((q) => q.text)).toEqual([
+      'during',
+    ])
+    const through = store.getSession(s.id)!.compactedThroughSeq
+    release('Fake summary')
+    expect(await done).toBe(true)
+    await runner.whenIdle(s.id)
+    const after = store.getSession(s.id)!
+    expect(after.compactedThroughSeq).toBeGreaterThan(through)
+    expect(after.queued).toEqual([])
+    expect(
+      store
+        .listItems(s.id)
+        .some((i) => i.kind === 'user' && i.payload.text === 'during'),
+    ).toBe(true)
+    expect(after.status).toBe('idle')
+  })
+
+  it('never deletes outside the attachments folder', () => {
+    expect(() => store.sessionAttachmentDir(Number('..'))).toThrow()
+    expect(() => store.sessionAttachmentDir(-1)).toThrow()
+    expect(() => store.sessionAttachmentDir(1.5)).toThrow()
+    expect(() => store.deleteSession('..' as unknown as number)).toThrow()
+    expect(store.sessionAttachmentDir(7)).toMatch(/agent-attachments[\\/]7$/)
   })
 })

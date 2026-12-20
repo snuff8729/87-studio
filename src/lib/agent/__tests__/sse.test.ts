@@ -99,4 +99,25 @@ describe('classifyLlmError', () => {
     )
     expect(classifyLlmError(500, 'boom')).toBe('other')
   })
+
+  it('recognizes context overflow wordings of common servers', () => {
+    for (const body of [
+      'the input exceeds the context window',
+      'Requested tokens (9000) exceed context window of 8192',
+      'prompt is too long: 210000 tokens > 200000 maximum',
+      'too many tokens in the request',
+      "This model's maximum context length is 128000 tokens",
+      'input length exceeds the context length',
+      'maximum number of tokens reached',
+    ]) {
+      expect(classifyLlmError(400, body), body).toBe('context')
+    }
+  })
+
+  it('does not treat Go context errors as overflow', () => {
+    expect(classifyLlmError(500, 'context deadline exceeded')).toBe('other')
+    expect(classifyLlmError(500, 'rpc error: context canceled')).toBe('other')
+    expect(classifyLlmError(400, 'context cancelled by client')).toBe('other')
+    expect(classifyLlmError(400, 'invalid context parameter')).toBe('other')
+  })
 })

@@ -152,6 +152,15 @@ export function accumulateToolCalls(
   }
 }
 
+const CONTEXT_RE =
+  /context[ _-]?length|context[ _-]?window|maximum context|too many tokens|maximum[^.\n]{0,40}tokens|prompt is too long|exceeds?[^.\n]{0,40}context|context[^.\n]{0,20}exceed/i
+const NOT_CONTEXT_RE = /context deadline|context cancel+ed/i
+
+/** "Prompt too long for the model" — not Go's "context deadline exceeded" / "context canceled". */
+export function isContextOverflow(body: string): boolean {
+  return CONTEXT_RE.test(body) && !NOT_CONTEXT_RE.test(body)
+}
+
 export function classifyLlmError(
   status: number | null,
   body: string,
@@ -159,7 +168,7 @@ export function classifyLlmError(
   if (status === null) return 'network'
   if (status === 401 || status === 403) return 'auth'
   if (status === 404) return 'not-found'
-  if (/context|maximum.*tokens|too long/i.test(body)) return 'context'
+  if (isContextOverflow(body)) return 'context'
   if (status === 400 && /tool|function/i.test(body)) return 'no-tools'
   return 'other'
 }

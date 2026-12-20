@@ -1,8 +1,10 @@
 /** Studio Agent persistence: `agent_sessions` / `agent_items` (sync, drizzle). */
+import { existsSync, rmSync } from 'node:fs'
+import { resolve, sep } from 'node:path'
 import { and, asc, desc, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { agentItems, agentSessions } from '../../db/schema'
-import { existsSync, rmSync } from '../../data-fs'
+import { dataPath } from '../../data-dir'
 import type {
   AgentItem,
   AgentItemKind,
@@ -122,9 +124,22 @@ export function updateSession(
   return getSession(id)
 }
 
+/** Absolute attachment folder of a session; throws unless it stays inside the attachments root. */
+export function sessionAttachmentDir(id: number): string {
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new Error(`Invalid agent session id: ${String(id)}`)
+  }
+  const root = resolve(dataPath(AGENT_ATTACHMENT_DIR))
+  const dir = resolve(root, String(id))
+  if (!dir.startsWith(root + sep)) {
+    throw new Error('Attachment folder outside the attachments root')
+  }
+  return dir
+}
+
 export function deleteSession(id: number): void {
+  const dir = sessionAttachmentDir(id)
   db.delete(agentSessions).where(eq(agentSessions.id, id)).run()
-  const dir = `${AGENT_ATTACHMENT_DIR}/${id}`
   if (existsSync(dir)) rmSync(dir, { recursive: true, force: true })
 }
 

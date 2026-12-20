@@ -10,6 +10,7 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { dataPath } from '../../../data-dir'
+import { PROMPT_HAS_TAG_SRC } from '@/lib/agent/prompt-tag-src'
 
 export const SQL_MAX_ROWS = 200
 export const SQL_MAX_CELL = 2000
@@ -118,6 +119,7 @@ export function checkSqlShape(sql: string): SqlShape {
 
 // Runs inside the worker (CJS or ESM eval scope → use getBuiltinModule).
 const WORKER_CODE = `
+${PROMPT_HAS_TAG_SRC}
 const { parentPort, workerData } = process.getBuiltinModule('node:worker_threads')
 const { createRequire } = process.getBuiltinModule('node:module')
 const { sqlitePath, dbPath, sql, maxRows, maxCell } = workerData
@@ -127,6 +129,9 @@ try {
   const Database = createRequire(sqlitePath)(sqlitePath)
   db = new Database(dbPath, { readonly: true, fileMustExist: true })
   db.pragma('query_only = 1')
+  // Same exact whole-token match the gallery uses (spec §6.3)
+  db.function('prompt_has_tag', { deterministic: true }, (m, t) =>
+    __metadataHasPromptTag(typeof m === 'string' ? m : null, String(t)) ? 1 : 0)
   const roots = new Set(
     db.prepare("SELECT rootpage FROM sqlite_master WHERE tbl_name = 'settings'")
       .all().map((r) => r.rootpage).filter((n) => n > 0),

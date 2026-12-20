@@ -155,14 +155,20 @@ function TableView({ ui }: { ui: Extract<ToolUi, { type: 'table' }> }) {
   )
 }
 
-function ImagesView({ ui }: { ui: Extract<ToolUi, { type: 'images' }> }) {
+function ImagesView({
+  ui,
+  itemId,
+}: {
+  ui: Extract<ToolUi, { type: 'images' }>
+  itemId: number
+}) {
   const { t } = useTranslation()
   const { liveImages } = useTimeline()
   const openHref = useOpenHref()
   return (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-2 p-2.5">
       {ui.images.map((im) => {
-        const state = imageSentState(im.sentAsImage, im.id, liveImages)
+        const state = imageSentState(im.sentAsImage, im.id, liveImages, itemId)
         return (
           <button
             key={im.id}
@@ -247,7 +253,7 @@ export function screenEntries(
   return out
 }
 
-export function UiView({ ui }: { ui: ToolUi }) {
+export function UiView({ ui, itemId }: { ui: ToolUi; itemId: number }) {
   const { t } = useTranslation()
   switch (ui.type) {
     case 'kv':
@@ -259,7 +265,7 @@ export function UiView({ ui }: { ui: ToolUi }) {
     case 'table':
       return <TableView ui={ui} />
     case 'images':
-      return <ImagesView ui={ui} />
+      return <ImagesView ui={ui} itemId={itemId} />
     case 'screen':
       return (
         <Section>
@@ -284,7 +290,9 @@ export function UiView({ ui }: { ui: ToolUi }) {
 export function AgentDetails({
   payload,
   status,
+  itemId,
 }: {
+  itemId: number
   payload: ToolPayload
   status: AgentItemStatus
 }) {
@@ -307,7 +315,7 @@ export function AgentDetails({
           <Code>{input}</Code>
         </Section>
       )}
-      {payload.ui && <UiView ui={payload.ui} />}
+      {payload.ui && <UiView ui={payload.ui} itemId={itemId} />}
     </div>
   )
 }

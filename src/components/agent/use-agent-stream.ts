@@ -2,7 +2,8 @@
  * Live agent timeline for one session: SSE (`/api/agent/stream`) with a DB
  * backfill, merged by item id. Reconnects from the earliest still-running
  * item so finished updates are never missed; after 2 consecutive errors it
- * falls back to 400 ms polling of `listAgentItems`.
+ * polls `listAgentItems` (400 ms while running, 3 s idle) and retries the
+ * stream every 10 s, stopping the polling once it reconnects.
  */
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -11,6 +12,9 @@ import { mergeItems } from '@/lib/agent/timeline'
 import { listAgentItems, listAgentSessions } from '@/server/functions/agent'
 
 const POLL_MS = 400
+const POLL_IDLE_MS = 3000
+/** While polling, try the stream again this often */
+const SSE_RETRY_MS = 10_000
 const RECONNECT_MS = 1000
 
 /** Resume point: just before the earliest running item, else the last seq. */
@@ -44,65 +48,95 @@ export function useAgentStream(sessionId: number | null): {
     let disposed = false
     let es: EventSource | null = null
     let errors = 0
-    let timer: ReturnType<typeof setTimeout> | null = null
+    /** true after SSE failed twice: poll, and probe SSE every SSE_RETRY_MS */
+    let polling = false
+    let pollTimer: ReturnType<typeof setTimeout> | null = null
+    let sseTimer: ReturnType<typeof setTimeout> | null = null
+    let running = false
 
     const apply = (incoming: Array<AgentItem>) => {
       if (disposed || incoming.length === 0) return
       itemsRef.current = mergeItems(itemsRef.current, incoming)
       setItems(itemsRef.current)
     }
+    const clear = (t: ReturnType<typeof setTimeout> | null) => {
+      if (t) clearTimeout(t)
+      return null
+    }
 
     const poll = async () => {
-      if (disposed) return
+      pollTimer = null
+      if (disposed || !polling) return
       try {
         const r = await listAgentItems({
           data: { sessionId, after: resumeAfter(itemsRef.current) },
         })
-        if (disposed) return
+        if (disposed || !polling) return
         apply(r.items)
         setSession(r.session)
+        running = r.session?.status === 'running'
         setConnected(true)
       } catch {
         if (!disposed) setConnected(false)
       }
-      if (!disposed) timer = setTimeout(poll, POLL_MS)
+      if (!disposed && polling) {
+        // Fast while a turn runs, slow when idle
+        pollTimer = setTimeout(poll, running ? POLL_MS : POLL_IDLE_MS)
+      }
+    }
+
+    const startPolling = () => {
+      if (polling) return
+      polling = true
+      void poll()
+    }
+    const stopPolling = () => {
+      polling = false
+      pollTimer = clear(pollTimer)
     }
 
     const connect = () => {
+      sseTimer = null
       if (disposed) return
       const after = resumeAfter(itemsRef.current)
-      es = new EventSource(
+      const source = new EventSource(
         `/api/agent/stream?session=${sessionId}&after=${after}`,
       )
-      es.onopen = () => {
+      es = source
+      source.onopen = () => {
         errors = 0
+        stopPolling()
         setConnected(true)
       }
-      es.addEventListener('item', (e) => {
+      source.addEventListener('item', (e) => {
         errors = 0
         apply([JSON.parse((e as MessageEvent<string>).data) as AgentItem])
       })
-      es.addEventListener('session', (e) => {
+      source.addEventListener('session', (e) => {
         errors = 0
         if (!disposed) {
-          setSession(
-            JSON.parse((e as MessageEvent<string>).data) as AgentSessionRow,
-          )
+          const next = JSON.parse(
+            (e as MessageEvent<string>).data,
+          ) as AgentSessionRow
+          running = next.status === 'running'
+          setSession(next)
         }
       })
-      es.addEventListener('gone', () => {
+      source.addEventListener('gone', () => {
         if (!disposed) setSession(null)
       })
-      es.onerror = () => {
-        es?.close()
-        es = null
+      source.onerror = () => {
+        source.close()
+        if (es === source) es = null
         if (disposed) return
-        setConnected(false)
         errors++
-        if (errors >= 2) {
-          void poll()
+        if (polling || errors >= 2) {
+          // Fall back to polling; probe SSE again later
+          startPolling()
+          sseTimer = setTimeout(connect, SSE_RETRY_MS)
         } else {
-          timer = setTimeout(connect, RECONNECT_MS)
+          setConnected(false)
+          sseTimer = setTimeout(connect, RECONNECT_MS)
         }
       }
     }
@@ -111,7 +145,8 @@ export function useAgentStream(sessionId: number | null): {
     return () => {
       disposed = true
       es?.close()
-      if (timer) clearTimeout(timer)
+      stopPolling()
+      sseTimer = clear(sseTimer)
     }
   }, [sessionId])
 

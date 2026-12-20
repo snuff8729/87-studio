@@ -48,13 +48,14 @@ const tool = (
 const base = { system: 'SYS', summary: null, images: new Map(), vision: true }
 
 describe('buildLlmMessages', () => {
-  it('skips compacted items and puts the summary second', () => {
+  it('skips compacted items and puts the summary into the system message', () => {
     seq = 0
     const items = [
       user('old'),
       asst('old reply'),
       user('new'),
       asst('new reply'),
+      user('next'),
     ]
     const msgs = buildLlmMessages({
       ...base,
@@ -63,10 +64,14 @@ describe('buildLlmMessages', () => {
       compactedThroughSeq: 2,
     })
     expect(msgs).toEqual([
-      { role: 'system', content: 'SYS' },
-      { role: 'user', content: '[Conversation summary]\nThey talked about X' },
+      {
+        role: 'system',
+        content:
+          'SYS\n\n[Summary of the earlier conversation]\nThey talked about X',
+      },
       { role: 'user', content: 'new' },
       { role: 'assistant', content: 'new reply' },
+      { role: 'user', content: 'next' },
     ])
   })
 
@@ -79,6 +84,7 @@ describe('buildLlmMessages', () => {
       mk('reasoning', { text: 'thinking' }),
       tool('b', 'query', '{"rows":[]}', 7),
       asst('done'),
+      user('more'),
     ]
     const msgs = buildLlmMessages({ ...base, items, compactedThroughSeq: 0 })
     expect(msgs.slice(1)).toEqual([
@@ -102,6 +108,7 @@ describe('buildLlmMessages', () => {
       { role: 'tool', tool_call_id: 'a', content: '{"p":1}' },
       { role: 'tool', tool_call_id: 'b', content: '{"rows":[]}' },
       { role: 'assistant', content: 'done' },
+      { role: 'user', content: 'more' },
     ])
   })
 
@@ -194,10 +201,114 @@ describe('buildLlmMessages', () => {
     expect(s).not.toContain('secret thoughts')
     expect(s).toContain('[Current screen]')
     expect(s).toContain('/gallery')
-    expect(msgs[msgs.length - 1]).toEqual({
-      role: 'assistant',
-      content: 'partial',
+    // A retried turn never ends on the partial assistant reply
+    expect(msgs[msgs.length - 1].role).toBe('user')
+    expect(s).not.toContain('partial')
+  })
+
+  it('sends invalid tool arguments back as {}', () => {
+    seq = 0
+    const items = [
+      user('x'),
+      mk(
+        'tool',
+        {
+          callId: 'q',
+          name: 'get_project',
+          args: null,
+          argsRaw: '{"projectId":',
+          error: 'Invalid JSON arguments',
+          step: 2,
+        },
+        'error',
+      ),
+      tool('r', 'get_project', 'ok', 3),
+    ]
+    items[2] = mk('tool', {
+      callId: 'r',
+      name: 'get_project',
+      args: { projectId: 1 },
+      argsRaw: '{"projectId":1}',
+      result: 'ok',
+      step: 3,
     })
+    const msgs = buildLlmMessages({ ...base, items, compactedThroughSeq: 0 })
+    const calls = msgs.flatMap((m) =>
+      m.role === 'assistant' ? (m.tool_calls ?? []) : [],
+    )
+    expect(calls.map((c) => c.function.arguments)).toEqual([
+      '{}',
+      '{"projectId":1}',
+    ])
+    const toolMsg = msgs.find((m) => m.role === 'tool')
+    expect(toolMsg?.content).toContain('Invalid JSON arguments')
+  })
+
+  it('merges adjacent user messages (failed turn, then a new message)', () => {
+    seq = 0
+    const items = [
+      user('first'),
+      mk('assistant', { text: 'broken' }, 'error'),
+      mk('notice', { level: 'error', code: 'auth', text: 'x' }),
+      user('second'),
+    ]
+    const msgs = buildLlmMessages({ ...base, items, compactedThroughSeq: 0 })
+    expect(msgs).toEqual([
+      { role: 'system', content: 'SYS' },
+      { role: 'user', content: 'first\n\nsecond' },
+    ])
+  })
+
+  it('merges a tool-image user message with the next user message', () => {
+    seq = 0
+    const items = [
+      user('look'),
+      tool('a', 'view_images', '{}', 2, [5]),
+      user('and now?', [{ type: 'image', imageId: 9 }]),
+    ]
+    const images = new Map([
+      [imageKey({ imageId: 5 }), 'data:5'],
+      [imageKey({ imageId: 9 }), 'data:9'],
+    ])
+    const msgs = buildLlmMessages({
+      ...base,
+      images,
+      items,
+      compactedThroughSeq: 0,
+    })
+    const roles = msgs.map((m) => m.role)
+    expect(roles).toEqual(['system', 'user', 'assistant', 'tool', 'user'])
+    expect(msgs[4].content).toEqual([
+      { type: 'text', text: '[view_images result images]' },
+      { type: 'image_url', image_url: { url: 'data:5' } },
+      { type: 'text', text: 'and now?' },
+      { type: 'image_url', image_url: { url: 'data:9' } },
+    ])
+  })
+
+  it('sends an image as a picture only at its most recent occurrence', () => {
+    seq = 0
+    const items = [
+      user('see', [{ type: 'image', imageId: 3 }]),
+      asst('ok'),
+      user('again', [{ type: 'image', imageId: 3 }]),
+    ]
+    const images = new Map([[imageKey({ imageId: 3 }), 'data:3']])
+    const msgs = buildLlmMessages({
+      ...base,
+      images,
+      items,
+      compactedThroughSeq: 0,
+    })
+    expect(msgs[1].content).toEqual([
+      { type: 'text', text: 'see' },
+      { type: 'text', text: imagePlaceholder({ imageId: 3 }) },
+    ])
+    expect(msgs[3].content).toEqual([
+      { type: 'text', text: 'again' },
+      { type: 'image_url', image_url: { url: 'data:3' } },
+    ])
+    expect(JSON.stringify(msgs).match(/"type":"image_url"/g)).toHaveLength(1)
   })
 
   it('gives canceled tool calls a result so the pairing stays valid', () => {

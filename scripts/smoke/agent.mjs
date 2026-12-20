@@ -605,6 +605,10 @@ if (ONLY !== 'mobile') {
     ),
     '10 reply after Retry',
   )
+  check(
+    (await notice.locator('[data-agent-retry]').count()) === 0,
+    '10 the old notice no longer offers Retry',
+  )
 
   // ══════════════════════ 9. slash + compaction ══════════════════════
   await send('/rename Smoke renamed')

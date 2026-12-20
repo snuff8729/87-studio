@@ -15,7 +15,6 @@ import {
 } from '../services/agent/config'
 import {
   createSession,
-  deleteSession,
   getSession,
   listItems,
   listSessions,
@@ -27,6 +26,7 @@ import { publishGlobal } from '../services/agent/events'
 import {
   cancelQueued,
   compactSession,
+  deleteAgentSessionNow,
   editQueued,
   pubSession,
   recoverAgentSessions,
@@ -35,7 +35,6 @@ import {
   sendQueuedNow,
   setSessionLocale,
   stopTurn,
-  whenIdle,
 } from '../services/agent/runner'
 import { listModels, testConnection } from '../services/agent/llm-client'
 import { saveAgentAttachment } from '../services/agent/attachments'
@@ -46,6 +45,20 @@ import type {
 } from '@/lib/agent/types'
 
 import { imageThumbUrl } from '@/lib/agent/urls'
+import {
+  AgentInputError,
+  bool,
+  nonNegInt,
+  obj,
+  optBool,
+  optPosInt,
+  optStr,
+  posInt,
+  queuedId,
+  str,
+  attachments as vAttachments,
+  screen as vScreen,
+} from '@/lib/agent/validate'
 
 const log = createLogger('fn.agent')
 
@@ -94,7 +107,27 @@ export interface AgentSettingsInput {
 }
 
 export const saveAgentSettings = createServerFn({ method: 'POST' })
-  .inputValidator((d: AgentSettingsInput) => d)
+  .inputValidator((d: AgentSettingsInput): AgentSettingsInput => {
+    const o = obj(d)
+    const ctx = o.contextTokens
+    if (ctx !== undefined && typeof ctx !== 'number') {
+      throw new AgentInputError('Invalid contextTokens')
+    }
+    return {
+      baseUrl: optStr(o.baseUrl, 'baseUrl', 2000),
+      apiKey: optStr(o.apiKey, 'apiKey', 4000),
+      model: optStr(o.model, 'model', 500),
+      contextTokens: ctx,
+      vision: optBool(o.vision, 'vision'),
+      expandReasoning: optBool(o.expandReasoning, 'expandReasoning'),
+      autoScreen: optBool(o.autoScreen, 'autoScreen'),
+      extraInstructions: optStr(
+        o.extraInstructions,
+        'extraInstructions',
+        20_000,
+      ),
+    }
+  })
   .handler(async ({ data }) => {
     const K = AGENT_SETTING_KEYS
     const str = (key: string, v: string | undefined) => {
@@ -130,7 +163,9 @@ export const saveAgentSettings = createServerFn({ method: 'POST' })
 // ─── Sessions ──────────────────────────────────────────────────────────────
 
 export const listAgentSessions = createServerFn({ method: 'GET' })
-  .inputValidator((d: { archived?: boolean } | undefined) => d ?? {})
+  .inputValidator((d: { archived?: boolean } | undefined) => ({
+    archived: d == null ? false : !!optBool(obj(d).archived, 'archived'),
+  }))
   .handler(async ({ data }): Promise<Array<AgentSessionRow>> => {
     recoverAgentSessions()
     return listSessions({ archived: !!data.archived })
@@ -145,7 +180,10 @@ export const createAgentSession = createServerFn({ method: 'POST' }).handler(
 )
 
 export const renameAgentSession = createServerFn({ method: 'POST' })
-  .inputValidator((d: { id: number; title: string }) => d)
+  .inputValidator((d: { id: number; title: string }) => {
+    const o = obj(d)
+    return { id: posInt(o.id), title: str(o.title, 'title', 1000) }
+  })
   .handler(async ({ data }) => {
     const s = updateSession(data.id, { title: data.title.trim().slice(0, 120) })
     publishSessionChange(data.id)
@@ -153,7 +191,10 @@ export const renameAgentSession = createServerFn({ method: 'POST' })
   })
 
 export const archiveAgentSession = createServerFn({ method: 'POST' })
-  .inputValidator((d: { id: number; archived: boolean }) => d)
+  .inputValidator((d: { id: number; archived: boolean }) => {
+    const o = obj(d)
+    return { id: posInt(o.id), archived: bool(o.archived, 'archived') }
+  })
   .handler(async ({ data }) => {
     const s = updateSession(data.id, {
       archivedAt: data.archived ? nowText() : null,
@@ -163,17 +204,15 @@ export const archiveAgentSession = createServerFn({ method: 'POST' })
   })
 
 export const deleteAgentSession = createServerFn({ method: 'POST' })
-  .inputValidator((d: { id: number }) => d)
+  .inputValidator((d: { id: number }) => ({ id: posInt(obj(d).id) }))
   .handler(async ({ data }) => {
-    stopTurn(data.id)
-    await whenIdle(data.id)
-    deleteSession(data.id)
+    await deleteAgentSessionNow(data.id)
     publishGlobal({ type: 'session', sessionId: data.id })
     return { success: true }
   })
 
 export const markAgentSessionSeen = createServerFn({ method: 'POST' })
-  .inputValidator((d: { id: number }) => d)
+  .inputValidator((d: { id: number }) => ({ id: posInt(obj(d).id) }))
   .handler(async ({ data }) => {
     const s = updateSession(data.id, { lastSeenAt: nowText() })
     publishSessionChange(data.id)
@@ -181,11 +220,17 @@ export const markAgentSessionSeen = createServerFn({ method: 'POST' })
   })
 
 export const listAgentItems = createServerFn({ method: 'GET' })
-  .inputValidator((d: { sessionId: number; after?: number }) => d)
+  .inputValidator((d: { sessionId: number; after?: number }) => {
+    const o = obj(d)
+    return {
+      sessionId: posInt(o.sessionId, 'session id'),
+      after: o.after == null ? 0 : nonNegInt(o.after, 'after'),
+    }
+  })
   .handler(async ({ data }) => {
     recoverAgentSessions()
     return {
-      items: listItems(data.sessionId, data.after ?? 0),
+      items: listItems(data.sessionId, data.after),
       session: getSession(data.sessionId),
     }
   })
@@ -194,9 +239,9 @@ export const listAgentItems = createServerFn({ method: 'GET' })
 
 /** The app tab reports what it shows (debounced); read by get_current_screen. */
 export const reportScreen = createServerFn({ method: 'POST' })
-  .inputValidator((d: ScreenContext) => d)
+  .inputValidator((d: ScreenContext) => vScreen(d))
   .handler(async ({ data }) => {
-    if (data && typeof data.route === 'string') setLatestScreen(data)
+    setLatestScreen(data)
     return { ok: true }
   })
 
@@ -210,7 +255,15 @@ export const sendAgentMessage = createServerFn({ method: 'POST' })
       text: string
       attachments: Array<Attachment>
       locale?: string
-    }) => d,
+    }) => {
+      const o = obj(d)
+      return {
+        sessionId: optPosInt(o.sessionId, 'session id'),
+        text: str(o.text, 'text'),
+        attachments: vAttachments(o.attachments),
+        locale: optStr(o.locale, 'locale', 20),
+      }
+    },
   )
   .handler(async ({ data }) => {
     recoverAgentSessions()
@@ -222,13 +275,15 @@ export const sendAgentMessage = createServerFn({ method: 'POST' })
     if (data.locale) setSessionLocale(sessionId, data.locale)
     await sendMessage(sessionId, {
       text: data.text,
-      attachments: data.attachments ?? [],
+      attachments: data.attachments,
     })
     return { sessionId }
   })
 
 export const stopAgentTurn = createServerFn({ method: 'POST' })
-  .inputValidator((d: { sessionId: number }) => d)
+  .inputValidator((d: { sessionId: number }) => ({
+    sessionId: posInt(obj(d).sessionId, 'session id'),
+  }))
   .handler(async ({ data }) => {
     stopTurn(data.sessionId)
     return { ok: true }
@@ -236,17 +291,30 @@ export const stopAgentTurn = createServerFn({ method: 'POST' })
 
 export const retryAgentTurn = createServerFn({ method: 'POST' })
   .inputValidator(
-    (d: { sessionId: number; userSeq: number; locale?: string }) => d,
+    (d: { sessionId: number; userSeq: number; locale?: string }) => {
+      const o = obj(d)
+      return {
+        sessionId: posInt(o.sessionId, 'session id'),
+        userSeq: posInt(o.userSeq, 'userSeq'),
+        locale: optStr(o.locale, 'locale', 20),
+      }
+    },
   )
   .handler(async ({ data }) => {
     if (data.locale) setSessionLocale(data.sessionId, data.locale)
-    retryTurn(data.sessionId, data.userSeq)
-    return { ok: true }
+    // false: busy, or a newer message exists (stale Retry)
+    return { ok: retryTurn(data.sessionId, data.userSeq) }
   })
 
 /** `/compact [instruction]`; `ok: false` while a turn runs or nothing to compact. */
 export const compactAgentSession = createServerFn({ method: 'POST' })
-  .inputValidator((d: { sessionId: number; instruction?: string }) => d)
+  .inputValidator((d: { sessionId: number; instruction?: string }) => {
+    const o = obj(d)
+    return {
+      sessionId: posInt(o.sessionId, 'session id'),
+      instruction: optStr(o.instruction, 'instruction', 4000),
+    }
+  })
   .handler(async ({ data }) => {
     const ok = await compactSession(
       data.sessionId,
@@ -256,21 +324,34 @@ export const compactAgentSession = createServerFn({ method: 'POST' })
   })
 
 export const editAgentQueued = createServerFn({ method: 'POST' })
-  .inputValidator((d: { sessionId: number; id: string; text: string }) => d)
+  .inputValidator((d: { sessionId: number; id: string; text: string }) => {
+    const o = obj(d)
+    return {
+      sessionId: posInt(o.sessionId, 'session id'),
+      id: queuedId(o.id),
+      text: str(o.text, 'text'),
+    }
+  })
   .handler(async ({ data }) => {
     editQueued(data.sessionId, data.id, data.text)
     return { ok: true }
   })
 
 export const cancelAgentQueued = createServerFn({ method: 'POST' })
-  .inputValidator((d: { sessionId: number; id: string }) => d)
+  .inputValidator((d: { sessionId: number; id: string }) => {
+    const o = obj(d)
+    return { sessionId: posInt(o.sessionId, 'session id'), id: queuedId(o.id) }
+  })
   .handler(async ({ data }) => {
     cancelQueued(data.sessionId, data.id)
     return { ok: true }
   })
 
 export const sendAgentQueuedNow = createServerFn({ method: 'POST' })
-  .inputValidator((d: { sessionId: number; id: string }) => d)
+  .inputValidator((d: { sessionId: number; id: string }) => {
+    const o = obj(d)
+    return { sessionId: posInt(o.sessionId, 'session id'), id: queuedId(o.id) }
+  })
   .handler(async ({ data }) => {
     sendQueuedNow(data.sessionId, data.id)
     return { ok: true }
@@ -285,18 +366,41 @@ export interface AgentConnectionOverride {
   model?: string
 }
 
-function connectionConfig(o: AgentConnectionOverride | undefined) {
+const sameBase = (a: string, b: string) =>
+  a.trim().replace(/\/+$/, '').toLowerCase() ===
+  b.trim().replace(/\/+$/, '').toLowerCase()
+
+/**
+ * Override → effective connection. The saved key is only used for the saved
+ * base URL: testing another server without typing a key sends no key, so it
+ * never leaks to a different provider.
+ */
+function connectionConfig(o: AgentConnectionOverride) {
   const c = getAgentConfig()
+  const baseUrl = o.baseUrl?.trim() || c.baseUrl
+  const typed = o.apiKey?.trim()
   return {
-    baseUrl: o?.baseUrl?.trim() || c.baseUrl,
-    apiKey: o?.apiKey !== undefined ? o.apiKey.trim() : c.apiKey,
-    model: o?.model?.trim() || c.model,
+    baseUrl,
+    apiKey: typed ? typed : sameBase(baseUrl, c.baseUrl) ? c.apiKey : '',
+    model: o.model?.trim() || c.model,
+  }
+}
+
+function connectionInput(d: unknown): AgentConnectionOverride {
+  if (d == null) return {}
+  const o = obj(d)
+  return {
+    baseUrl: optStr(o.baseUrl, 'baseUrl', 2000),
+    apiKey: optStr(o.apiKey, 'apiKey', 4000),
+    model: optStr(o.model, 'model', 500),
   }
 }
 
 /** One request with a `ping` tool → reachable / tool calls supported / error kind. */
 export const testAgentConnection = createServerFn({ method: 'POST' })
-  .inputValidator((d: AgentConnectionOverride | undefined) => d ?? {})
+  .inputValidator((d: AgentConnectionOverride | undefined) =>
+    connectionInput(d),
+  )
   .handler(async ({ data }) => {
     const cfg = connectionConfig(data)
     if (!cfg.baseUrl || !cfg.model) {
@@ -312,7 +416,9 @@ export const testAgentConnection = createServerFn({ method: 'POST' })
 
 /** Model ids from `GET {baseUrl}/models` ([] when unsupported). */
 export const listAgentModels = createServerFn({ method: 'POST' })
-  .inputValidator((d: AgentConnectionOverride | undefined) => d ?? {})
+  .inputValidator((d: AgentConnectionOverride | undefined) =>
+    connectionInput(d),
+  )
   .handler(async ({ data }) => {
     const cfg = connectionConfig(data)
     if (!cfg.baseUrl) return []
@@ -329,7 +435,14 @@ export const listAgentModels = createServerFn({ method: 'POST' })
  */
 export const uploadAgentAttachment = createServerFn({ method: 'POST' })
   .inputValidator(
-    (d: { sessionId: number | null; dataBase64: string; mime: string }) => d,
+    (d: { sessionId: number | null; dataBase64: string; mime: string }) => {
+      const o = obj(d)
+      return {
+        sessionId: optPosInt(o.sessionId, 'session id'),
+        dataBase64: str(o.dataBase64, 'image data', 40 * 1024 * 1024),
+        mime: str(o.mime, 'mime', 100),
+      }
+    },
   )
   .handler(async ({ data }) => {
     let sessionId = data.sessionId
@@ -353,10 +466,14 @@ function publishSessionChange(id: number) {
 
 /** Thumbnail URLs of gallery images attached to messages (missing ids are left out). */
 export const getAgentImageThumbs = createServerFn({ method: 'GET' })
-  .inputValidator((d: { ids: Array<number> }) => d)
+  .inputValidator((d: { ids: Array<number> }) => {
+    const ids = obj(d).ids
+    if (!Array.isArray(ids)) throw new AgentInputError('Invalid ids')
+    return { ids: ids.slice(0, 200) as Array<unknown> }
+  })
   .handler(async ({ data }) => {
     const ids = [...new Set(data.ids)]
-      .filter((n) => Number.isInteger(n) && n > 0)
+      .filter((n): n is number => Number.isSafeInteger(n) && (n as number) > 0)
       .slice(0, 64)
     if (ids.length === 0) return []
     return db

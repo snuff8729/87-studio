@@ -15,6 +15,7 @@ import {
 import { getLatestScreen } from './screen-state'
 import {
   appendItem,
+  deleteSession as deleteSessionRow,
   getSession,
   listItems,
   listRunningItems,
@@ -56,6 +57,7 @@ import {
   shouldAutoCompact,
 } from '@/lib/agent/context'
 import { LlmError } from '@/lib/agent/sse'
+import { hasLaterUser } from '@/lib/agent/retry'
 
 const log = createLogger('agent.runner')
 
@@ -102,6 +104,8 @@ interface RunnerGlobals {
   locales: Map<number, string>
   /** Sessions whose older tool results are trimmed (failed compaction) */
   trimmed: Set<number>
+  /** Sessions being deleted: nothing new may start (no queued follow-ups) */
+  deleting: Set<number>
   recovered: boolean
   llm: LlmImpl
 }
@@ -111,9 +115,12 @@ const state: RunnerGlobals = (g.__studioAgentRunner ??= {
   runs: new Map(),
   locales: new Map(),
   trimmed: new Set(),
+  deleting: new Set(),
   recovered: false,
   llm: realLlm,
 })
+// Older dev-server globals (before `deleting` existed)
+state.deleting ??= new Set()
 
 export function __setLlmForTests(fake: LlmImpl | null): void {
   state.llm = fake ?? realLlm
@@ -204,7 +211,9 @@ export async function sendMessage(
   msg: OutgoingMessage,
 ): Promise<void> {
   const session = getSession(sessionId)
-  if (!session) throw new Error(`agent session ${sessionId} not found`)
+  if (!session || state.deleting.has(sessionId)) {
+    throw new Error(`agent session ${sessionId} not found`)
+  }
   const clean: OutgoingMessage = {
     text: String(msg.text ?? ''),
     attachments: Array.isArray(msg.attachments) ? msg.attachments : [],
@@ -221,6 +230,7 @@ export async function sendMessage(
 }
 
 function startTurn(sessionId: number, msg: OutgoingMessage): void {
+  if (state.deleting.has(sessionId) || !getSession(sessionId)) return
   const user = add(sessionId, 'user', {
     text: msg.text,
     attachments: msg.attachments,
@@ -232,14 +242,40 @@ export function stopTurn(sessionId: number): void {
   state.runs.get(sessionId)?.abort.abort()
 }
 
-/** Re-run the turn of an existing user message (after an error). */
-export function retryTurn(sessionId: number, userSeq: number): void {
-  if (isRunning(sessionId)) return
-  const user = listItems(sessionId, userSeq - 1).find(
-    (i) => i.seq === userSeq && i.kind === 'user',
-  )
+/**
+ * Re-run the turn of an existing user message (after an error). Refused once
+ * a newer user message exists — the history has moved on.
+ */
+export function retryTurn(sessionId: number, userSeq: number): boolean {
+  if (isRunning(sessionId) || state.deleting.has(sessionId)) return false
+  const items = listItems(sessionId)
+  const user = items.find((i) => i.seq === userSeq && i.kind === 'user')
   if (!user) throw new Error(`user message ${userSeq} not found`)
+  if (hasLaterUser(items, userSeq)) return false
   runTurn(sessionId, userSeq)
+  return true
+}
+
+/**
+ * Delete a session: nothing new may start (queued messages and "send now" are
+ * dropped), the running turn or compaction is stopped and awaited, then the
+ * rows and attachment files go.
+ */
+export async function deleteAgentSessionNow(sessionId: number): Promise<void> {
+  state.deleting.add(sessionId)
+  try {
+    const run = state.runs.get(sessionId)
+    if (run) {
+      run.next = undefined
+      run.abort.abort()
+      await run.done
+    }
+    deleteSessionRow(sessionId)
+    state.locales.delete(sessionId)
+    state.trimmed.delete(sessionId)
+  } finally {
+    state.deleting.delete(sessionId)
+  }
 }
 
 export function editQueued(sessionId: number, id: string, text: string): void {
@@ -260,7 +296,7 @@ export function cancelQueued(sessionId: number, id: string): void {
 export function sendQueuedNow(sessionId: number, id: string): void {
   const s = getSession(sessionId)
   const msg = s?.queued.find((q) => q.id === id)
-  if (!s || !msg) return
+  if (!s || !msg || state.deleting.has(sessionId)) return
   setSession(sessionId, { queued: s.queued.filter((q) => q.id !== id) })
   const run = state.runs.get(sessionId)
   if (run) {
@@ -364,15 +400,7 @@ function runTurn(sessionId: number, userSeq: number): void {
       void generateTitle(sessionId)
     }
 
-    // Next message: "send now" override, else the queue head (not after errors)
-    let next = run.next
-    if (!next && outcome !== 'error') {
-      const fresh = getSession(sessionId)
-      if (fresh && fresh.queued.length > 0) {
-        next = fresh.queued[0]
-        setSession(sessionId, { queued: fresh.queued.slice(1) })
-      }
-    }
+    const next = takeNext(sessionId, run, outcome)
     resolveDone()
     if (next)
       startTurn(sessionId, { text: next.text, attachments: next.attachments })
@@ -388,6 +416,21 @@ function runTurn(sessionId: number, userSeq: number): void {
       if (state.runs.get(sessionId) === run) state.runs.delete(sessionId)
       resolveDone()
     })
+}
+
+/** Next message after a run: "send now" override, else the queue head (not after errors, never while deleting). */
+function takeNext(
+  sessionId: number,
+  run: RunState,
+  outcome: 'done' | 'stopped' | 'error',
+): QueuedMessage | undefined {
+  if (state.deleting.has(sessionId)) return undefined
+  if (run.next) return run.next
+  if (outcome === 'error') return undefined
+  const fresh = getSession(sessionId)
+  if (!fresh || fresh.queued.length === 0) return undefined
+  setSession(sessionId, { queued: fresh.queued.slice(1) })
+  return fresh.queued[0]
 }
 
 interface Built {
@@ -684,13 +727,50 @@ function transcript(items: Array<AgentItem>): string {
   return lines.join('\n')
 }
 
-/** Manual `/compact [instruction]`. */
+/**
+ * Manual `/compact [instruction]`. Runs like a turn: the session is busy
+ * (messages sent meanwhile are queued, Stop aborts it) and the queue head is
+ * sent afterwards. `false` when busy or nothing to compact.
+ */
 export async function compactSession(
   sessionId: number,
   instruction?: string,
 ): Promise<boolean> {
-  if (isRunning(sessionId)) return false
-  return compact(sessionId, 'manual', instruction)
+  const session = getSession(sessionId)
+  if (!session || isRunning(sessionId) || state.deleting.has(sessionId)) {
+    return false
+  }
+  const abort = new AbortController()
+  let resolveDone!: () => void
+  const run: RunState = {
+    abort,
+    done: new Promise<void>((r) => (resolveDone = r)),
+  }
+  state.runs.set(sessionId, run)
+  const before = session.status
+  setSession(sessionId, { status: 'running' })
+  let ok = false
+  let outcome: 'done' | 'stopped' = 'done'
+  try {
+    ok = await compact(sessionId, 'manual', instruction, abort.signal)
+  } catch {
+    outcome = 'stopped'
+  } finally {
+    state.runs.delete(sessionId)
+  }
+  let next: QueuedMessage | undefined
+  if (getSession(sessionId)) {
+    // Compaction doesn't settle an earlier error: keep that status
+    setSession(sessionId, {
+      status: before === 'running' || before === 'idle' ? 'idle' : before,
+    })
+    next = takeNext(sessionId, run, outcome)
+  }
+  resolveDone()
+  if (next) {
+    startTurn(sessionId, { text: next.text, attachments: next.attachments })
+  }
+  return ok
 }
 
 async function compact(
@@ -736,6 +816,14 @@ async function compact(
       signal,
     })
     if (!summary.trim()) throw new Error('empty summary')
+    if (signal?.aborted) throw new Error('aborted')
+    // Never move the compaction point backwards (a newer compaction won)
+    const fresh = getSession(sessionId)
+    if (!fresh) return false
+    if (cut <= fresh.compactedThroughSeq) {
+      patch(divider.id, { status: 'canceled' })
+      return false
+    }
     updateSession(sessionId, {
       summary: summary.trim(),
       compactedThroughSeq: cut,

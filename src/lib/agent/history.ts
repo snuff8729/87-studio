@@ -1,7 +1,10 @@
 /**
  * Rebuild the OpenAI message list from timeline items (pure). Spec §5.2, §6.2.
- * Items with seq ≤ compactedThroughSeq are replaced by the compaction summary;
- * reasoning, notices and dividers never go to the model.
+ * Items with seq ≤ compactedThroughSeq are replaced by the compaction summary
+ * (appended to the system message); reasoning, notices and dividers never go
+ * to the model. The result suits strict chat templates (Mistral, vLLM,
+ * llama.cpp): no two user messages in a row, valid JSON tool arguments, and
+ * never ending on a plain assistant message.
  */
 import type { ChatContentPart, ChatMessage } from './openai-types'
 import type { AgentItem, ToolPayload } from './types'
@@ -22,7 +25,7 @@ export function imagePlaceholder(ref: ImageRef): string {
     : '[uploaded image — seen earlier; no longer attached]'
 }
 
-function itemRefs(item: AgentItem): Array<ImageRef> {
+export function itemRefs(item: AgentItem): Array<ImageRef> {
   if (item.kind === 'user') {
     const out: Array<ImageRef> = []
     for (const a of item.payload.attachments ?? []) {
@@ -59,17 +62,85 @@ export function collectImageRefs(
   return out
 }
 
-function imageParts(
-  refs: Array<ImageRef>,
+/**
+ * Picture parts for image refs: each image is sent as a picture only once, at
+ * its most recent occurrence (earlier occurrences get the placeholder).
+ * `remaining` counts the occurrences still ahead in the forward walk.
+ */
+function makeImageParts(
+  remaining: Map<string, number>,
   images: Map<string, string>,
   vision: boolean,
-): Array<ChatContentPart> {
-  return refs.map((ref) => {
-    const url = vision ? images.get(imageKey(ref)) : undefined
-    return url
-      ? { type: 'image_url', image_url: { url } }
-      : { type: 'text', text: imagePlaceholder(ref) }
-  })
+) {
+  return (refs: Array<ImageRef>): Array<ChatContentPart> =>
+    refs.map((ref) => {
+      const key = imageKey(ref)
+      const left = (remaining.get(key) ?? 1) - 1
+      remaining.set(key, left)
+      const url = vision && left <= 0 ? images.get(key) : undefined
+      return url
+        ? { type: 'image_url', image_url: { url } }
+        : { type: 'text', text: imagePlaceholder(ref) }
+    })
+}
+
+/** The arguments as sent back to the model: valid JSON, else `{}`. */
+export function safeToolArguments(raw: string | undefined): string {
+  if (!raw || !raw.trim()) return '{}'
+  try {
+    JSON.parse(raw)
+    return raw
+  } catch {
+    // The tool message already carries the parse error
+    return '{}'
+  }
+}
+
+function toParts(c: string | Array<ChatContentPart>): Array<ChatContentPart> {
+  return typeof c === 'string' ? [{ type: 'text', text: c }] : c
+}
+
+/**
+ * Strict-template cleanup: adjacent user messages are merged, adjacent plain
+ * assistant messages are merged, and trailing plain assistant messages (a
+ * stopped / interrupted turn being retried) are dropped.
+ */
+export function normalizeMessages(
+  msgs: Array<ChatMessage>,
+): Array<ChatMessage> {
+  const out: Array<ChatMessage> = []
+  for (const m of msgs) {
+    const prev = out[out.length - 1] as ChatMessage | undefined
+    if (prev?.role === 'user' && m.role === 'user') {
+      out[out.length - 1] =
+        typeof prev.content === 'string' && typeof m.content === 'string'
+          ? { role: 'user', content: `${prev.content}\n\n${m.content}` }
+          : {
+              role: 'user',
+              content: [...toParts(prev.content), ...toParts(m.content)],
+            }
+      continue
+    }
+    if (
+      prev?.role === 'assistant' &&
+      m.role === 'assistant' &&
+      !prev.tool_calls &&
+      !m.tool_calls
+    ) {
+      out[out.length - 1] = {
+        role: 'assistant',
+        content: [prev.content, m.content].filter(Boolean).join('\n\n'),
+      }
+      continue
+    }
+    out.push(m)
+  }
+  while (out.length > 0) {
+    const last = out[out.length - 1]
+    if (last.role === 'assistant' && !last.tool_calls?.length) out.pop()
+    else break
+  }
+  return out
 }
 
 function userContent(
@@ -115,13 +186,15 @@ export function buildLlmMessages(
   )
   const images = new Map([...input.images].filter(([k]) => allowed.has(k)))
 
-  const msgs: Array<ChatMessage> = [{ role: 'system', content: system }]
-  if (summary && summary.trim()) {
-    msgs.push({
-      role: 'user',
-      content: `[Conversation summary]\n${summary.trim()}`,
-    })
-  }
+  const msgs: Array<ChatMessage> = [
+    {
+      role: 'system',
+      content:
+        summary && summary.trim()
+          ? `${system}\n\n[Summary of the earlier conversation]\n${summary.trim()}`
+          : system,
+    },
+  ]
 
   const items = input.items
     .filter(
@@ -132,6 +205,16 @@ export function buildLlmMessages(
         i.kind !== 'divider',
     )
     .sort((a, b) => a.seq - b.seq)
+
+  // Occurrences per image, so only the most recent one becomes a picture
+  const remaining = new Map<string, number>()
+  for (const it of items) {
+    for (const ref of itemRefs(it)) {
+      const key = imageKey(ref)
+      remaining.set(key, (remaining.get(key) ?? 0) + 1)
+    }
+  }
+  const imageParts = makeImageParts(remaining, images, vision)
 
   // Latest tool step (exempt from toolResultCap)
   let lastStepKey: string | null = null
@@ -156,7 +239,7 @@ export function buildLlmMessages(
       }
       msgs.push({
         role: 'user',
-        content: userContent(text, imageParts(itemRefs(item), images, vision)),
+        content: userContent(text, imageParts(itemRefs(item))),
       })
       i++
       continue
@@ -201,7 +284,7 @@ export function buildLlmMessages(
         type: 'function',
         function: {
           name: t.payload.name,
-          arguments: t.payload.argsRaw || '{}',
+          arguments: safeToolArguments(t.payload.argsRaw),
         },
       })),
     })
@@ -224,11 +307,11 @@ export function buildLlmMessages(
           role: 'user',
           content: [
             { type: 'text', text: '[view_images result images]' },
-            ...imageParts(refs, images, vision),
+            ...imageParts(refs),
           ],
         })
       }
     }
   }
-  return msgs
+  return normalizeMessages(msgs)
 }

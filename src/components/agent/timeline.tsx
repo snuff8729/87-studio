@@ -31,6 +31,7 @@ import type { AgentItem, AgentSessionRow, Attachment } from '@/lib/agent/types'
 import type { TimelineMode, TimelineNode } from '@/lib/agent/timeline'
 import type { SummaryPart } from '@/lib/agent/row-display'
 import { groupTimeline } from '@/lib/agent/timeline'
+import { retryableNoticeId } from '@/lib/agent/retry'
 import { buildRowDisplay, groupSentenceCounts } from '@/lib/agent/row-display'
 import { liveImageIds } from '@/lib/agent/sent-images'
 import { parseDbTime } from '@/lib/agent/format'
@@ -90,7 +91,11 @@ function ToolRow({ item }: { item: Extract<AgentItem, { kind: 'tool' }> }) {
       failed={d.error !== undefined}
       href={d.href}
       details={() => (
-        <AgentDetails payload={item.payload} status={item.status} />
+        <AgentDetails
+          payload={item.payload}
+          status={item.status}
+          itemId={item.id}
+        />
       )}
       data-agent-tool={item.payload.name}
     />
@@ -342,6 +347,11 @@ export function Timeline({
     [items, session?.compactedThroughSeq],
   )
   const running = session?.status === 'running'
+  // Only the latest error notice keeps a working Retry
+  const retryId = useMemo(
+    () => retryableNoticeId(items, session?.status),
+    [items, session?.status],
+  )
 
   const ctx = useMemo<TimelineContextValue>(
     () => ({
@@ -418,7 +428,12 @@ export function Timeline({
       case 'reasoning':
         return <WorkRow item={i} expandReasoning={expandReasoning} />
       case 'notice':
-        return <NoticeRow item={i} onRetry={onRetry} />
+        return (
+          <NoticeRow
+            item={i}
+            onRetry={i.id === retryId ? onRetry : undefined}
+          />
+        )
       case 'divider':
         return <DividerRow item={i} />
     }

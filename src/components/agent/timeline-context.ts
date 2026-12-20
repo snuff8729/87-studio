@@ -5,7 +5,7 @@ export interface TimelineContextValue {
   /** The scrolling timeline element (expand/collapse keeps the clicked row in place) */
   scrollRef: React.RefObject<HTMLDivElement | null>
   /** Gallery image ids the model still receives as pictures */
-  liveImages: Set<number>
+  liveImages: Map<number, number>
   expandReasoning: boolean
   /** Mobile: row details open in a bottom sheet */
   openSheet: ((s: { header: ReactNode; body: ReactNode }) => void) | null
@@ -15,7 +15,7 @@ export interface TimelineContextValue {
 
 export const TimelineContext = createContext<TimelineContextValue>({
   scrollRef: { current: null },
-  liveImages: new Set(),
+  liveImages: new Map(),
   expandReasoning: false,
   openSheet: null,
   unstick: () => {},

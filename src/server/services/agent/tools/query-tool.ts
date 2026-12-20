@@ -11,6 +11,7 @@ function queryDescription(): string {
   description = [
     'Run ONE read-only SQLite query (SELECT or WITH only) on the 87 Studio database to look up anything the other read tools do not cover: counts, searches across projects, scenes, prompts, images, bundles, styles, character parts, queue jobs.',
     'Results are capped at 200 rows and 2000 chars per cell; select only the columns you need and use WHERE/LIMIT. JSON columns can be read with json_extract / json_each. The settings table is not readable. Times out after 2 s.',
+    "To find images whose prompt contains a Danbooru tag as a whole token (ignoring weights, case and _ vs space), use prompt_has_tag(generated_images.metadata, 'tag') = 1.",
     '',
     'Schema (table(column type, →referenced table)):',
     buildSchemaSummary(),

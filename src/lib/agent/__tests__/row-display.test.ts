@@ -202,9 +202,18 @@ describe('liveImageIds', () => {
     expect(live.has(2)).toBe(false)
     expect(live.has(10)).toBe(true)
     // compacted past the first 9 → only #10 remains
-    expect([...liveImageIds(items, 109)]).toEqual([10])
-    expect(imageSentState(true, 10, live)).toBe('sent')
-    expect(imageSentState(false, 10, live)).toBe('not-sent')
-    expect(imageSentState(true, 1, live)).toBe('not-sent')
+    expect([...liveImageIds(items, 109).keys()]).toEqual([10])
+    const tenItem = items[9].id
+    expect(imageSentState(true, 10, live, tenItem)).toBe('sent')
+    expect(imageSentState(false, 10, live, tenItem)).toBe('not-sent')
+    expect(imageSentState(true, 1, live, items[0].id)).toBe('not-sent')
+  })
+
+  it('marks only the most recent occurrence of an image as sent', () => {
+    const a = toolItem(tp('view_images', { ids: [5] }, { images: [5] }), 201)
+    const b = toolItem(tp('view_images', { ids: [5] }, { images: [5] }), 202)
+    const live = liveImageIds([a, b], 0)
+    expect(imageSentState(true, 5, live, b.id)).toBe('sent')
+    expect(imageSentState(true, 5, live, a.id)).toBe('not-sent')
   })
 })
