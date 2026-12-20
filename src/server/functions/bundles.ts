@@ -11,6 +11,7 @@ import {
 import { createLogger } from '../services/logger'
 import { existsSync, unlinkSync } from '../data-fs'
 import { writePreviewImage } from '../services/preview-image'
+import { isStyleMigrationDone } from '../services/style-migration-runner'
 import type { StyleParams } from '@/lib/style-bundles'
 import type { BundleKind, WildcardMode } from '@/lib/wildcard'
 import type { LoraEntry } from '@/lib/loras'
@@ -27,12 +28,17 @@ function bundleKind(kind: unknown): BundleKind {
   return k
 }
 
+/** Leftover style bundles are hidden once the migration has completed. */
+function hideStyleBundles() {
+  return isStyleMigrationDone(db) ? ne(promptBundles.kind, 'style') : undefined
+}
+
 export const listBundles = createServerFn({ method: 'GET' }).handler(
   async () => {
     const bundles = db
       .select()
       .from(promptBundles)
-      .where(ne(promptBundles.kind, 'style'))
+      .where(hideStyleBundles())
       .orderBy(asc(promptBundles.name))
       .all()
 
@@ -88,7 +94,7 @@ export const listBundleNames = createServerFn({ method: 'GET' }).handler(
         loras: promptBundles.loras,
       })
       .from(promptBundles)
-      .where(ne(promptBundles.kind, 'style'))
+      .where(hideStyleBundles())
       .orderBy(asc(promptBundles.name))
       .all()
       .map((b) => ({

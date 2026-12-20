@@ -11,8 +11,11 @@ import { asc, eq, inArray } from 'drizzle-orm'
 import {
   characterSceneOverrides,
   characters,
+  fragments,
   imageBundles,
   imageStyles,
+  outfitItems,
+  outfitPresets,
   projectScenePacks,
   projectScenes,
   projects,
@@ -58,6 +61,38 @@ const dataFiles: PreviewFiles = {
   remove: (path) => unlinkSync(path),
 }
 
+/** DBs known to be migrated (it never goes back) */
+const migratedDbs = new WeakSet<object>()
+
+/**
+ * The migration has completed (`styles_migrated` set). Until then style
+ * bundles stay usable as bundles (a failed migration must not hide them).
+ */
+export function isStyleMigrationDone(db: Db): boolean {
+  if (migratedDbs.has(db)) return true
+  try {
+    const row = db
+      .select({ key: settings.key })
+      .from(settings)
+      .where(eq(settings.key, STYLES_MIGRATED_KEY))
+      .get()
+    if (!row) return false
+  } catch {
+    return false
+  }
+  migratedDbs.add(db)
+  return true
+}
+
+/** `name`, else `name (2)`, `name (3)`… — the first not in `taken`. */
+export function freeStyleName(name: string, taken: Set<string>): string {
+  if (!taken.has(name)) return name
+  for (let n = 2; ; n++) {
+    const candidate = `${name} (${n})`
+    if (!taken.has(candidate)) return candidate
+  }
+}
+
 function parseObject(json: string | null | undefined): Record<string, unknown> {
   try {
     const v = JSON.parse(json || '{}') as unknown
@@ -96,7 +131,8 @@ export function runStyleMigration(
   }
   if (done) return null
 
-  const previewCopies: Array<{ from: string; to: string; styleId: number }> = []
+  /** Old bundle preview files, removed after the commit */
+  const oldPreviews: Array<string> = []
   let summary: StyleMigrationSummary
   try {
     summary = db.transaction((tx) => {
@@ -107,13 +143,23 @@ export function runStyleMigration(
         .all()
       const styleBundles = bundles.filter((b) => b.kind === 'style')
 
-      // 1) Style bundles → styles rows (same names)
+      // 1) Style bundles → styles rows (same names; a name already taken by a
+      // style made meanwhile gets " (2)"… — references keep the bundle name)
       const idByName = new Map<string, number>()
+      const taken = new Set(
+        tx
+          .select({ name: styles.name })
+          .from(styles)
+          .all()
+          .map((r) => r.name),
+      )
       styleBundles.forEach((b, i) => {
+        const name = freeStyleName(b.name, taken)
+        taken.add(name)
         const row = tx
           .insert(styles)
           .values({
-            name: b.name,
+            name,
             prompt: b.content,
             negative: b.negative,
             params: b.styleParams,
@@ -125,12 +171,23 @@ export function runStyleMigration(
           .get()
         idByName.set(b.name, row.id)
         if (b.previewPath) {
+          // Copied to its final place before `preview_path` is set (a rerun
+          // after a rollback overwrites it); the old file goes after the commit
           const to = `${STYLE_PREVIEW_DIR}/${row.id}.webp`
-          tx.update(styles)
-            .set({ previewPath: to })
-            .where(eq(styles.id, row.id))
-            .run()
-          previewCopies.push({ from: b.previewPath, to, styleId: row.id })
+          try {
+            files.copy(b.previewPath, to)
+            tx.update(styles)
+              .set({ previewPath: to })
+              .where(eq(styles.id, row.id))
+              .run()
+            oldPreviews.push(b.previewPath)
+          } catch (error) {
+            log.warn('preview', 'Failed to copy a style preview', {
+              styleId: row.id,
+              from: b.previewPath,
+              error: error instanceof Error ? error.message : String(error),
+            })
+          }
         }
         // 2) Image links
         const links = tx
@@ -199,6 +256,7 @@ export function runStyleMigration(
             id: c.id,
             charPrompt: c.charPrompt,
             charNegative: c.charNegative,
+            outfitItemIds: c.outfitItemIds,
           })),
           scenes: sceneRows.map((s) => ({
             id: s.id,
@@ -206,9 +264,12 @@ export function runStyleMigration(
           })),
           overrides: overrides.map((o) => ({
             id: o.id,
+            projectSceneId: o.projectSceneId,
+            characterId: o.characterId,
             placeholders: o.placeholders ?? '{}',
             replacePrompt: o.replacePrompt,
             replaceNegative: o.replaceNegative,
+            outfitItemIds: o.outfitItemIds,
           })),
         }
       })
@@ -218,8 +279,31 @@ export function runStyleMigration(
         .all()
         .map((s) => ({ id: s.id, placeholders: s.placeholders ?? '{}' }))
 
+      const fragmentRows = tx
+        .select({ id: fragments.id, text: fragments.text })
+        .from(fragments)
+        .all()
+        .map((f) => ({ id: f.id, text: f.text ?? '' }))
+      const itemRows = tx
+        .select({ id: outfitItems.id, variables: outfitItems.variables })
+        .from(outfitItems)
+        .all()
+        .map((i) => ({ id: i.id, variables: i.variables ?? '[]' }))
+      const presetRows = tx
+        .select({ id: outfitPresets.id, itemIds: outfitPresets.itemIds })
+        .from(outfitPresets)
+        .all()
+        .map((r) => ({ id: r.id, itemIds: r.itemIds ?? '[]' }))
+
       const plan = planStyleMigration(
-        { bundles, projects: input, globalScenes },
+        {
+          bundles,
+          projects: input,
+          globalScenes,
+          fragments: fragmentRows,
+          outfitItems: itemRows,
+          outfitPresets: presetRows,
+        },
         (name) => idByName.get(name)!,
       )
 
@@ -254,7 +338,8 @@ export function runStyleMigration(
           const b = before.characters.find((x) => x.id === c.id)!
           if (
             c.charPrompt === b.charPrompt &&
-            c.charNegative === b.charNegative
+            c.charNegative === b.charNegative &&
+            c.outfitItemIds === (b.outfitItemIds ?? null)
           )
             continue
           changed = true
@@ -262,6 +347,9 @@ export function runStyleMigration(
             .set({
               charPrompt: c.charPrompt,
               charNegative: c.charNegative,
+              ...(c.outfitItemIds !== null && {
+                outfitItemIds: c.outfitItemIds,
+              }),
               updatedAt: now,
             })
             .where(eq(characters.id, c.id))
@@ -287,7 +375,8 @@ export function runStyleMigration(
             !b ||
             (o.placeholders === b.placeholders &&
               o.replacePrompt === b.replacePrompt &&
-              o.replaceNegative === b.replaceNegative)
+              o.replaceNegative === b.replaceNegative &&
+              o.outfitItemIds === (b.outfitItemIds ?? null))
           )
             continue
           changed = true
@@ -296,9 +385,14 @@ export function runStyleMigration(
               placeholders: o.placeholders,
               replacePrompt: o.replacePrompt,
               replaceNegative: o.replaceNegative,
+              outfitItemIds: o.outfitItemIds,
             })
             .where(eq(characterSceneOverrides.id, o.id))
             .run()
+        }
+        for (const o of p.newOverrides) {
+          changed = true
+          tx.insert(characterSceneOverrides).values(o).run()
         }
         if (changed) changedProjects++
       }
@@ -314,6 +408,32 @@ export function runStyleMigration(
         tx.update(promptBundles)
           .set({ content: b.content, updatedAt: now })
           .where(eq(promptBundles.id, b.id))
+          .run()
+      }
+      for (const st of plan.styleTexts) {
+        const id = idByName.get(st.name)
+        if (id == null) continue
+        tx.update(styles)
+          .set({ prompt: st.prompt, negative: st.negative })
+          .where(eq(styles.id, id))
+          .run()
+      }
+      for (const f of plan.fragments) {
+        tx.update(fragments)
+          .set({ text: f.text, updatedAt: now })
+          .where(eq(fragments.id, f.id))
+          .run()
+      }
+      for (const it of plan.outfitItems) {
+        tx.update(outfitItems)
+          .set({ variables: it.variables, updatedAt: now })
+          .where(eq(outfitItems.id, it.id))
+          .run()
+      }
+      for (const pr of plan.outfitPresets) {
+        tx.update(outfitPresets)
+          .set({ itemIds: pr.itemIds, updatedAt: now })
+          .where(eq(outfitPresets.id, pr.id))
           .run()
       }
 
@@ -357,25 +477,13 @@ export function runStyleMigration(
     return null
   }
 
-  // Preview files: after the commit; a failure only loses the preview
-  for (const c of previewCopies) {
+  migratedDbs.add(db)
+  // Old preview files: only after the commit (a failure leaves an orphan)
+  for (const from of oldPreviews) {
     try {
-      files.copy(c.from, c.to)
-      try {
-        files.remove(c.from)
-      } catch {
-        /* the old file stays as an orphan */
-      }
-    } catch (error) {
-      log.warn('preview', 'Failed to copy a style preview', {
-        styleId: c.styleId,
-        from: c.from,
-        error: error instanceof Error ? error.message : String(error),
-      })
-      db.update(styles)
-        .set({ previewPath: null })
-        .where(eq(styles.id, c.styleId))
-        .run()
+      files.remove(from)
+    } catch {
+      /* the old file stays as an orphan */
     }
   }
 

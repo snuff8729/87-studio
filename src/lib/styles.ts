@@ -197,3 +197,22 @@ export function removeStyleId(choice: StyleChoice, id: number): StyleChoice {
     ids: choice.ids.filter((x) => x !== id),
   })
 }
+
+/**
+ * A snapshot with each style's prompt and negative passed through `resolve`
+ * (bundle references / slots resolved at Generate time, so the job keeps the
+ * final text).
+ */
+export function resolveSnapshotTexts(
+  snap: StyleChoiceSnapshot,
+  resolve: (text: string, field: 'prompt' | 'negative') => string,
+): StyleChoiceSnapshot {
+  return {
+    ...snap,
+    styles: snap.styles.map((s) => ({
+      ...s,
+      prompt: resolve(s.prompt, 'prompt'),
+      negative: resolve(s.negative, 'negative'),
+    })),
+  }
+}

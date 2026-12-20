@@ -4,6 +4,7 @@ import {
   prependStylePrompt,
   previewStylePrompt,
   removeStyleId,
+  resolveSnapshotTexts,
   resolveStyleForImage,
   sanitizeStyleChoice,
   snapshotChoice,
@@ -134,5 +135,21 @@ describe('prependStylePrompt / preview / summary', () => {
     expect(
       removeStyleId({ mode: 'multi', ids: [1, 2], pick: 'random' }, 1).ids,
     ).toEqual([2])
+  })
+})
+
+describe('resolveSnapshotTexts', () => {
+  it('passes each prompt and negative through the resolver', () => {
+    const s = { ...snap(1, 'a'), prompt: '@{slot:x}, oil', negative: 'bad' }
+    const out = resolveSnapshotTexts(
+      { pick: 'random', styles: [s, b] },
+      (text, field) => `${field}:${text.replace('@{slot:x}', 'X')}`,
+    )
+    expect(out.pick).toBe('random')
+    expect(out.styles.map((x) => [x.prompt, x.negative])).toEqual([
+      ['prompt:X, oil', 'negative:bad'],
+      ['prompt:b prompt', 'negative:'],
+    ])
+    expect(s.prompt).toBe('@{slot:x}, oil')
   })
 })

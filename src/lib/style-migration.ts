@@ -19,7 +19,19 @@
  *   templates / text and wildcard bundle contents) becomes the style's prompt
  *   text — what it already produced as text before.
  * - A reference in the general prompt adopted by at least one scene is
- *   removed from the general prompt (it is shared by every scene).
+ *   removed from the general prompt (it is shared by every scene). Scenes
+ *   that adopted an earlier slot-value reference instead lost that text, so
+ *   their adopted slot reference is replaced by it (position changes, text
+ *   kept). Characters whose prompts use that slot without their own value get
+ *   the original slot value (style references as text) as an override.
+ * - Rule: after the migration every scene's final text holds the same style
+ *   texts as before — one as the style, the rest as plain text.
+ * - Covered texts: project general / negative, scene slot values, character
+ *   prompt / negative, character scene overrides (slot values, Replace prompt /
+ *   negative, outfit entry variable values), character outfit entries,
+ *   library fragments, outfit item variable defaults, outfit preset entries,
+ *   global scene templates, text / wildcard bundle contents and the styles'
+ *   own prompt / negative.
  */
 import type { BundleDef, ParsedBundleRef } from '@/lib/wildcard'
 import type { StyleChoice } from '@/lib/styles'
@@ -54,22 +66,41 @@ export interface MigrationProject {
   generalPrompt: string
   negativePrompt: string
   parameters: string
-  characters: Array<{ id: number; charPrompt: string; charNegative: string }>
+  characters: Array<MigrationCharacter>
   /** In display order (pack order, then scene order) — ties pick the first */
   scenes: Array<{ id: number; placeholders: string }>
   /** Character scene overrides (char-prompt slot values, Replace prompts) */
-  overrides?: Array<{
-    id: number
-    placeholders: string
-    replacePrompt: string | null
-    replaceNegative: string | null
-  }>
+  overrides?: Array<MigrationOverride>
+}
+
+export interface MigrationCharacter {
+  id: number
+  charPrompt: string
+  charNegative: string
+  /** Outfit entries JSON (`[{id, vars?}]`; variable values may hold refs) */
+  outfitItemIds?: string | null
+}
+
+export interface MigrationOverride {
+  id: number
+  projectSceneId: number
+  characterId: number
+  placeholders: string
+  replacePrompt: string | null
+  replaceNegative: string | null
+  outfitItemIds?: string | null
 }
 
 export interface MigrationInput {
   bundles: Array<MigrationBundle>
   projects: Array<MigrationProject>
   globalScenes: Array<{ id: number; placeholders: string }>
+  /** Library fragments (character / outfit item text) */
+  fragments?: Array<{ id: number; text: string }>
+  /** Outfit items' variables JSON (`[{name, default}]`) */
+  outfitItems?: Array<{ id: number; variables: string }>
+  /** Outfit presets' entries JSON */
+  outfitPresets?: Array<{ id: number; itemIds: string }>
 }
 
 export type WildcardRecord =
@@ -90,7 +121,12 @@ export interface MigrationPlan {
     generalPrompt: string
     negativePrompt: string
     style: StyleChoice
-    characters: Array<{ id: number; charPrompt: string; charNegative: string }>
+    characters: Array<{
+      id: number
+      charPrompt: string
+      charNegative: string
+      outfitItemIds: string | null
+    }>
     scenes: Array<{
       id: number
       placeholders: string
@@ -101,11 +137,24 @@ export interface MigrationPlan {
       placeholders: string
       replacePrompt: string | null
       replaceNegative: string | null
+      outfitItemIds: string | null
+    }>
+    /** Override rows to create (character keeps a slot's original text) */
+    newOverrides: Array<{
+      projectSceneId: number
+      characterId: number
+      placeholders: string
     }>
   }>
   globalScenes: Array<{ id: number; placeholders: string }>
   /** Non-style bundles whose content changed */
   bundles: Array<{ id: number; content: string }>
+  /** Styles (by bundle name) whose prompt / negative held style references */
+  styleTexts: Array<{ name: string; prompt: string; negative: string }>
+  /** Changed rows only */
+  fragments: Array<{ id: number; text: string }>
+  outfitItems: Array<{ id: number; variables: string }>
+  outfitPresets: Array<{ id: number; itemIds: string }>
   /** Style references with LoRAs turned into plain text (LoRAs no longer apply) */
   lostLoraRefs: number
 }
@@ -274,6 +323,31 @@ export function planStyleMigration(
       return { text: oneLine ? prompt.replace(/\s*\r?\n\s*/g, ' ') : prompt }
     })
 
+  // Styles' own texts (a style bundle could reference another one); the
+  // record then carries the converted prompt
+  const styleTexts: MigrationPlan['styleTexts'] = []
+  for (const b of input.bundles) {
+    if (normalizeKind(b.kind) !== 'style') continue
+    const prompt = toText(b.content, true)
+    const negative = toText(b.negative, false)
+    if (prompt !== b.content || negative !== b.negative) {
+      styleTexts.push({ name: b.name, prompt, negative })
+    }
+  }
+  for (const s of styleTexts) record.styles[s.name].prompt = s.prompt
+
+  /** A text mentions `@{slot:key}` directly or through a referenced bundle */
+  const mentionsSlot = (text: string | null | undefined, key: string) => {
+    if (!text) return false
+    const token = `@{slot:${key}}`
+    if (text.includes(token)) return true
+    for (const m of text.matchAll(new RegExp(BUNDLE_REF_SRC, 'g'))) {
+      const ref = parseBundleRef(m[1], lookup)
+      if (ref && ref.bundle.content.includes(token)) return true
+    }
+    return false
+  }
+
   const firstCandidate = (
     general: string,
     values: Record<string, string>,
@@ -361,24 +435,120 @@ export function planStyleMigration(
       adoptedGeneral.has(k),
     )
 
+    // What the removed general reference(s) produced as text: a style ref →
+    // its prompt; an all-style wildcard ref stays a reference (its option
+    // lines become text). Used where a scene adopted a slot reference instead.
+    const generalRefs = [
+      ...p.generalPrompt.matchAll(new RegExp(BUNDLE_REF_SRC, 'g')),
+    ]
+    const removedGeneral = [...adoptedGeneral]
+      .sort((a, b) => a - b)
+      .map((k) => {
+        const m = generalRefs[k] as RegExpMatchArray | undefined
+        if (!m) return { text: '', style: null as string | null }
+        const ref = parseBundleRef(m[1], lookup)
+        const style = ref ? styleOfRef(ref) : null
+        return style
+          ? { text: record.styles[style].prompt, style }
+          : { text: m[0], style: null }
+      })
+      .filter((r) => r.text.trim() !== '')
+    const removedGeneralText = removedGeneral.map((r) => r.text).join(', ')
+    let countedRemoved = false
+
+    const overridesOf = new Map(
+      (p.overrides ?? []).map((o) => [
+        `${o.projectSceneId}:${o.characterId}`,
+        o,
+      ]),
+    )
+    /** `${sceneId}:${charId}` → slot values the character must keep */
+    const charKeeps = new Map<string, Record<string, string>>()
+
     const scenes = p.scenes.map((s, i) => {
       const cand = sceneCands[i]
       const values = sceneValues[i]
+      const slotKey = cand && cand.where !== null ? cand.where : null
+      const replacement = slotKey !== null ? removedGeneralText : ''
       let changed = false
       const next: Record<string, string> = {}
       for (const [key, value] of Object.entries(values)) {
-        const v = rewriteAdopting(
-          value,
-          (k) => cand?.where === key && cand.occ === k,
-        )
+        const v = rewriteRefs(value, (raw, _m, k) => {
+          if (key === slotKey && cand?.occ === k) {
+            return replacement ? { text: replacement } : { remove: true }
+          }
+          const ref = parseBundleRef(raw, lookup)
+          const style = ref ? styleOfRef(ref) : null
+          if (!style) return { keep: true }
+          if (hasLoras(style)) lostLoraRefs++
+          return { text: record.styles[style].prompt }
+        })
         if (v !== value) changed = true
         next[key] = v
+      }
+      if (slotKey !== null && replacement && !countedRemoved) {
+        countedRemoved = true
+        for (const r of removedGeneral) {
+          if (r.style && hasLoras(r.style)) lostLoraRefs++
+        }
+      }
+      // Characters fall back to the scene's slot values: those using the
+      // adopted slot (without their own value) keep the original text
+      if (slotKey !== null) {
+        const keep = toText(values[slotKey], false)
+        if (keep !== next[slotKey]) {
+          for (const c of p.characters) {
+            const o = overridesOf.get(`${s.id}:${c.id}`)
+            const uses =
+              mentionsSlot(c.charPrompt, slotKey) ||
+              mentionsSlot(c.charNegative, slotKey) ||
+              mentionsSlot(o?.replacePrompt, slotKey) ||
+              mentionsSlot(o?.replaceNegative, slotKey)
+            if (!uses) continue
+            if (o && parseJsonRecord(o.placeholders)[slotKey]) continue
+            charKeeps.set(`${s.id}:${c.id}`, { [slotKey]: keep })
+          }
+        }
       }
       const result = cand?.choice ?? { ...NO_STYLE }
       return {
         id: s.id,
         placeholders: changed ? JSON.stringify(next) : s.placeholders,
         style: sameStyleChoice(result, projectStyle) ? null : result,
+      }
+    })
+
+    const entriesToText = (json: string | null | undefined) =>
+      json == null ? null : rewriteOutfitEntries(json, (v) => toText(v, true))
+
+    const overrides = (p.overrides ?? []).map((o) => {
+      let placeholders = rewritePlaceholders(o.placeholders, (v) =>
+        toText(v, true),
+      )
+      const keep = charKeeps.get(`${o.projectSceneId}:${o.characterId}`)
+      if (keep) {
+        placeholders = JSON.stringify({
+          ...parseJsonRecord(placeholders),
+          ...keep,
+        })
+        charKeeps.delete(`${o.projectSceneId}:${o.characterId}`)
+      }
+      return {
+        id: o.id,
+        placeholders,
+        replacePrompt:
+          o.replacePrompt == null ? null : toText(o.replacePrompt, true),
+        replaceNegative:
+          o.replaceNegative == null ? null : toText(o.replaceNegative, false),
+        outfitItemIds: entriesToText(o.outfitItemIds),
+      }
+    })
+    const newOverrides = [...charKeeps].map(([k, values]) => {
+      const [sceneId, charId] = k.split(':').map(Number)
+      return {
+        projectSceneId: sceneId,
+        characterId: charId,
+        placeholders: JSON.stringify(values),
       }
     })
 
@@ -391,18 +561,11 @@ export function planStyleMigration(
         id: c.id,
         charPrompt: toText(c.charPrompt, true),
         charNegative: toText(c.charNegative, false),
+        outfitItemIds: entriesToText(c.outfitItemIds),
       })),
       scenes,
-      overrides: (p.overrides ?? []).map((o) => ({
-        id: o.id,
-        placeholders: rewritePlaceholders(o.placeholders, (v) =>
-          toText(v, true),
-        ),
-        replacePrompt:
-          o.replacePrompt == null ? null : toText(o.replacePrompt, true),
-        replaceNegative:
-          o.replaceNegative == null ? null : toText(o.replaceNegative, false),
-      })),
+      overrides,
+      newOverrides,
     }
   })
 
@@ -419,7 +582,96 @@ export function planStyleMigration(
     if (content !== b.content) bundles.push({ id: b.id, content })
   }
 
-  return { record, projects, globalScenes, bundles, lostLoraRefs }
+  // Character parts library
+  const fragments: MigrationPlan['fragments'] = []
+  for (const f of input.fragments ?? []) {
+    const text = toText(f.text, true)
+    if (text !== f.text) fragments.push({ id: f.id, text })
+  }
+  const outfitItems: MigrationPlan['outfitItems'] = []
+  for (const it of input.outfitItems ?? []) {
+    const variables = rewriteVariables(it.variables, (v) => toText(v, true))
+    if (variables !== it.variables) outfitItems.push({ id: it.id, variables })
+  }
+  const outfitPresets: MigrationPlan['outfitPresets'] = []
+  for (const pr of input.outfitPresets ?? []) {
+    const itemIds = rewriteOutfitEntries(pr.itemIds, (v) => toText(v, true))
+    if (itemIds !== pr.itemIds) outfitPresets.push({ id: pr.id, itemIds })
+  }
+
+  return {
+    record,
+    projects,
+    globalScenes,
+    bundles,
+    styleTexts,
+    fragments,
+    outfitItems,
+    outfitPresets,
+    lostLoraRefs,
+  }
+}
+
+/**
+ * Rewrite the variable values of outfit entries JSON (`[{id, vars?}]`, old
+ * `number[]` kept); unchanged → the original string.
+ */
+function rewriteOutfitEntries(
+  json: string,
+  rewrite: (value: string) => string,
+): string {
+  if (!json.includes('@{bundle:')) return json
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(json)
+  } catch {
+    return json
+  }
+  if (!Array.isArray(parsed)) return json
+  let changed = false
+  const next = parsed.map((e: unknown) => {
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return e
+    const entry = e as Record<string, unknown>
+    const vars = entry.vars
+    if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return e
+    const out: Record<string, unknown> = {}
+    let entryChanged = false
+    for (const [k, v] of Object.entries(vars as Record<string, unknown>)) {
+      const nv = typeof v === 'string' ? rewrite(v) : v
+      if (nv !== v) entryChanged = true
+      out[k] = nv
+    }
+    if (!entryChanged) return e
+    changed = true
+    return { ...entry, vars: out }
+  })
+  return changed ? JSON.stringify(next) : json
+}
+
+/** Rewrite outfit item variable defaults (`[{name, default}]`). */
+function rewriteVariables(
+  json: string,
+  rewrite: (value: string) => string,
+): string {
+  if (!json.includes('@{bundle:')) return json
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(json)
+  } catch {
+    return json
+  }
+  if (!Array.isArray(parsed)) return json
+  let changed = false
+  const next = parsed.map((v: unknown) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return v
+    const d = (v as Record<string, unknown>).default
+    if (typeof d !== 'string') return v
+    const nd = rewrite(d)
+    if (nd === d) return v
+    changed = true
+    return { ...(v as Record<string, unknown>), default: nd }
+  })
+  return changed ? JSON.stringify(next) : json
 }
 
 /** Rewrite each value of a placeholders JSON; unchanged → the original string */
@@ -467,7 +719,7 @@ function classifyQuickRef(raw: string, record: MigrationRecord): QuickRef {
 
 /**
  * Apply the migration to the Quick Generate local state (general / negative
- * prompts, characters' prompt / negative); the first candidate in the general
+ * prompts, characters' prompt / negative / outfit variable values); the first candidate in the general
  * prompt becomes `parameters.style`. Nothing to change → `changed: false`
  * (the same object back).
  */
@@ -550,6 +802,15 @@ export function migrateQuickState(
       if (typeof ch.negative === 'string' && negative !== ch.negative) {
         next.negative = negative
         ok = true
+      }
+      // Outfit entry variable values
+      if (Array.isArray(ch.outfit)) {
+        const json = JSON.stringify(ch.outfit)
+        const out = rewriteOutfitEntries(json, (v) => toText(v))
+        if (out !== json) {
+          next.outfit = JSON.parse(out) as unknown
+          ok = true
+        }
       }
       if (ok) changed = true
       return ok ? next : c

@@ -252,12 +252,228 @@ describe('planStyleMigration', () => {
       id: 1,
       charPrompt: 'boy',
       charNegative: 'x',
+      outfitItemIds: null,
     })
     expect(p.scenes).toEqual([
       { id: 1, placeholders: scenes[0].placeholders, style: null },
     ])
     expect(r.bundles).toEqual([])
     expect(r.lostLoraRefs).toBe(0)
+  })
+})
+
+describe('planStyleMigration: every scene keeps its style texts', () => {
+  const repro = (extra: Partial<MigrationProject> = {}) =>
+    plan({
+      projects: [
+        project({
+          generalPrompt: '@{slot:pose}, @{bundle:수채화}, 1girl',
+          scenes: [
+            scene(1, { pose: '@{bundle:유화}, sit' }),
+            scene(2, { pose: 'stand' }),
+            scene(3, { pose: 'run' }),
+          ],
+          ...extra,
+        }),
+      ],
+    })
+
+  it('a scene that adopted a slot style gets the removed general style as text', () => {
+    const p = repro().projects[0]
+    expect(p.style).toEqual({ mode: 'single', ids: [101], pick: 'random' })
+    expect(p.generalPrompt).toBe('@{slot:pose}, 1girl')
+    expect(p.scenes[0].style).toEqual({
+      mode: 'single',
+      ids: [102],
+      pick: 'random',
+    })
+    // A: style oil + "watercolor, sit, 1girl" (watercolor kept as text)
+    expect(JSON.parse(p.scenes[0].placeholders)).toEqual({
+      pose: 'watercolor, sit',
+    })
+    expect(p.scenes[1].placeholders).toBe(JSON.stringify({ pose: 'stand' }))
+    expect(p.scenes[2].placeholders).toBe(JSON.stringify({ pose: 'run' }))
+  })
+
+  it('an all-style wildcard removed from the general prompt stays a reference there', () => {
+    const wc = bundle('wc', 'wildcard', '@{bundle:수채화}\n@{bundle:유화}')
+    const r = plan({
+      bundles: [...STYLES, wc],
+      projects: [
+        project({
+          generalPrompt: '@{slot:pose}, @{bundle:wc}, 1girl',
+          scenes: [
+            scene(1, { pose: '@{bundle:유화}' }),
+            scene(2, { pose: 'stand' }),
+            scene(3, { pose: 'run' }),
+          ],
+        }),
+      ],
+    })
+    const p = r.projects[0]
+    expect(p.style.mode).toBe('multi')
+    expect(p.generalPrompt).toBe('@{slot:pose}, 1girl')
+    expect(JSON.parse(p.scenes[0].placeholders)).toEqual({
+      pose: '@{bundle:wc}',
+    })
+  })
+
+  it('characters using the adopted slot keep the original text', () => {
+    const r = repro({
+      characters: [
+        { id: 5, charPrompt: '@{slot:pose}, boy', charNegative: '' },
+        { id: 6, charPrompt: '@{slot:pose}', charNegative: '' },
+        { id: 7, charPrompt: 'girl', charNegative: '' },
+        { id: 8, charPrompt: '@{slot:pose}', charNegative: '' },
+      ],
+      overrides: [
+        {
+          id: 40,
+          projectSceneId: 1,
+          characterId: 6,
+          placeholders: JSON.stringify({ pose: 'own pose' }),
+          replacePrompt: null,
+          replaceNegative: null,
+        },
+        {
+          id: 41,
+          projectSceneId: 1,
+          characterId: 8,
+          placeholders: JSON.stringify({ pose: '', other: 'x' }),
+          replacePrompt: null,
+          replaceNegative: null,
+        },
+      ],
+    })
+    const p = r.projects[0]
+    expect(p.newOverrides).toEqual([
+      {
+        projectSceneId: 1,
+        characterId: 5,
+        placeholders: JSON.stringify({ pose: 'oil painting, sit' }),
+      },
+    ])
+    expect(p.overrides.find((o) => o.id === 40)!.placeholders).toBe(
+      JSON.stringify({ pose: 'own pose' }),
+    )
+    expect(
+      JSON.parse(p.overrides.find((o) => o.id === 41)!.placeholders),
+    ).toEqual({ pose: 'oil painting, sit', other: 'x' })
+  })
+
+  it('slot-only styles: characters using the slot keep the style text', () => {
+    const r = plan({
+      projects: [
+        project({
+          generalPrompt: '1girl, @{slot:look}',
+          characters: [
+            { id: 5, charPrompt: 'boy, @{slot:look}', charNegative: '' },
+          ],
+          scenes: [
+            scene(1, { look: '@{bundle:수채화}' }),
+            scene(2, { look: '@{bundle:유화}' }),
+          ],
+        }),
+      ],
+    })
+    expect(r.projects[0].newOverrides).toEqual([
+      {
+        projectSceneId: 1,
+        characterId: 5,
+        placeholders: JSON.stringify({ look: 'watercolor' }),
+      },
+      {
+        projectSceneId: 2,
+        characterId: 5,
+        placeholders: JSON.stringify({ look: 'oil painting' }),
+      },
+    ])
+  })
+})
+
+describe('planStyleMigration: library and other texts', () => {
+  it('fragments, outfit variables, outfit entries and style texts become text', () => {
+    const nested = bundle('연필', 'style', 'pencil, @{bundle:수채화}', {
+      negative: 'bad, @{bundle:유화}',
+    })
+    const r = plan({
+      bundles: [...STYLES, nested],
+      projects: [
+        project({
+          characters: [
+            {
+              id: 5,
+              charPrompt: 'boy',
+              charNegative: '',
+              outfitItemIds: JSON.stringify([
+                { id: 1, vars: { color: '@{bundle:유화}, red' } },
+                2,
+              ]),
+            },
+          ],
+          overrides: [
+            {
+              id: 40,
+              projectSceneId: 1,
+              characterId: 5,
+              placeholders: '{}',
+              replacePrompt: null,
+              replaceNegative: null,
+              outfitItemIds: JSON.stringify([
+                { id: 1, vars: { color: '@{bundle:수채화}' } },
+              ]),
+            },
+          ],
+        }),
+      ],
+      fragments: [
+        { id: 1, text: 'shirt, @{bundle:수채화}' },
+        { id: 2, text: 'plain' },
+      ],
+      outfitItems: [
+        {
+          id: 1,
+          variables: JSON.stringify([
+            { name: 'color', default: '@{bundle:유화}' },
+          ]),
+        },
+        { id: 2, variables: '[]' },
+      ],
+      outfitPresets: [
+        {
+          id: 3,
+          itemIds: JSON.stringify([
+            { id: 1, vars: { color: '@{bundle:유화}' } },
+          ]),
+        },
+      ],
+    })
+    const p = r.projects[0]
+    expect(JSON.parse(p.characters[0].outfitItemIds!)).toEqual([
+      { id: 1, vars: { color: 'oil painting, red' } },
+      2,
+    ])
+    expect(JSON.parse(p.overrides[0].outfitItemIds!)).toEqual([
+      { id: 1, vars: { color: 'watercolor' } },
+    ])
+    expect(r.fragments).toEqual([{ id: 1, text: 'shirt, watercolor' }])
+    expect(r.outfitItems).toEqual([
+      {
+        id: 1,
+        variables: JSON.stringify([{ name: 'color', default: 'oil painting' }]),
+      },
+    ])
+    expect(JSON.parse(r.outfitPresets[0].itemIds)).toEqual([
+      { id: 1, vars: { color: 'oil painting' } },
+    ])
+    expect(r.styleTexts).toEqual([
+      {
+        name: '연필',
+        prompt: 'pencil, watercolor',
+        negative: 'bad, oil painting',
+      },
+    ])
+    expect(r.record.styles['연필'].prompt).toBe('pencil, watercolor')
   })
 })
 
@@ -304,5 +520,27 @@ describe('migrateQuickState', () => {
       parameters: {},
     }
     expect(migrateQuickState(state, record)).toEqual({ state, changed: false })
+  })
+})
+
+describe('migrateQuickState outfit variables', () => {
+  it('outfit entry variable values become text', () => {
+    const record = plan({}).record
+    const state = {
+      generalPrompt: '1girl',
+      characters: [
+        {
+          id: 'c1',
+          prompt: 'boy',
+          negative: '',
+          outfit: [{ id: 3, vars: { color: '@{bundle:유화}, red' } }],
+        },
+      ],
+    }
+    const r = migrateQuickState(state, record)
+    expect(r.changed).toBe(true)
+    expect((r.state as typeof state).characters[0].outfit[0].vars.color).toBe(
+      'oil painting, red',
+    )
   })
 })

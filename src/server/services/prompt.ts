@@ -11,6 +11,7 @@ import {
 } from '../db/schema'
 import { createLogger } from './logger'
 import { loadLibraryData } from './parts'
+import { isStyleMigrationDone } from './style-migration-runner'
 import type { AxisValues, OutfitEntry } from '@/lib/character-parts'
 import type { PositionSpec } from '@/lib/character-positions'
 import type { BundleDef, ParsedBundleRef, WildcardEntry } from '@/lib/wildcard'
@@ -26,6 +27,7 @@ import {
   parseSceneStyle,
   prependStylePrompt,
   previewStylePrompt,
+  resolveSnapshotTexts,
   sanitizeStyleChoice,
   snapshotChoice,
   snapshotToStyleInfo,
@@ -221,7 +223,8 @@ export function snapshotStyleChoice(
 
 /**
  * Load all bundles as name→definition map. Style bundles are no longer bundles
- * (moved to `styles` at startup); any left over are ignored.
+ * (moved to `styles` at startup); any left over are ignored — unless the
+ * migration has not completed (then they still work as before).
  */
 function loadBundleMap(): Map<string, BundleDef> {
   const rows = db
@@ -236,7 +239,9 @@ function loadBundleMap(): Map<string, BundleDef> {
       loras: promptBundles.loras,
     })
     .from(promptBundles)
-    .where(ne(promptBundles.kind, 'style'))
+    .where(
+      isStyleMigrationDone(db) ? ne(promptBundles.kind, 'style') : undefined,
+    )
     .all()
   return new Map(
     rows.map((r) => [
@@ -384,6 +389,27 @@ class BundleResolver {
     // Slots that only appeared through bundle content
     for (const key of extractPlaceholders(body)) processSlot(key)
     return resolvePlaceholders(body, values)
+  }
+
+  /**
+   * A style's prompt / negative (Params / scene style choice): text bundles
+   * inlined, `@{slot:...}` filled with the scene values (text bundles in those
+   * values inlined too). Wildcard references resolve to '' — a style is one
+   * fixed text; the per-image pick happens between styles, not inside one.
+   */
+  resolveStyleText(
+    text: string,
+    placeholders?: Record<string, string>,
+  ): string {
+    if (!text.includes('@{')) return text
+    if (!placeholders) return this.resolve(text, undefined, false)
+    const values = Object.fromEntries(
+      Object.entries(placeholders).map(([k, v]) => [
+        k,
+        v.includes('@{bundle:') ? this.resolve(v, undefined, false) : v,
+      ]),
+    )
+    return this.resolve(text, values, false)
   }
 
   record(): Pick<
@@ -647,13 +673,19 @@ export function synthesizePrompts(
     parseLoraOff(scene.loraOff),
     parseLoras(scene.loras),
   )
-  // Style: scene value ?? project value, copied into the job
-  const styleChoice = snapshotStyleChoice(
+  // Style: scene value ?? project value, copied into the job with its
+  // prompt / negative resolved (bundles, this scene's slot values)
+  const rawStyleChoice = snapshotStyleChoice(
     effectiveStyleChoice(
       parseSceneStyle(scene.style),
       sanitizeStyleChoice(projectParams.style),
     ),
   )
+  const styleChoice =
+    rawStyleChoice &&
+    resolveSnapshotTexts(rawStyleChoice, (text) =>
+      resolver.resolveStyleText(text, scenePlaceholders),
+    )
 
   return {
     generalPrompt,
@@ -703,6 +735,8 @@ function loadLibraryLoras(ids: Array<number>): Map<number, Array<LoraEntry>> {
 /** Resolve bundles in raw prompts (for Quick Generate) */
 export function resolveBundlesInRawPrompts(
   prompts: ResolvedPrompts,
+  /** Style choice copy whose prompt / negative get resolved too (Quick) */
+  styleChoice?: StyleChoiceSnapshot,
 ): ResolvedPrompts {
   const resolver = new BundleResolver(loadBundleMap())
 
@@ -719,6 +753,9 @@ export function resolveBundlesInRawPrompts(
     prompt: resolver.resolve(c.prompt, undefined, true, false, true),
     negative: resolver.resolve(c.negative),
   }))
+  const resolvedStyle =
+    styleChoice &&
+    resolveSnapshotTexts(styleChoice, (text) => resolver.resolveStyleText(text))
 
   return {
     generalPrompt,
@@ -726,6 +763,7 @@ export function resolveBundlesInRawPrompts(
     characterPrompts,
     ...resolver.record(),
     ...(prompts.loras && { loras: prompts.loras }),
+    ...(resolvedStyle && { styleChoice: resolvedStyle }),
   }
 }
 
@@ -786,12 +824,13 @@ export function composeQuickPrompts(input: QuickPromptInput): ResolvedPrompts {
       ...(charLoras.length > 0 && { loras: charLoras }),
     }
   })
-  const resolved = resolveBundlesInRawPrompts({
-    generalPrompt: input.generalPrompt,
-    negativePrompt: input.negativePrompt,
-    characterPrompts,
-    loras: loraLayers(sanitizeLoras(input.loras), [], []),
-  })
-  const styleChoice = snapshotStyleChoice(sanitizeStyleChoice(input.style))
-  return styleChoice ? { ...resolved, styleChoice } : resolved
+  return resolveBundlesInRawPrompts(
+    {
+      generalPrompt: input.generalPrompt,
+      negativePrompt: input.negativePrompt,
+      characterPrompts,
+      loras: loraLayers(sanitizeLoras(input.loras), [], []),
+    },
+    snapshotStyleChoice(sanitizeStyleChoice(input.style)),
+  )
 }
