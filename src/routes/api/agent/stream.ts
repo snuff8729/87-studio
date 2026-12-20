@@ -6,10 +6,10 @@
  * last seq, so updates to running items are never missed (dedupe by id).
  */
 import { createFileRoute } from '@tanstack/react-router'
+import type { AgentStreamEvent } from '@/lib/agent/types'
 import { subscribe } from '@/server/services/agent/events'
 import { recoverAgentSessions } from '@/server/services/agent/runner'
 import { getSession, listItems } from '@/server/services/agent/store'
-import type { AgentStreamEvent } from '@/lib/agent/types'
 
 const HEARTBEAT_MS = 15_000
 
