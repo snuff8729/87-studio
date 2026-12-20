@@ -34,6 +34,7 @@ import {
   sendMessage,
   sendQueuedNow,
   setSessionLocale,
+  setSessionOptions,
   stopTurn,
 } from '../services/agent/runner'
 import { listModels, testConnection } from '../services/agent/llm-client'
@@ -44,7 +45,9 @@ import type {
   ScreenContext,
 } from '@/lib/agent/types'
 
+import type { AgentEffort } from '@/lib/agent/options'
 import { imageThumbUrl } from '@/lib/agent/urls'
+import { sessionOptions } from '@/lib/agent/options'
 import {
   AgentInputError,
   bool,
@@ -211,6 +214,31 @@ export const deleteAgentSession = createServerFn({ method: 'POST' })
     return { success: true }
   })
 
+/**
+ * Per-session model / effort (spec §9). `model: null` = the settings model,
+ * `effort: null` = default (not sent). Omitted keys stay unchanged.
+ */
+export const setAgentSessionOptions = createServerFn({ method: 'POST' })
+  .inputValidator(
+    (d: {
+      sessionId: number
+      model?: string | null
+      effort?: AgentEffort | null
+    }) => {
+      const o = obj(d)
+      return {
+        sessionId: posInt(o.sessionId, 'session id'),
+        ...sessionOptions(o),
+      }
+    },
+  )
+  .handler(async ({ data }) => {
+    const { sessionId, ...opts } = data
+    const s = setSessionOptions(sessionId, opts)
+    if (!s) throw new AgentInputError('Session not found')
+    return s
+  })
+
 export const markAgentSessionSeen = createServerFn({ method: 'POST' })
   .inputValidator((d: { id: number }) => ({ id: posInt(obj(d).id) }))
   .handler(async ({ data }) => {
@@ -255,6 +283,9 @@ export const sendAgentMessage = createServerFn({ method: 'POST' })
       text: string
       attachments: Array<Attachment>
       locale?: string
+      /** Model / effort picked before the session existed (applied to a new or still empty session) */
+      model?: string | null
+      effort?: AgentEffort | null
     }) => {
       const o = obj(d)
       return {
@@ -262,6 +293,7 @@ export const sendAgentMessage = createServerFn({ method: 'POST' })
         text: str(o.text, 'text'),
         attachments: vAttachments(o.attachments),
         locale: optStr(o.locale, 'locale', 20),
+        options: sessionOptions(o),
       }
     },
   )
@@ -273,6 +305,12 @@ export const sendAgentMessage = createServerFn({ method: 'POST' })
       publishSessionChange(sessionId)
     }
     if (data.locale) setSessionLocale(sessionId, data.locale)
+    if (
+      Object.keys(data.options).length > 0 &&
+      !listItems(sessionId).some((i) => i.kind === 'user')
+    ) {
+      setSessionOptions(sessionId, data.options)
+    }
     await sendMessage(sessionId, {
       text: data.text,
       attachments: data.attachments,

@@ -2018,6 +2018,7 @@ const en = {
       compactManual: 'Conversation compacted (/compact)',
       compacting: 'Compacting…',
       interrupted: 'Interrupted',
+      modelSwitch: 'Model: {{from}} → {{to}}',
     },
     notice: {
       network: 'Can’t reach the LLM server ({{detail}})',
@@ -2032,6 +2033,8 @@ const en = {
       maxRounds: 'Stopped after {{n}} tool rounds in one turn',
       compactFailed:
         'Couldn’t summarize the conversation; older tool results were shortened instead',
+      effortUnsupported:
+        'This model doesn’t support effort, so it was sent with the default',
       retry: 'Retry',
     },
     footer: {
@@ -2047,6 +2050,33 @@ const en = {
     showMore: 'Show more',
     showLess: 'Show less',
     scrollBottom: 'Scroll to bottom',
+    toolbar: {
+      model: 'Model',
+      modelSearch: 'Search or type a model…',
+      useModel: 'Use “{{name}}”',
+      settingsModel: 'Settings model',
+      models: 'Models on the server',
+      noModels: 'No models listed — type a name',
+      loadingModels: 'Loading models…',
+      effort: 'Effort',
+      effortLabel: 'effort: {{v}}',
+      effortHint:
+        'How hard the model thinks (reasoning_effort). Default = not sent.',
+      effortValue: {
+        default: 'Default',
+        low: 'Low',
+        medium: 'Medium',
+        high: 'High',
+      },
+      effortShort: {
+        default: 'Def',
+        low: 'Low',
+        medium: 'Med',
+        high: 'High',
+      },
+      readOnly: 'Read-only',
+      readOnlyHint: 'When the agent can change data, you’ll pick the mode here',
+    },
     composer: {
       placeholder: 'Message the agent, or / for commands',
       send: 'Send',

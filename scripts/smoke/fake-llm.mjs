@@ -5,11 +5,14 @@
 //   node scripts/smoke/fake-llm.mjs --port 8299 [--log <file.jsonl>]
 //
 // Endpoints:
-//   GET  /v1/models                → {data:[{id:'fake-model'}]}
+//   GET  /v1/models                → {data:[{id:'fake-model'},{id:'fake-model-pro'}]}
 //   POST /v1/chat/completions      → streaming (SSE) or non-streaming JSON
 //   POST /__control                → {failNext?: 'auth'|'context'|'network',
-//                                     delayMs?: number} (applies to the next
-//                                     streaming request / every response)
+//                                     delayMs?: number, rejectEffort?: boolean}
+//                                     (failNext: the next streaming request;
+//                                     delayMs: every response; rejectEffort:
+//                                     while on, any request carrying
+//                                     reasoning_effort gets a 400 naming it)
 //   GET  /__state                  → {requests, control}
 //   GET  /__requests?since=N       → {requests, bodies} (chat bodies after the
 //                                     Nth request, last 200 kept in memory)
@@ -36,7 +39,7 @@ const arg = (name, def) => {
 const PORT = Number(arg('port', '8299'))
 const LOG = arg('log', path.join(os.tmpdir(), 'fake-llm.jsonl'))
 
-const control = { failNext: null, delayMs: 0 }
+const control = { failNext: null, delayMs: 0, rejectEffort: false }
 let requests = 0
 /** [n, body] of recent chat requests (for the smoke to inspect). */
 const recent = []
@@ -250,7 +253,10 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname.endsWith('/models') && req.method === 'GET') {
     return json(res, 200, {
       object: 'list',
-      data: [{ id: 'fake-model', object: 'model' }],
+      data: [
+        { id: 'fake-model', object: 'model' },
+        { id: 'fake-model-pro', object: 'model' },
+      ],
     })
   }
   if (!url.pathname.endsWith('/chat/completions') || req.method !== 'POST') {
@@ -272,6 +278,14 @@ const server = http.createServer(async (req, res) => {
     /* log is best-effort */
   }
   if (control.delayMs) await sleep(control.delayMs)
+  if (control.rejectEffort && 'reasoning_effort' in j) {
+    return json(res, 400, {
+      error: {
+        message:
+          'Unrecognized request argument supplied: reasoning_effort (fake)',
+      },
+    })
+  }
 
   if (!j.stream) {
     const offersPing = (j.tools ?? []).some((t) => t.function?.name === 'ping')
