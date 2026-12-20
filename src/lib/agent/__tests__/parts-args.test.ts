@@ -10,6 +10,7 @@ import {
   planVariables,
 } from '../parts-args'
 import type { OwnedAxis } from '../parts-args'
+import type { OutfitEntry } from '@/lib/character-parts'
 
 describe('mergeOutfitEntries', () => {
   it('keeps the variable values of items already in the outfit', () => {
@@ -23,7 +24,7 @@ describe('mergeOutfitEntries', () => {
   })
 
   it('applies vars; null or "" removes one; the same item twice pairs in order', () => {
-    const cur = [
+    const cur: Array<OutfitEntry> = [
       { id: 1, vars: { color: 'red', size: 'L' } },
       { id: 1, vars: { color: 'blue' } },
     ]

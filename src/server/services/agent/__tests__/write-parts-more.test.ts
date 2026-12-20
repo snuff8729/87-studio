@@ -28,6 +28,13 @@ const { asc, eq } = await import('drizzle-orm')
 const h = await import('./write-harness')
 const libraryWrites = await import('../../writes/library')
 const { findTool } = await import('../tools/registry')
+const { isWriteTool } = await import('../tools/write-types')
+/** A read tool by name. */
+const readTool = (name: string) => {
+  const t = findTool(name)
+  if (!t || isWriteTool(t)) throw new Error(`no read tool ${name}`)
+  return t
+}
 
 let n = 0
 const uniq = (s: string) => `${s}${++n}`
@@ -851,7 +858,7 @@ describe('reads', () => {
       },
     })
     const ctx = h.ctxFor()
-    const out = await findTool('get_character')!.run(
+    const out = await readTool('get_character').run(
       { characterId: p.characterId },
       ctx,
     )
@@ -860,11 +867,11 @@ describe('reads', () => {
       [`Zipper (${a.item.name})`]: 'Open',
       [`Zipper (${b.item.name})`]: 'Closed',
     })
-    const axes = await findTool('list_library')!.run({ kind: 'axes' }, ctx)
+    const axes = await readTool('list_library').run({ kind: 'axes' }, ctx)
     expect(axes.llmText).toContain(`"label":"Zipper (${a.item.name})"`)
-    const areas = await findTool('list_library')!.run({ kind: 'areas' }, ctx)
+    const areas = await readTool('list_library').run({ kind: 'areas' }, ctx)
     expect(areas.llmText).toContain('"parent":"Top"')
-    const loras = await findTool('list_loras')!.run({ query: 'bibi' }, ctx)
+    const loras = await readTool('list_loras').run({ query: 'bibi' }, ctx)
     expect(loras.llmText).toContain('bibi_v6.safetensors')
   })
 })
