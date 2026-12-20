@@ -8,7 +8,7 @@
  * parameters (per item, see `StyleFollow`).
  */
 import type { BundleDef, WildcardEntry } from '@/lib/wildcard'
-import { parseWildcardOptions, replaceBundleRefs } from '@/lib/wildcard'
+import { replaceBundleRefs } from '@/lib/wildcard'
 
 export interface StyleParams {
   width?: number
@@ -259,54 +259,4 @@ export function firstStyleIn(
     return ''
   })
   return found
-}
-
-export interface PromptStyleInfo {
-  /** Names of the candidate styles, text order */
-  names: Array<string>
-  /** The image's style depends on the picked wildcard option */
-  perImage: boolean
-  /** The style's settings (null when perImage) */
-  params: StyleParams | null
-}
-
-/**
- * Client-side: which style the general prompt brings (for the Params tab).
- * Static styles and wildcards with style options both count; the first one in
- * text order decides whether the style is fixed or per image.
- */
-export function detectPromptStyle(
-  generalPrompt: string,
-  bundles: ReadonlyArray<BundleDef>,
-): PromptStyleInfo | null {
-  const map = new Map(bundles.map((b) => [b.name, b]))
-  const lookup = (name: string) => map.get(name)
-  const names: Array<string> = []
-  let first: { perImage: boolean; params: StyleParams } | null = null
-  replaceBundleRefs(generalPrompt, lookup, (ref) => {
-    const { bundle } = ref
-    if (bundle.kind === 'style') {
-      names.push(bundle.name)
-      first ??= { perImage: false, params: bundle.styleParams ?? {} }
-    } else if (bundle.kind === 'wildcard') {
-      const options = ref.fixed
-        ? [ref.fixed.option]
-        : parseWildcardOptions(bundle.content)
-      const styles = options
-        .map((o) => firstStyleIn(o, lookup))
-        .filter((s): s is StyleInfo => s != null)
-      if (styles.length > 0) {
-        for (const s of styles) if (!names.includes(s.name)) names.push(s.name)
-        first ??= { perImage: true, params: {} }
-      }
-    }
-    return ''
-  })
-  if (!first) return null
-  const f = first as { perImage: boolean; params: StyleParams }
-  return {
-    names,
-    perImage: f.perImage,
-    params: f.perImage ? null : f.params,
-  }
 }

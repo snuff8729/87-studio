@@ -1068,29 +1068,8 @@ const en = {
     kindWildcard: 'Wildcard',
     kindStyle: 'Style',
     textDesc: 'A fixed snippet inserted where you reference it.',
-    styleDesc:
-      'Art style: prompt + negative + generation settings. In the general prompt it also sets the negative and (optionally) the settings.',
-    styleBadge: 'Style',
-    negative: 'Negative',
-    emptyHint: '(empty)',
-    negativePlaceholder: 'Negative prompt added to the image...',
-    styleSettings: 'Settings',
-    styleSettingsDesc:
-      'Used when the Params tab follows this style. Items left as — use the project value.',
     styleClear: 'Clear (use project value)',
     styleCustomSize: 'Custom',
-    saveAsBundle: 'Save as bundle',
-    saveAsBundleDesc:
-      'Create a bundle from the prompt and settings of this image.',
-    saveName: 'Name',
-    saveNamePlaceholder: 'Bundle name',
-    saveNameRequired: 'Enter a name.',
-    saveNameDuplicate: 'A bundle with this name already exists.',
-    saveSettingsNone: 'This image carries no generation settings.',
-    saveCreated: 'Bundle "{{name}}" created',
-    saveOpen: 'Open bundle',
-    saveFailed: 'Failed to create the bundle',
-    saveImageHint: 'The image becomes the bundle thumbnail.',
     descriptionPlaceholder: 'Description (optional)',
     usage: 'Usage: @{{{name}}}',
     tags: 'Tags',
@@ -1107,7 +1086,7 @@ const en = {
     defaultName: 'New style',
     noStyles: 'No styles yet',
     noStylesDesc:
-      'A style = prompt + negative + settings + LoRAs. Pick it in Params (or per scene).',
+      'A style keeps a prompt, negative, settings and LoRAs together. Pick it in Params (or per scene).',
     noResults: 'No matching styles',
     selectOne: 'Select a style to edit',
     loraCount: '{{count}} LoRAs',
@@ -1126,7 +1105,7 @@ const en = {
       emptyHint: '(empty)',
       settings: 'Settings',
       settingsDesc:
-        'Used when Params follows the style. Items left as — use the project value.',
+        'Images made with this style use these values (each can be turned off in Params). Empty items use the project value.',
       lorasHint:
         'Applied with this style (ComfyUI engine only). Turned-on keywords go in front of the style prompt.',
       images: 'Images with this style',
@@ -1144,16 +1123,16 @@ const en = {
       deleteTitle: 'Delete style',
       deleteDesc: 'Delete "{{name}}"? This cannot be undone.',
       deleteUsage:
-        '{{projects}} projects / {{scenes}} scenes use this style; they will switch to no style. Queued images still use it.',
+        '{{projects}} projects and {{scenes}} scenes use this style; they will switch to no style. Images already waiting in the queue are still made with it.',
       deleted: 'Style deleted',
       deleteFailed: 'Couldn’t delete the style',
     },
     migration: {
-      title: 'Styles are now their own list',
-      body: 'Your {{styles}} style bundles were moved here. Style references were removed from prompts and the style is now chosen in Params.',
+      title: 'Styles now live in one place',
+      body: 'Your {{styles}} style bundles were moved here. You now pick the style in Params instead of writing it in the prompt, so it was taken out of your prompts.',
       changed: 'Changed: {{projects}} projects, {{scenes}} scenes.',
       lostLoras:
-        '{{count}} references outside the general prompt became plain text, so their LoRAs are no longer applied.',
+        'In {{count}} other places a style was written inside a prompt; it became plain text there, so that style’s LoRAs are no longer added.',
       ok: 'Got it',
     },
     save: {
@@ -1164,7 +1143,7 @@ const en = {
       descText: 'Create a text bundle from this image’s prompt.',
       imageHint: 'The image becomes the thumbnail.',
       asText: 'Save as a text bundle instead',
-      asTextHint: 'Prompt only, used with @{bundle:name}.',
+      asTextHint: 'Saves the prompt only. Put it in a prompt with @{bundle:name}.',
       name: 'Name',
       namePlaceholder: 'Style name',
       namePlaceholderText: 'Bundle name',
@@ -1871,8 +1850,6 @@ const en = {
     libraryLinked: 'Uses the LoRAs of the library character.',
     editInLibrary: 'Edit in library',
     templateHint: 'Copied to the project scene when the template is applied.',
-    styleHint:
-      'Applied with this style (its turned-on keywords go in front of the bundle text).',
     keywordCount: '{{count}} keywords',
     unavailable: {
       noDir:

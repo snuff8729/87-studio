@@ -12,6 +12,7 @@ import {
   AppliedLorasList,
   parseAppliedLoras,
 } from '@/components/loras/applied-loras-list'
+import { useStyles } from '@/components/styles/use-styles'
 import { useTranslation } from '@/lib/i18n'
 
 /** Linked library parts (character / outfit / coordination / axis values). Renders nothing when empty. */
@@ -260,6 +261,7 @@ export function ImageGenerationInfo({
  */
 function ImageStyleLine({ meta }: { meta: any }) {
   const { t } = useTranslation()
+  const { data: styles } = useStyles()
   const s = meta?.style
   if (!s || typeof s !== 'object') return null
   const id = typeof s.id === 'number' ? s.id : null
@@ -270,12 +272,19 @@ function ImageStyleLine({ meta }: { meta: any }) {
         ? s.bundle
         : ''
   if (!name) return null
+  // a deleted style → plain text (once the style list has loaded)
+  const deleted =
+    id !== null && styles !== undefined && !styles.some((x) => x.id === id)
   return (
-    <div className="mb-3 flex min-w-0 items-center gap-1.5 text-sm" data-image-style={id ?? name}>
+    <div
+      className="mb-3 flex min-w-0 items-center gap-1.5 text-sm"
+      data-image-style={id ?? name}
+      data-image-style-deleted={deleted || undefined}
+    >
       <span className="shrink-0 text-muted-foreground">
         {t('styles.info.label')}:
       </span>
-      {id !== null ? (
+      {id !== null && !deleted ? (
         <Link
           to="/styles"
           search={{ style: id, imageDetail: undefined }}
@@ -284,7 +293,14 @@ function ImageStyleLine({ meta }: { meta: any }) {
           {name}
         </Link>
       ) : (
-        <span className="min-w-0 truncate font-medium">{name}</span>
+        <span className="min-w-0 truncate font-medium">
+          {name}
+          {deleted && (
+            <span className="ml-1 font-normal text-muted-foreground">
+              {t('styleChoice.deleted')}
+            </span>
+          )}
+        </span>
       )}
     </div>
   )
@@ -382,7 +398,8 @@ function ComfyStoredInfo({ meta }: { meta: any }) {
     rawSent && typeof rawSent === 'object'
       ? {
           prompt: typeof rawSent.prompt === 'string' ? rawSent.prompt : '',
-          negative: typeof rawSent.negative === 'string' ? rawSent.negative : '',
+          negative:
+            typeof rawSent.negative === 'string' ? rawSent.negative : '',
           characters: promptCharacters(rawSent.characters),
         }
       : null
@@ -439,7 +456,10 @@ function ComfyStoredInfo({ meta }: { meta: any }) {
           {sentOpen && (
             <div className="mt-1.5 space-y-2">
               {sent.prompt && (
-                <PromptBlock label={t('imageDetail.generalPrompt')} text={sent.prompt} />
+                <PromptBlock
+                  label={t('imageDetail.generalPrompt')}
+                  text={sent.prompt}
+                />
               )}
               {sent.negative && (
                 <PromptBlock

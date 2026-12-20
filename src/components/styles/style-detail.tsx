@@ -115,9 +115,7 @@ export function StyleDetail({
   const [lorasOpen, setLorasOpen] = useState(false)
   const [serverDuplicate, setServerDuplicate] = useState(false)
   const [expand, setExpand] = useState<'prompt' | 'negative' | null>(null)
-  const [tagTarget, setTagTarget] = useState<'prompt' | 'negative' | null>(
-    null,
-  )
+  const [tagTarget, setTagTarget] = useState<'prompt' | 'negative' | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const loadedRef = useRef(false)
   const pendingRef = useRef<Draft>({})
@@ -149,21 +147,35 @@ export function StyleDetail({
   const trimmed = name.trim()
   const duplicate =
     serverDuplicate ||
-    (!!trimmed &&
-      (list ?? []).some((s) => s.id !== id && s.name === trimmed))
+    (!!trimmed && (list ?? []).some((s) => s.id !== id && s.name === trimmed))
   const nameError = !trimmed
     ? t('styles.nameRequired')
     : duplicate
       ? t('styles.nameDuplicate')
       : null
 
+  /**
+   * Keep `['style', id]` in step with the edits: coming back to this style
+   * (remount, fields filled from the cache) must never show pre-edit text.
+   * A refetch still in flight (started before the write) is cancelled so it
+   * can't put the old text back.
+   */
+  async function patchCache(patch: Draft) {
+    await qc.cancelQueries({ queryKey: styleKey(id), exact: true })
+    qc.setQueryData(styleKey(id), (old: typeof data) =>
+      old ? { ...old, ...patch } : old,
+    )
+  }
+
   function schedule(patch: Draft) {
     pendingRef.current = { ...pendingRef.current, ...patch }
+    void patchCache(patch)
     saver.schedule(async () => {
       const p = pendingRef.current
       pendingRef.current = {}
       try {
         await updateStyle({ data: { id, ...p } })
+        await patchCache(p)
         void qc.invalidateQueries({ queryKey: STYLES_KEY })
       } catch (error) {
         if (
@@ -181,6 +193,8 @@ export function StyleDetail({
         } else {
           toast.error(t('styles.saveFailed'))
         }
+        // the cache may hold text that wasn't saved: read it back
+        void qc.invalidateQueries({ queryKey: styleKey(id), exact: true })
       }
     })
   }
@@ -247,8 +261,8 @@ export function StyleDetail({
   }
 
   async function handleDelete() {
-    saver.cancel()
-    pendingRef.current = {}
+    // save pending edits first: if the delete fails they are not lost
+    await saver.flush()
     try {
       await deleteStyle({ data: { id } })
       qc.removeQueries({ queryKey: styleKey(id) })
@@ -265,6 +279,7 @@ export function StyleDetail({
       search: (prev: Record<string, unknown>) => ({
         ...prev,
         imageDetail: imageId,
+        detailStyle: id,
       }),
     } as any)
   }
@@ -272,7 +287,11 @@ export function StyleDetail({
   if (!data) {
     return (
       <div className="p-6 text-sm text-muted-foreground">
-        {isLoading ? t('common.loading') : isError ? t('styles.noResults') : null}
+        {isLoading
+          ? t('common.loading')
+          : isError
+            ? t('styles.noResults')
+            : null}
       </div>
     )
   }
@@ -294,10 +313,7 @@ export function StyleDetail({
           className="size-16 rounded-lg md:size-20"
         />
         <div className="min-w-0 flex-1 space-y-1">
-          <Label
-            htmlFor="style-name"
-            className="text-sm text-muted-foreground"
-          >
+          <Label htmlFor="style-name" className="text-sm text-muted-foreground">
             {t('styles.detail.name')}
           </Label>
           <Input
@@ -571,8 +587,7 @@ export function StyleDetail({
           if (!o) setTagTarget(null)
         }}
         onInsertTag={(tag) => {
-          if (tagTarget === 'negative')
-            handleNegative(appendTag(negative, tag))
+          if (tagTarget === 'negative') handleNegative(appendTag(negative, tag))
           else handlePrompt(appendTag(prompt, tag))
         }}
       />

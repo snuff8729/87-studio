@@ -99,7 +99,7 @@ export function SceneStyleRow({
         </PopoverTrigger>
         <PopoverContent
           align="end"
-          className="w-80 space-y-3 p-3"
+          className="w-[min(20rem,calc(100vw-1rem))] space-y-3 p-3"
           data-block-shortcuts
           data-scene-style-popover
         >
@@ -109,7 +109,11 @@ export function SceneStyleRow({
           <StyleChoicePicker
             key={resetKey}
             value={effective}
-            onChange={(next) => setDraft(next)}
+            onChange={(next, { explicit }) => {
+              // 하나 / 여러 개 with nothing picked yet: keep following
+              if (!explicit && !own) return
+              setDraft(next)
+            }}
           />
           <Button
             variant="outline"

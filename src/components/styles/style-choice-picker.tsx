@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Add01Icon,
   ArrowUpRight01Icon,
   Cancel01Icon,
-  PaintBrush02Icon,
 } from '@hugeicons/core-free-icons'
+import { StyleThumb } from './style-thumb'
 import { useStyles } from './use-styles'
 import type { StyleListItem } from './use-styles'
 import type { StyleChoice, StyleChoiceMode, StylePick } from '@/lib/styles'
@@ -40,38 +40,6 @@ import {
 import { useTranslation } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
-/** Style thumbnail (chosen image → uploaded preview) or an icon tile. */
-export function StyleThumb({
-  url,
-  className,
-}: {
-  url: string | null | undefined
-  className?: string
-}) {
-  return (
-    <span
-      className={cn(
-        'flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-secondary/60',
-        className,
-      )}
-    >
-      {url ? (
-        <img
-          src={url}
-          alt=""
-          loading="lazy"
-          className="size-full object-cover"
-        />
-      ) : (
-        <HugeiconsIcon
-          icon={PaintBrush02Icon}
-          className="size-1/2 text-muted-foreground/60"
-        />
-      )}
-    </span>
-  )
-}
-
 /** Row subtitle: settings summary · LoRA count. */
 export function useStyleRowSummary() {
   const { t } = useTranslation()
@@ -87,9 +55,18 @@ export function useStyleRowSummary() {
 }
 
 /**
+ * Why the picker changed its value. `explicit` = a style was picked / removed
+ * or 없음 was clicked. `false` = 하나 / 여러 개 switched (or the last chip
+ * removed) with nothing picked yet — stored as none, but a scene that follows
+ * the project should keep following.
+ */
+export type StyleChoiceChange = { explicit: boolean }
+
+/**
  * Style choice: 없음 / 하나 / 여러 개. Single = Select (thumbnail · name ·
  * summary) + ↗ open the style; multi = chips in add order + ＋ search, and
- * 랜덤 / 순서대로. A mode without a style yet is kept locally (stored as none).
+ * 랜덤 / 순서대로. A mode without a style yet is kept locally (stored as none)
+ * until the value changes from outside.
  */
 export function StyleChoicePicker({
   value,
@@ -97,7 +74,7 @@ export function StyleChoicePicker({
   className,
 }: {
   value: StyleChoice
-  onChange: (next: StyleChoice) => void
+  onChange: (next: StyleChoice, change: StyleChoiceChange) => void
   className?: string
 }) {
   const { t } = useTranslation()
@@ -106,33 +83,56 @@ export function StyleChoicePicker({
   const byId = new Map(styles.map((s) => [s.id, s]))
   const rowSummary = useStyleRowSummary()
 
-  // "하나"/"여러 개" picked before any style: shown, stored as none
-  const [mode, setMode] = useState<StyleChoiceMode>(value.mode)
+  // "하나"/"여러 개" with nothing picked yet: shown locally, stored as none
+  const [emptyMode, setEmptyMode] = useState<StyleChoiceMode | null>(null)
+  const valueKey = `${value.mode}:${value.ids.join(',')}`
+  const lastEmitRef = useRef<string | null>(null)
   useEffect(() => {
-    if (value.mode !== 'none') setMode(value.mode)
-  }, [value.mode])
+    // changed from outside (not our own emit) → show the stored value
+    if (valueKey !== lastEmitRef.current) setEmptyMode(null)
+  }, [valueKey])
 
-  const ids = value.mode === mode ? value.ids : []
+  const mode: StyleChoiceMode = emptyMode ?? value.mode
+  const ids = emptyMode ? [] : value.ids
   const pick: StylePick = value.pick
 
+  function send(next: StyleChoice, explicit: boolean) {
+    lastEmitRef.current = `${next.mode}:${next.ids.join(',')}`
+    onChange(next, { explicit })
+  }
+
   function emit(nextMode: StyleChoiceMode, nextIds: Array<number>, p = pick) {
-    if (nextMode === 'none' || nextIds.length === 0) {
-      onChange({ ...NO_STYLE, pick: p })
+    if (nextMode === 'none') {
+      setEmptyMode(null)
+      send({ ...NO_STYLE, pick: p }, true)
       return
     }
-    onChange({
-      mode: nextMode,
-      ids: nextMode === 'single' ? nextIds.slice(0, 1) : nextIds,
-      pick: p,
-    })
+    if (nextIds.length === 0) {
+      setEmptyMode(nextMode)
+      send({ ...NO_STYLE, pick: p }, false)
+      return
+    }
+    setEmptyMode(null)
+    send(
+      {
+        mode: nextMode,
+        ids: nextMode === 'single' ? nextIds.slice(0, 1) : nextIds,
+        pick: p,
+      },
+      true,
+    )
   }
 
   function changeMode(next: StyleChoiceMode) {
-    setMode(next)
+    if (next === mode) return
     // keep the chosen styles when switching between single and multi
-    const keep = value.mode === 'none' ? [] : value.ids
-    emit(next, next === 'single' ? keep.slice(0, 1) : keep)
+    emit(next, next === 'single' ? ids.slice(0, 1) : ids)
   }
+
+  const singleId: number | undefined = ids[0]
+  // a deleted style (generation treats it as none) once the list is loaded
+  const singleDeleted =
+    mode === 'single' && singleId != null && !isLoading && !byId.has(singleId)
 
   const [addOpen, setAddOpen] = useState(false)
   const noStyles = !isLoading && styles.length === 0
@@ -170,16 +170,34 @@ export function StyleChoicePicker({
       {mode === 'single' && !noStyles && (
         <div className="flex items-center gap-1.5">
           <Select
-            value={ids[0] != null ? String(ids[0]) : ''}
+            value={singleId != null ? String(singleId) : ''}
             onValueChange={(v) => emit('single', [Number(v)])}
           >
             <SelectTrigger
-              className="h-10 min-w-0 flex-1 text-sm"
+              className={cn(
+                'h-10 min-w-0 flex-1 text-sm',
+                singleDeleted && 'text-muted-foreground',
+              )}
               data-style-select
+              data-style-deleted={singleDeleted ? singleId : undefined}
             >
               <SelectValue placeholder={t('styleChoice.choose')} />
             </SelectTrigger>
             <SelectContent>
+              {singleDeleted && (
+                <SelectItem
+                  value={String(singleId)}
+                  disabled
+                  className="hidden"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <StyleThumb url={null} className="size-7 opacity-60" />
+                    <span className="truncate text-sm">
+                      {t('styleChoice.deleted')}
+                    </span>
+                  </span>
+                </SelectItem>
+              )}
               {styles.map((s) => (
                 <SelectItem
                   key={s.id}
@@ -199,7 +217,7 @@ export function StyleChoicePicker({
               ))}
             </SelectContent>
           </Select>
-          {ids[0] != null && byId.has(ids[0]) && (
+          {singleId != null && byId.has(singleId) && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -210,7 +228,7 @@ export function StyleChoicePicker({
                 >
                   <Link
                     to="/styles"
-                    search={{ style: ids[0], imageDetail: undefined }}
+                    search={{ style: singleId, imageDetail: undefined }}
                     data-style-open
                   >
                     <HugeiconsIcon icon={ArrowUpRight01Icon} />
@@ -316,7 +334,7 @@ export function StyleChoicePicker({
             </Popover>
           </div>
           <div className="flex items-center gap-2" data-style-pick={pick}>
-            <span className="text-xs text-muted-foreground">
+            <span className="shrink-0 text-xs text-muted-foreground">
               {t('styleChoice.perImage')}
             </span>
             <Segmented
@@ -327,7 +345,7 @@ export function StyleChoicePicker({
               ]}
               onChange={(p) => emit('multi', ids, p)}
               label={t('styleChoice.perImage')}
-              className="flex-1"
+              className="min-w-0 flex-1"
             />
           </div>
         </>

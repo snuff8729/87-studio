@@ -94,6 +94,7 @@ export const Route = createRootRoute({
     detailLibChar?: number
     detailOutfitItem?: number
     detailPreset?: number
+    detailStyle?: number
   } => ({
     imageDetail: search.imageDetail ? Number(search.imageDetail) : undefined,
     /** Opened from a bundle: prev/next walk that bundle's images */
@@ -109,6 +110,8 @@ export const Route = createRootRoute({
       : undefined,
     /** Opened from a library preset: prev/next walk the preset's images */
     detailPreset: search.detailPreset ? Number(search.detailPreset) : undefined,
+    /** Opened from a style (/styles): prev/next walk that style's images */
+    detailStyle: search.detailStyle ? Number(search.detailStyle) : undefined,
   }),
   loader: () => ({ sidebarOpen: getSidebarDefaultOpen() }),
   head: () => ({

@@ -53,6 +53,7 @@ export function ImageDetailOverlay({ imageId }: { imageId: number }) {
     detailLibChar,
     detailOutfitItem,
     detailPreset,
+    detailStyle,
   } = useSearch({ from: '__root__' })
   const [data, setData] = useState<DetailData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -67,13 +68,15 @@ export function ImageDetailOverlay({ imageId }: { imageId: number }) {
           detailTag ||
           detailLibChar ||
           detailOutfitItem ||
-          detailPreset
+          detailPreset ||
+          detailStyle
             ? {
                 bundleId: detailBundle,
                 promptTag: detailTag,
                 libraryCharacterId: detailLibChar,
                 outfitItemId: detailOutfitItem,
                 outfitPresetId: detailPreset,
+                styleId: detailStyle,
               }
             : undefined,
       },
@@ -88,6 +91,7 @@ export function ImageDetailOverlay({ imageId }: { imageId: number }) {
     detailLibChar,
     detailOutfitItem,
     detailPreset,
+    detailStyle,
   ])
 
   useEffect(() => {
