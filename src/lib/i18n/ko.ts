@@ -1924,6 +1924,11 @@ const ko: DeepStringify<typeof en> = {
     },
   },
   agent: {
+    externalChange: {
+      message: '에이전트가 이 값을 바꿨어요',
+      load: '불러오기',
+      keepMine: '내 글 유지',
+    },
     title: '에이전트',
     untitled: '새 세션',
     newSession: '새 세션',

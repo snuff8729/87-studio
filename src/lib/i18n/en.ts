@@ -1926,6 +1926,11 @@ const en = {
     },
   },
   agent: {
+    externalChange: {
+      message: 'The agent changed this value',
+      load: 'Load',
+      keepMine: 'Keep my text',
+    },
     title: 'Agent',
     untitled: 'New session',
     newSession: 'New session',

@@ -20,6 +20,8 @@ import {
 } from '@hugeicons/core-free-icons'
 import { planPlaceholderSaves } from './placeholder-save-plan'
 import { usePendingSave } from './pending-saves'
+import { ExternalChangeBar } from '@/components/common/external-change-bar'
+import { syncDraft } from '@/lib/agent/sync-draft'
 import { ExpandedTextareaDialog } from '@/components/common/expanded-textarea-dialog'
 import { TagGalleryDialog } from '@/components/tag-gallery/tag-gallery-dialog'
 import { Badge } from '@/components/ui/badge'
@@ -159,6 +161,16 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
   // never carry over to another scene.
   const [localValues, setLocalValues] = useState<Record<string, string>>({})
   const saveTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
+  // Editor protection (outside/agent changes): the server value each overlay
+  // cell was last synced with (or last sent), and the cells held because the
+  // server changed while the user was typing there (not saved until [Load] /
+  // keep mine)
+  const lastServerRef = useRef<Record<string, string>>({})
+  const [heldCells, setHeldCells] = useState<ReadonlySet<string>>(new Set())
+  const heldRef = useRef(heldCells)
+  heldRef.current = heldCells
+  // Focused plain "scene data" input (the prompt cells use pinnedCellRef)
+  const focusedInputRef = useRef<string | null>(null)
 
   // Last committed inputs of a save. Updated in an effect (not during render)
   // so that the [sceneId] cleanup below still sees the PREVIOUS scene's
@@ -192,8 +204,15 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
     saveTimerRef.current = undefined
     const inputs = saveInputsRef.current
+    const toSave: Record<string, string> = {}
+    for (const [ck, v] of Object.entries(inputs.localValues)) {
+      if (heldRef.current.has(ck)) continue
+      toSave[ck] = v
+      // its echo is not an outside change
+      lastServerRef.current[ck] = v
+    }
     const plan = planPlaceholderSaves(
-      inputs.localValues,
+      toSave,
       inputs.scenePlaceholders,
       inputs.characterOverrides,
     )
@@ -239,35 +258,88 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
   // being left (uses the previous scene's inputs), then reset the overlay.
   useEffect(() => {
     setLocalValues({})
+    lastServerRef.current = {}
+    setHeldCells(new Set())
     pinnedCellRef.current = null
     return () => {
       if (saveTimerRef.current) void flushSave()
     }
   }, [sceneId, flushSave])
 
-  // Clear local overlays once server props reflect the saved values
-  useEffect(() => {
-    setLocalValues((prev) => {
-      if (Object.keys(prev).length === 0) return prev
-      const next: Record<string, string> = {}
-      for (const [k, v] of Object.entries(prev)) {
-        const parts = k.split(':')
-        let serverValue: string
-        if (parts[0] === 'g') {
-          serverValue = scenePlaceholders[parts[1]] ?? ''
-        } else {
-          const charId = Number(parts[1])
-          const placeholder = parts[2]
+  function serverValueOf(ck: string): string {
+    const parts = ck.split(':')
+    if (parts[0] === 'g') return scenePlaceholders[parts[1]] ?? ''
+    return characterOverrides[Number(parts[1])]?.[parts[2]] ?? ''
+  }
 
-          serverValue = characterOverrides[charId]?.[placeholder] ?? ''
-        }
-        if (serverValue !== v) {
-          next[k] = v // server hasn't caught up — keep overlay
-        }
+  // Clear local overlays once server props reflect the saved values. An
+  // outside (agent) change to a cell: a focused cell keeps the typed text
+  // (held + bar), any other cell takes the new value.
+  useEffect(() => {
+    const prev = localValues
+    if (Object.keys(prev).length === 0) return
+    const next: Record<string, string> = {}
+    const held = new Set(heldRef.current)
+    for (const [ck, v] of Object.entries(prev)) {
+      const server = serverValueOf(ck)
+      const r = syncDraft({
+        server,
+        lastServer: lastServerRef.current[ck] ?? server,
+        draft: v,
+        focused:
+          pinnedCellRef.current?.key === ck || focusedInputRef.current === ck,
+        dirty: true,
+      })
+      lastServerRef.current[ck] = r.lastServer
+      if (r.conflict) held.add(ck)
+      if (r.draft !== server) {
+        next[ck] = v // server hasn't caught up (or held) — keep overlay
+      } else {
+        delete lastServerRef.current[ck]
+        held.delete(ck)
       }
-      return Object.keys(next).length === 0 ? {} : next
-    })
+    }
+    if (Object.keys(next).length !== Object.keys(prev).length)
+      setLocalValues(next)
+    if (
+      held.size !== heldRef.current.size ||
+      [...held].some((k) => !heldRef.current.has(k))
+    ) {
+      heldRef.current = held
+      setHeldCells(held)
+    }
   }, [scenePlaceholders, characterOverrides])
+
+  function loadHeldCell(ck: string) {
+    const held = new Set(heldRef.current)
+    held.delete(ck)
+    heldRef.current = held
+    setHeldCells(held)
+    delete lastServerRef.current[ck]
+    setLocalValues((prev) => {
+      const { [ck]: _drop, ...rest } = prev
+      return rest
+    })
+  }
+
+  function keepHeldCell(ck: string) {
+    const held = new Set(heldRef.current)
+    held.delete(ck)
+    heldRef.current = held
+    setHeldCells(held)
+    scheduleSave()
+  }
+
+  function heldBar(ck: string) {
+    if (!heldCells.has(ck)) return null
+    return (
+      <ExternalChangeBar
+        className="mt-1"
+        onLoad={() => loadHeldCell(ck)}
+        onKeep={() => keepHeldCell(ck)}
+      />
+    )
+  }
 
   function cellKey(context: 'general' | number, placeholder: string) {
     return context === 'general'
@@ -301,7 +373,11 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
     // Editors echo external value syncs as changes; equal to the saved
     // value with no pending edit → nothing to save.
     if (!(ck in localValues) && value === getCellValue(key, context)) return
+    if (!(ck in lastServerRef.current))
+      lastServerRef.current[ck] = serverValueOf(ck)
     setLocalValues((prev) => ({ ...prev, [ck]: value }))
+    // held after an outside change: saved only after [Load] / keep mine
+    if (heldRef.current.has(ck)) return
     scheduleSave()
   }
 
@@ -690,27 +766,38 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
           {t('placeholder.sceneData', { count: extraGeneralKeys.length })}
         </span>
         {extraGeneralKeys.map((key) => (
-          <div key={key} className="flex items-center gap-2">
-            <span
-              className="text-xs font-mono text-muted-foreground/70 shrink-0 min-w-0 truncate max-w-[8rem]"
-              title={key}
-            >
-              {key}
-            </span>
-            <input
-              type="text"
-              value={getCellValue(key, 'general')}
-              onChange={(e) => handleCellChange('general', key, e.target.value)}
-              className="flex-1 h-8 rounded-lg border border-dashed border-border bg-input/20 px-2.5 text-sm font-mono placeholder:text-muted-foreground/40 focus:border-primary/50 focus:ring-1 focus:ring-primary/20 focus:outline-none transition-all min-w-0"
-              placeholder={t('scene.valueFor', { key })}
-            />
-            <button
-              onClick={() => handleRemoveGeneralKey(key)}
-              className="text-muted-foreground/50 hover:text-destructive transition-colors p-1 rounded shrink-0"
-              title={t('common.delete')}
-            >
-              <HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
-            </button>
+          <div key={key} data-scene-data={key}>
+            <div className="flex items-center gap-2">
+              <span
+                className="text-xs font-mono text-muted-foreground/70 shrink-0 min-w-0 truncate max-w-[8rem]"
+                title={key}
+              >
+                {key}
+              </span>
+              <input
+                type="text"
+                value={getCellValue(key, 'general')}
+                onFocus={() => {
+                  focusedInputRef.current = `g:${key}`
+                }}
+                onBlur={() => {
+                  focusedInputRef.current = null
+                }}
+                onChange={(e) =>
+                  handleCellChange('general', key, e.target.value)
+                }
+                className="flex-1 h-8 rounded-lg border border-dashed border-border bg-input/20 px-2.5 text-sm font-mono placeholder:text-muted-foreground/40 focus:border-primary/50 focus:ring-1 focus:ring-primary/20 focus:outline-none transition-all min-w-0"
+                placeholder={t('scene.valueFor', { key })}
+              />
+              <button
+                onClick={() => handleRemoveGeneralKey(key)}
+                className="text-muted-foreground/50 hover:text-destructive transition-colors p-1 rounded shrink-0"
+                title={t('common.delete')}
+              >
+                <HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+              </button>
+            </div>
+            {heldBar(`g:${key}`)}
           </div>
         ))}
         <p className="text-xs text-muted-foreground/50 mt-2">
@@ -883,6 +970,7 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
                       bundleNames={bundleNamesForEditor}
                     />
                   </div>
+                  {heldBar(`g:${key}`)}
                 </div>
               ))}
             </div>
@@ -944,6 +1032,7 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
                       bundleNames={bundleNamesForEditor}
                     />
                   </div>
+                  {heldBar(`c:${charId}:${key}`)}
                 </div>
               ))}
             </div>
@@ -1016,6 +1105,7 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
                           bundleNames={bundleNamesForEditor}
                         />
                       </div>
+                      {heldBar(`g:${key}`)}
                     </div>
                   ))}
                 </div>
@@ -1114,6 +1204,7 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
                                 bundleNames={bundleNamesForEditor}
                               />
                             </div>
+                            {heldBar(`c:${charId}:${key}`)}
                           </div>
                         ))}
                       </div>
@@ -1147,29 +1238,41 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
             {!unusedCollapsed && (
               <div className="space-y-2.5">
                 {extraGeneralKeys.map((key) => (
-                  <div key={key} className="flex items-center gap-2">
-                    <span
-                      className="text-xs font-mono text-muted-foreground/70 shrink-0 min-w-0 truncate max-w-[8rem]"
-                      title={key}
-                    >
-                      {key}
-                    </span>
-                    <input
-                      type="text"
-                      value={getCellValue(key, 'general')}
-                      onChange={(e) =>
-                        handleCellChange('general', key, e.target.value)
-                      }
-                      className="flex-1 h-8 rounded-lg border border-dashed border-border bg-input/20 px-2.5 text-sm font-mono placeholder:text-muted-foreground/40 focus:border-primary/50 focus:ring-1 focus:ring-primary/20 focus:outline-none transition-all min-w-0"
-                      placeholder={t('scene.valueFor', { key })}
-                    />
-                    <button
-                      onClick={() => handleRemoveGeneralKey(key)}
-                      className="text-muted-foreground/50 hover:text-destructive transition-colors p-1 rounded shrink-0"
-                      title={t('common.delete')}
-                    >
-                      <HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
-                    </button>
+                  <div key={key} data-scene-data={key}>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="text-xs font-mono text-muted-foreground/70 shrink-0 min-w-0 truncate max-w-[8rem]"
+                        title={key}
+                      >
+                        {key}
+                      </span>
+                      <input
+                        type="text"
+                        value={getCellValue(key, 'general')}
+                        onFocus={() => {
+                          focusedInputRef.current = `g:${key}`
+                        }}
+                        onBlur={() => {
+                          focusedInputRef.current = null
+                        }}
+                        onChange={(e) =>
+                          handleCellChange('general', key, e.target.value)
+                        }
+                        className="flex-1 h-8 rounded-lg border border-dashed border-border bg-input/20 px-2.5 text-sm font-mono placeholder:text-muted-foreground/40 focus:border-primary/50 focus:ring-1 focus:ring-primary/20 focus:outline-none transition-all min-w-0"
+                        placeholder={t('scene.valueFor', { key })}
+                      />
+                      <button
+                        onClick={() => handleRemoveGeneralKey(key)}
+                        className="text-muted-foreground/50 hover:text-destructive transition-colors p-1 rounded shrink-0"
+                        title={t('common.delete')}
+                      >
+                        <HugeiconsIcon
+                          icon={Cancel01Icon}
+                          className="size-3.5"
+                        />
+                      </button>
+                    </div>
+                    {heldBar(`g:${key}`)}
                   </div>
                 ))}
 

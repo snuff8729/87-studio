@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import type { FieldFocus } from '@/components/common/external-change-bar'
 import { Badge } from '@/components/ui/badge'
 import { LazyPromptEditor } from '@/components/quick-generate/lazy-prompt-editor'
 import { ExpandedEditorDialog } from '@/components/prompt-editor/expanded-editor-dialog'
@@ -7,6 +8,7 @@ import {
   appendTag,
   useTagGallery,
 } from '@/components/tag-gallery/use-tag-gallery'
+import { ExternalChangeBar } from '@/components/common/external-change-bar'
 import { extractPlaceholders } from '@/lib/placeholder'
 import { useBundleNames } from '@/lib/use-bundles'
 import { useTranslation } from '@/lib/i18n'
@@ -16,6 +18,11 @@ interface PromptPanelProps {
   negativePrompt: string
   onGeneralPromptChange: (value: string) => void
   onNegativePromptChange: (value: string) => void
+  /** Editor protection (outside/agent changes): fields 'generalPrompt' | 'negativePrompt'. */
+  focus?: FieldFocus
+  externalChanges?: ReadonlySet<string>
+  onLoadExternal?: (field: string) => void
+  onKeepExternal?: (field: string) => void
 }
 
 /** General + negative project prompt (characters live in CharactersPanel). */
@@ -24,7 +31,18 @@ export function PromptPanel({
   negativePrompt,
   onGeneralPromptChange,
   onNegativePromptChange,
+  focus,
+  externalChanges,
+  onLoadExternal,
+  onKeepExternal,
 }: PromptPanelProps) {
+  const bar = (field: string) =>
+    externalChanges?.has(field) && onLoadExternal ? (
+      <ExternalChangeBar
+        onLoad={() => onLoadExternal(field)}
+        onKeep={onKeepExternal ? () => onKeepExternal(field) : undefined}
+      />
+    ) : null
   const { t } = useTranslation()
   const bundleNames = useBundleNames()
   const tagGallery = useTagGallery()
@@ -47,7 +65,11 @@ export function PromptPanel({
 
   return (
     <div className="space-y-3">
-      <div className="space-y-1.5">
+      <div
+        className="space-y-1.5"
+        data-sync-field="generalPrompt"
+        {...focus?.bind('generalPrompt')}
+      >
         <PromptEditorHeader
           label={t('workspace.prompt')}
           uppercase
@@ -68,6 +90,7 @@ export function PromptPanel({
             slotNames={allSlotNames}
           />
         </div>
+        {bar('generalPrompt')}
         {promptPlaceholders.length > 0 && (
           <div className="flex flex-wrap gap-1">
             {promptPlaceholders.map((p) => (
@@ -79,7 +102,11 @@ export function PromptPanel({
         )}
       </div>
 
-      <div className="space-y-1.5">
+      <div
+        className="space-y-1.5"
+        data-sync-field="negativePrompt"
+        {...focus?.bind('negativePrompt')}
+      >
         <PromptEditorHeader
           label={t('workspace.negativePrompt')}
           uppercase
@@ -98,6 +125,7 @@ export function PromptPanel({
           bundleNames={bundleNames}
           slotNames={allSlotNames}
         />
+        {bar('negativePrompt')}
         {negativePlaceholders.length > 0 && (
           <div className="flex flex-wrap gap-1">
             {negativePlaceholders.map((p) => (
@@ -109,24 +137,33 @@ export function PromptPanel({
         )}
       </div>
 
-      <ExpandedEditorDialog
-        open={expandTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setExpandTarget(null)
-        }}
-        title={
-          expandTarget === 'prompt'
-            ? t('workspace.prompt')
-            : t('workspace.negativePrompt')
-        }
-        value={expandTarget === 'prompt' ? generalPrompt : negativePrompt}
-        onChange={
-          expandTarget === 'prompt'
-            ? onGeneralPromptChange
-            : onNegativePromptChange
-        }
-        bundleNames={bundleNames}
-      />
+      {/* focus inside the dialog counts as editing that field */}
+      <div
+        className="contents"
+        {...(expandTarget &&
+          focus?.bind(
+            expandTarget === 'prompt' ? 'generalPrompt' : 'negativePrompt',
+          ))}
+      >
+        <ExpandedEditorDialog
+          open={expandTarget !== null}
+          onOpenChange={(open) => {
+            if (!open) setExpandTarget(null)
+          }}
+          title={
+            expandTarget === 'prompt'
+              ? t('workspace.prompt')
+              : t('workspace.negativePrompt')
+          }
+          value={expandTarget === 'prompt' ? generalPrompt : negativePrompt}
+          onChange={
+            expandTarget === 'prompt'
+              ? onGeneralPromptChange
+              : onNegativePromptChange
+          }
+          bundleNames={bundleNames}
+        />
+      </div>
       {tagGallery.dialog}
     </div>
   )
