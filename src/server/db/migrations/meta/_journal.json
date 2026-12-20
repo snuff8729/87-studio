@@ -218,6 +218,13 @@
       "when": 1797760618678,
       "tag": "0030_style_engine",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1797763337396,
+      "tag": "0031_remove_legacy",
+      "breakpoints": true
     }
   ]
 }

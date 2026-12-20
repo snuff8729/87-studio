@@ -85,7 +85,9 @@ export function StrengthControl({
   }
   /** ArrowUp / ArrowDown: ±0.05 */
   const nudge = (dir: 1 | -1) => {
-    const v = roundStrength((parseStrengthDraft(text) ?? value) + dir * STRENGTH_STEP)
+    const v = roundStrength(
+      (parseStrengthDraft(text) ?? value) + dir * STRENGTH_STEP,
+    )
     onChange?.(v)
     setText(formatStrength(v))
   }
@@ -119,7 +121,11 @@ export function StrengthControl({
           {label}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-60 gap-3 p-3" data-block-shortcuts>
+      <PopoverContent
+        align="end"
+        className="w-60 gap-3 p-3"
+        data-block-shortcuts
+      >
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-muted-foreground">
             {t('loras.strength')}
@@ -262,7 +268,9 @@ export function MissingChip() {
           {t('loras.missing')}
         </span>
       </TooltipTrigger>
-      <TooltipContent className="max-w-56">{t('loras.missingHint')}</TooltipContent>
+      <TooltipContent className="max-w-56">
+        {t('loras.missingHint')}
+      </TooltipContent>
     </Tooltip>
   )
 }
@@ -303,7 +311,10 @@ export function LoraRow({
       data-lora-row={entry.name}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <LoraThumb url={info?.thumbUrl} className={cn(dimmed && 'opacity-40')} />
+        <LoraThumb
+          url={info?.thumbUrl}
+          className={cn(dimmed && 'opacity-40')}
+        />
         <span className={cn('min-w-0 flex-1', dimmed && 'opacity-40')}>
           <span
             className="block truncate text-sm font-medium"
@@ -321,7 +332,9 @@ export function LoraRow({
         <StrengthControl
           value={entry.strength}
           onChange={
-            onChange ? (strength) => onChange({ ...entry, strength }) : undefined
+            onChange
+              ? (strength) => onChange({ ...entry, strength })
+              : undefined
           }
           readOnly={readOnly}
         />
@@ -389,7 +402,9 @@ export function LoraRow({
           entry={entry}
           infoTriggers={infoTriggers}
           onChange={
-            onChange ? (triggers) => onChange({ ...entry, triggers }) : undefined
+            onChange
+              ? (triggers) => onChange({ ...entry, triggers })
+              : undefined
           }
         />
       </div>
@@ -398,7 +413,7 @@ export function LoraRow({
 }
 
 /**
- * LoRA rows editor (project / character / scene / style bundle / template):
+ * LoRA rows editor (project / character / scene / style / template):
  * header with ＋ Add LoRA, rows, NAI note (dimmed; still editable).
  */
 export function LoraListEditor({
@@ -490,35 +505,35 @@ export function LoraListEditor({
       </div>
       {collapsible && !collapsible.open ? null : (
         <>
-      {nai && !hideNaiNote && (
-        <p className="text-xs text-muted-foreground" data-lora-nai-note>
-          {t('loras.naiOnly')}
-        </p>
-      )}
-      {hint}
-      {value.length === 0 ? (
-        <p className="text-xs text-muted-foreground/70" data-lora-empty>
-          {emptyText ?? t('loras.empty')}
-        </p>
-      ) : (
-        <div className={cn('space-y-1.5', nai && 'opacity-60')}>
-          {value.map((entry, i) => (
-            <LoraRow
-              key={entry.name}
-              entry={entry}
-              onChange={onChange ? (next) => update(i, next) : undefined}
-              onMove={onChange ? (dir) => move(i, dir) : undefined}
-              onRemove={
-                onChange
-                  ? () => onChange(value.filter((_, k) => k !== i))
-                  : undefined
-              }
-              isFirst={i === 0}
-              isLast={i === value.length - 1}
-            />
-          ))}
-        </div>
-      )}
+          {nai && !hideNaiNote && (
+            <p className="text-xs text-muted-foreground" data-lora-nai-note>
+              {t('loras.naiOnly')}
+            </p>
+          )}
+          {hint}
+          {value.length === 0 ? (
+            <p className="text-xs text-muted-foreground/70" data-lora-empty>
+              {emptyText ?? t('loras.empty')}
+            </p>
+          ) : (
+            <div className={cn('space-y-1.5', nai && 'opacity-60')}>
+              {value.map((entry, i) => (
+                <LoraRow
+                  key={entry.name}
+                  entry={entry}
+                  onChange={onChange ? (next) => update(i, next) : undefined}
+                  onMove={onChange ? (dir) => move(i, dir) : undefined}
+                  onRemove={
+                    onChange
+                      ? () => onChange(value.filter((_, k) => k !== i))
+                      : undefined
+                  }
+                  isFirst={i === 0}
+                  isLast={i === value.length - 1}
+                />
+              ))}
+            </div>
+          )}
         </>
       )}
     </div>

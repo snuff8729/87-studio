@@ -10,21 +10,10 @@ import {
 } from '../../db/schema'
 import { createLogger } from '../logger'
 import { existsSync, unlinkSync } from '../../data-fs'
-import type { StyleParams } from '@/lib/style-bundles'
 import type { BundleKind, WildcardMode } from '@/lib/wildcard'
-import type { LoraEntry } from '@/lib/loras'
-import { sanitizeStyleParams } from '@/lib/style-bundles'
 import { normalizeKind, normalizeMode } from '@/lib/wildcard'
-import { sanitizeLoras } from '@/lib/loras'
 
 const log = createLogger('fn.bundles')
-
-/** Styles are no longer a bundle kind (see `functions/styles.ts`). */
-export function bundleKind(kind: unknown): BundleKind {
-  const k = normalizeKind(kind)
-  if (k === 'style') throw new Error('STYLE_IS_NOT_A_BUNDLE')
-  return k
-}
 
 export async function setBundleTags(data: {
   bundleId: number
@@ -87,9 +76,6 @@ export async function createBundle(data: {
   content?: string
   kind?: BundleKind
   wildcardMode?: WildcardMode
-  negative?: string
-  styleParams?: StyleParams
-  loras?: Array<LoraEntry>
 }) {
   const result = db
     .insert(promptBundles)
@@ -97,14 +83,8 @@ export async function createBundle(data: {
       name: data.name.trim(),
       description: data.description,
       content: data.content ?? '',
-      kind: bundleKind(data.kind),
+      kind: normalizeKind(data.kind),
       wildcardMode: normalizeMode(data.wildcardMode),
-      negative: data.negative ?? '',
-      styleParams:
-        data.styleParams !== undefined
-          ? JSON.stringify(sanitizeStyleParams(data.styleParams))
-          : null,
-      loras: JSON.stringify(sanitizeLoras(data.loras ?? [])),
     })
     .returning()
     .get()
@@ -122,9 +102,6 @@ export async function updateBundle(data: {
   content?: string
   kind?: BundleKind
   wildcardMode?: WildcardMode
-  negative?: string
-  styleParams?: StyleParams
-  loras?: Array<LoraEntry>
 }) {
   const { id, ...updates } = data
   const setValues: Record<string, unknown> = {
@@ -134,17 +111,9 @@ export async function updateBundle(data: {
   if (updates.description !== undefined)
     setValues.description = updates.description
   if (updates.content !== undefined) setValues.content = updates.content
-  if (updates.kind !== undefined) setValues.kind = bundleKind(updates.kind)
+  if (updates.kind !== undefined) setValues.kind = normalizeKind(updates.kind)
   if (updates.wildcardMode !== undefined)
     setValues.wildcardMode = normalizeMode(updates.wildcardMode)
-  if (updates.negative !== undefined) setValues.negative = updates.negative
-  if (updates.styleParams !== undefined) {
-    setValues.styleParams = JSON.stringify(
-      sanitizeStyleParams(updates.styleParams),
-    )
-  }
-  if (updates.loras !== undefined)
-    setValues.loras = JSON.stringify(sanitizeLoras(updates.loras))
 
   db.update(promptBundles).set(setValues).where(eq(promptBundles.id, id)).run()
   return { success: true }
@@ -158,7 +127,7 @@ export async function deleteBundle(id: number) {
     .where(eq(promptBundles.id, id))
     .get()
   db.delete(promptBundles).where(eq(promptBundles.id, id)).run()
-  // NAIA preview file belongs to the bundle
+  // An uploaded preview file belongs to the bundle
   if (row?.previewPath && existsSync(row.previewPath)) {
     try {
       unlinkSync(row.previewPath)

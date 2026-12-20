@@ -182,7 +182,7 @@ function SaveAsStyleBody({
           : { imageData: await image.getBase64() }
       if (asText) {
         const result = await createBundleFromImage({
-          data: { kind: 'text', name: trimmed, content: prompt, ...imagePart },
+          data: { name: trimmed, content: prompt, ...imagePart },
         })
         void queryClient.invalidateQueries({ queryKey: ['bundleNames'] })
         toast.success(t('styles.save.createdBundle', { name: result.name }), {

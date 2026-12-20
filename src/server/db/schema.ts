@@ -470,18 +470,12 @@ export const promptBundles = sqliteTable('prompt_bundles', {
   name: text('name').notNull().unique(),
   description: text('description'),
   content: text('content').notNull().default(''),
-  /** 'text' (fixed) | 'wildcard' (one option per line) | 'style' (prompt + negative + settings) */
+  /** 'text' (fixed) | 'wildcard' (one option per line) */
   kind: text('kind').notNull().default('text'),
   /** Default pick mode of a wildcard bundle: 'random' | 'sequential' */
   wildcardMode: text('wildcard_mode').notNull().default('random'),
-  /** Style bundles: negative prompt appended to the final negative */
-  negative: text('negative').notNull().default(''),
-  /** Style bundles: JSON StyleParams (NULL = none) */
-  styleParams: text('style_params'),
-  /** Style bundles: logical path of the NAIA preview image */
+  /** Logical path of an uploaded preview (`data/bundle-previews/<id>.webp`) */
   previewPath: text('preview_path'),
-  /** Style bundles: JSON LoraEntry[] */
-  loras: text('loras').notNull().default('[]'),
   thumbnailImageId: integer('thumbnail_image_id'),
   createdAt: text('created_at').default(sql`(datetime('now'))`),
   updatedAt: text('updated_at').default(sql`(datetime('now'))`),

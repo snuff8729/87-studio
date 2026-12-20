@@ -1,7 +1,7 @@
 /**
  * "Save as bundle": turn an image's prompt + generation settings (a stored
  * gallery image, or metadata parsed from an uploaded NAI image) into the
- * draft of a text / style bundle. Pure logic for the dialog.
+ * draft of a style or text bundle. Pure logic for the dialog.
  */
 import type { NAIMetadata } from '@/lib/nai-metadata'
 import type { StyleEngine, StyleParams } from '@/lib/style-bundles'
