@@ -4,7 +4,7 @@
  * stored with ids (`{axisId: [valueId]}`) like the app; the tools render
  * names for the diff. All writes go through `services/writes/library`.
  */
-import { and, asc, count, eq, isNotNull, or } from 'drizzle-orm'
+import { and, asc, count, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
 import { db } from '../../../db'
 import {
   characterSceneOverrides,
@@ -23,13 +23,20 @@ import { lastLocale } from '../locale'
 import { isObj, toJson, tr } from '../tools/write-helpers'
 import { registerUndoAdapter } from './registry'
 import type { Json, Obj } from '../tools/write-helpers'
-import type { Condition } from '@/lib/character-parts'
+import type {
+  Condition,
+  CoverRule,
+} from '@/lib/character-parts'
 import {
+  parseAxisValues,
   parseCondition,
   parseCoverRules,
   parseIdList,
   parseOutfitEntries,
+  parseVariables,
 } from '@/lib/character-parts'
+import { parseLoras } from '@/lib/loras'
+import { insertAt } from '@/lib/agent/parts-args'
 
 type Snap = Record<string, Json>
 const locale = () => (lastLocale() === 'ko' ? 'ko' : 'en')
@@ -80,10 +87,21 @@ export function libraryCharacterRow(id: number) {
 export function libraryCharacterSnapshot(id: number): Snap | null {
   const c = libraryCharacterRow(id)
   if (!c) return null
-  return { name: c.name, description: c.description ?? null }
+  return {
+    name: c.name,
+    description: c.description ?? null,
+    loras: toJson(parseLoras(c.loras)),
+    thumbnailImageId: c.thumbnailImageId ?? null,
+  }
 }
 
-function libraryCharacterInUse(id: number): string | null {
+/** Fragments an owner had when created (`#fragments`, e.g. a duplicate). */
+const createdFragments = (after: Json | null | undefined) =>
+  isObj(after) && typeof after['#fragments'] === 'number'
+    ? after['#fragments']
+    : 0
+
+function libraryCharacterInUse(id: number, after?: Json | null): string | null {
   const l = locale()
   const slots =
     db
@@ -99,8 +117,8 @@ function libraryCharacterInUse(id: number): string | null {
     )
   if (linkedImages('character', id) > 0)
     return tr(l, 'images were generated since', '이후에 이미지가 생겨서')
-  if (fragmentCount({ characterId: id }) > 0)
-    return tr(l, 'it has fragments now', '이후에 조각이 생겨서')
+  if (fragmentCount({ characterId: id }) !== createdFragments(after))
+    return tr(l, 'its fragments changed since', '이후에 조각이 바뀌어서')
   return null
 }
 
@@ -114,11 +132,17 @@ registerUndoAdapter('library-character', {
       ...('description' in b && {
         description: b.description == null ? null : String(b.description),
       }),
+      ...('loras' in b && { loras: parseLoras(JSON.stringify(b.loras ?? [])) }),
+      ...('thumbnailImageId' in b && {
+        thumbnailImageId:
+          typeof b.thumbnailImageId === 'number' ? b.thumbnailImageId : null,
+      }),
     })
   },
   remove: (id) =>
     libraryWrites.deleteLibraryCharacter(Number(id)).then(() => {}),
-  inUse: (id) => Promise.resolve(libraryCharacterInUse(Number(id))),
+  recreate: (before) => recreateOwner('character', (before ?? {}) as Obj),
+  inUse: (id, after) => Promise.resolve(libraryCharacterInUse(Number(id), after)),
 })
 
 // ─── outfit item ────────────────────────────────────────────────────────────
@@ -135,6 +159,9 @@ export function outfitItemSnapshot(id: number): Snap | null {
     description: it.description ?? null,
     conditions: toJson(parseCondition(it.conditions)),
     areaIds: parseIdList(it.areaIds),
+    coverRules: toJson(parseCoverRules(it.coverRules)),
+    variables: toJson(parseVariables(it.variables)),
+    thumbnailImageId: it.thumbnailImageId ?? null,
   }
 }
 
@@ -160,7 +187,7 @@ function itemInOutfits(id: number): boolean {
   return lists.some((raw) => parseOutfitEntries(raw).some((e) => e.id === id))
 }
 
-function outfitItemInUse(id: number): string | null {
+function outfitItemInUse(id: number, after?: Json | null): string | null {
   const l = locale()
   if (itemInOutfits(id))
     return tr(
@@ -170,8 +197,8 @@ function outfitItemInUse(id: number): string | null {
     )
   if (linkedImages('item', id) > 0)
     return tr(l, 'images were generated since', '이후에 이미지가 생겨서')
-  if (fragmentCount({ itemId: id }) > 0)
-    return tr(l, 'it has fragments now', '이후에 조각이 생겨서')
+  if (fragmentCount({ itemId: id }) !== createdFragments(after))
+    return tr(l, 'its fragments changed since', '이후에 조각이 바뀌어서')
   return null
 }
 
@@ -187,10 +214,28 @@ registerUndoAdapter('outfit-item', {
       }),
       ...('conditions' in b && { conditions: condOf(b.conditions as Json) }),
       ...('areaIds' in b && { areaIds: idsOf(b.areaIds as Json) }),
+      ...('coverRules' in b && {
+        coverRules: parseCoverRules(b.coverRules),
+      }),
+      ...('variables' in b && {
+        variables: parseVariables(b.variables),
+      }),
+      // A variable rename is undone by renaming back (tokens + stored values)
+      ...(Array.isArray(b['#renames']) && {
+        renames: (b['#renames'] as Array<Obj>).map((r) => ({
+          from: String(r.from),
+          to: String(r.to),
+        })),
+      }),
+      ...('thumbnailImageId' in b && {
+        thumbnailImageId:
+          typeof b.thumbnailImageId === 'number' ? b.thumbnailImageId : null,
+      }),
     })
   },
   remove: (id) => libraryWrites.deleteOutfitItem(Number(id)).then(() => {}),
-  inUse: (id) => Promise.resolve(outfitItemInUse(Number(id))),
+  recreate: (before) => recreateOwner('item', (before ?? {}) as Obj),
+  inUse: (id, after) => Promise.resolve(outfitItemInUse(Number(id), after)),
 })
 
 // ─── fragment ───────────────────────────────────────────────────────────────
@@ -271,16 +316,33 @@ async function recreateFragment(before: Obj): Promise<string> {
   return String(row.id)
 }
 
+/** Fragment snapshot + its position among the owner's fragments (moves). */
+export function fragmentSnapshotWithIndex(id: number): Snap | null {
+  const f = fragmentRow(id)
+  const snap = fragmentSnapshot(id)
+  return f && snap ? { ...snap, index: siblingIds(f).indexOf(id) } : null
+}
+
+/** Move a fragment to `index` among its owner's fragments. */
+export async function moveFragment(id: number, index: number) {
+  const f = fragmentRow(id)
+  if (!f) return
+  const ids = insertAt(siblingIds(f), [id], index)
+  await libraryWrites.reorderFragments({ ids })
+}
+
 registerUndoAdapter('fragment', {
-  snapshot: (id) => Promise.resolve(fragmentSnapshot(Number(id))),
+  snapshot: (id) => Promise.resolve(fragmentSnapshotWithIndex(Number(id))),
   restore: async (id, before) => {
     const b = (before ?? {}) as Obj
-    await libraryWrites.updateFragment({
-      id: Number(id),
-      ...('text' in b && { text: String(b.text ?? '') }),
-      ...('conditions' in b && { conditions: condOf(b.conditions as Json) }),
-      ...('areaIds' in b && { areaIds: idsOf(b.areaIds as Json) }),
-    })
+    if ('text' in b || 'conditions' in b || 'areaIds' in b)
+      await libraryWrites.updateFragment({
+        id: Number(id),
+        ...('text' in b && { text: String(b.text ?? '') }),
+        ...('conditions' in b && { conditions: condOf(b.conditions as Json) }),
+        ...('areaIds' in b && { areaIds: idsOf(b.areaIds as Json) }),
+      })
+    if (typeof b.index === 'number') await moveFragment(Number(id), b.index)
   },
   remove: (id) => libraryWrites.deleteFragment(Number(id)).then(() => {}),
   recreate: (before) => recreateFragment((before ?? {}) as Obj),
@@ -339,8 +401,34 @@ function axisValueInUse(id: number): string | null {
 
 registerUndoAdapter('axis-value', {
   snapshot: (id) => Promise.resolve(axisValueSnapshot(Number(id))),
-  restore: () => Promise.resolve(),
+  restore: async (id, before) => {
+    const b = (before ?? {}) as Obj
+    if (typeof b.name === 'string')
+      await libraryWrites.renameAxisValue({ id: Number(id), name: b.name })
+  },
   remove: (id) => libraryWrites.deleteAxisValue(Number(id)).then(() => {}),
+  // delete undo: before = {name, axisId, index}
+  recreate: async (before) => {
+    const b = (before ?? {}) as Obj
+    const axisId = Number(b.axisId)
+    const v = await libraryWrites.createAxisValue({
+      axisId,
+      name: String(b.name ?? ''),
+    })
+    if (typeof b.index === 'number') {
+      const ids = db
+        .select({ id: libraryAxisValues.id })
+        .from(libraryAxisValues)
+        .where(eq(libraryAxisValues.axisId, axisId))
+        .orderBy(asc(libraryAxisValues.sortOrder), asc(libraryAxisValues.id))
+        .all()
+        .map((r) => r.id)
+      await libraryWrites.reorderAxisValues({
+        ids: insertAt(ids, [v.id], b.index),
+      })
+    }
+    return String(v.id)
+  },
   inUse: (id) => Promise.resolve(axisValueInUse(Number(id))),
 })
 
@@ -392,4 +480,275 @@ export function axesFor(owner?: { characterId?: number; itemId?: number }) {
       values: valuesOf(a.id),
     })),
   ]
+}
+
+// ─── owner delete / recreate (library character, outfit item) ─────────────
+
+type OwnerKind = 'character' | 'item'
+
+function ownerWhere(kind: OwnerKind, id: number) {
+  return kind === 'character'
+    ? eq(fragments.characterId, id)
+    : eq(fragments.itemId, id)
+}
+
+/** Local axes of an owner with their values (ordered). */
+function localAxesOf(kind: OwnerKind, id: number) {
+  const axes = db
+    .select()
+    .from(libraryAxes)
+    .where(
+      kind === 'character'
+        ? eq(libraryAxes.ownerCharacterId, id)
+        : eq(libraryAxes.ownerItemId, id),
+    )
+    .orderBy(asc(libraryAxes.sortOrder), asc(libraryAxes.id))
+    .all()
+  return axes.map((a) => ({
+    id: a.id,
+    name: a.name,
+    values: db
+      .select({ id: libraryAxisValues.id, name: libraryAxisValues.name })
+      .from(libraryAxisValues)
+      .where(eq(libraryAxisValues.axisId, a.id))
+      .orderBy(asc(libraryAxisValues.sortOrder), asc(libraryAxisValues.id))
+      .all(),
+  }))
+}
+
+/** Images linked to a library character / outfit item (lost on delete). */
+export function ownerImageCount(kind: OwnerKind, id: number): number {
+  return linkedImages(kind, id)
+}
+
+/**
+ * Everything a deleted library character / outfit item needs to come back:
+ * the row, its fragments (order), local axes + values, and who used it
+ * (linked slots / outfit lists keep the old id, re-pointed on recreate).
+ */
+export function ownerFull(kind: OwnerKind, id: number): Snap | null {
+  const row = kind === 'character' ? libraryCharacterRow(id) : outfitItemRow(id)
+  if (!row) return null
+  const frags = db
+    .select()
+    .from(fragments)
+    .where(ownerWhere(kind, id))
+    .orderBy(asc(fragments.sortOrder), asc(fragments.id))
+    .all()
+    .map((f) => ({
+      text: f.text ?? '',
+      conditions: toJson(parseCondition(f.conditions)),
+      areaIds: parseIdList(f.areaIds),
+    }))
+  const slots =
+    kind === 'character'
+      ? db
+          .select({ id: characters.id })
+          .from(characters)
+          .where(eq(characters.libraryCharacterId, id))
+          .all()
+          .map((r) => r.id)
+      : []
+  return toJson({
+    kind,
+    id,
+    row,
+    fragments: frags,
+    axes: localAxesOf(kind, id),
+    slots,
+  }) as Snap
+}
+
+const remapCond = (
+  cond: Condition,
+  axes: Map<number, number>,
+  values: Map<number, number>,
+): Condition => {
+  const out: Condition = {}
+  for (const [k, ids] of Object.entries(cond)) {
+    const a = axes.get(Number(k))
+    out[a === undefined ? k : String(a)] = ids.map((v) => values.get(v) ?? v)
+  }
+  return out
+}
+
+const remapValues = (
+  raw: string | null,
+  axes: Map<number, number>,
+  values: Map<number, number>,
+): string | null => {
+  const cur = parseAxisValues(raw)
+  let changed = false
+  const out: Record<string, number> = {}
+  for (const [k, v] of Object.entries(cur)) {
+    const a = axes.get(Number(k))
+    if (a !== undefined) changed = true
+    out[a === undefined ? k : String(a)] = values.get(v) ?? v
+  }
+  return changed ? JSON.stringify(out) : null
+}
+
+async function recreateOwner(kind: OwnerKind, before: Obj): Promise<string> {
+  const row = (before.row ?? {}) as Obj
+  const name = String(row.name ?? '')
+  const projectId = typeof row.projectId === 'number' ? row.projectId : undefined
+  const description =
+    typeof row.description === 'string' ? row.description : undefined
+  const oldId = Number(before.id)
+  const axesMap = new Map<number, number>()
+  const valuesMap = new Map<number, number>()
+  const created =
+    kind === 'character'
+      ? await libraryWrites.createLibraryCharacter({
+          name,
+          description,
+          projectId,
+        })
+      : await libraryWrites.createOutfitItem({
+          name,
+          description,
+          projectId,
+          areaIds: parseIdList(row.areaIds),
+          variables: parseVariables(row.variables),
+        })
+  const newId = created.id
+  const owner = kind === 'character' ? { characterId: newId } : { itemId: newId }
+  try {
+    for (const a of (before.axes ?? []) as Array<Obj>) {
+      const values = (a.values ?? []) as Array<Obj>
+      const ax = await libraryWrites.createAxis({
+        name: String(a.name),
+        ...(kind === 'character'
+          ? { ownerCharacterId: newId }
+          : { ownerItemId: newId }),
+        values: values.map((v) => String(v.name)),
+      })
+      axesMap.set(Number(a.id), ax.id)
+      values.forEach((v, i) => {
+        if (ax.values[i]) valuesMap.set(Number(v.id), ax.values[i].id)
+      })
+    }
+    for (const f of (before.fragments ?? []) as Array<Obj>) {
+      await libraryWrites.createFragment({
+        ...owner,
+        text: String(f.text ?? ''),
+        conditions: remapCond(condOf(f.conditions as Json), axesMap, valuesMap),
+        areaIds: idsOf(f.areaIds as Json),
+      })
+    }
+    if (kind === 'character') {
+      await libraryWrites.updateLibraryCharacter({
+        id: newId,
+        loras: parseLoras(typeof row.loras === 'string' ? row.loras : '[]'),
+        thumbnailImageId:
+          typeof row.thumbnailImageId === 'number' ? row.thumbnailImageId : null,
+      })
+    } else {
+      await libraryWrites.updateOutfitItem({
+        id: newId,
+        conditions: remapCond(parseCondition(row.conditions), axesMap, valuesMap),
+        coverRules: remapCoverRulesLocal(
+          parseCoverRules(row.coverRules),
+          axesMap,
+          valuesMap,
+        ),
+        thumbnailImageId:
+          typeof row.thumbnailImageId === 'number' ? row.thumbnailImageId : null,
+      })
+    }
+    repointOwnerUses(kind, oldId, newId, before, axesMap, valuesMap)
+  } catch (e) {
+    try {
+      if (kind === 'character') await libraryWrites.deleteLibraryCharacter(newId)
+      else await libraryWrites.deleteOutfitItem(newId)
+    } catch {
+      /* the original error matters */
+    }
+    throw e
+  }
+  return String(newId)
+}
+
+function remapCoverRulesLocal(
+  rules: Array<CoverRule>,
+  axes: Map<number, number>,
+  values: Map<number, number>,
+): Array<CoverRule> {
+  return rules.map((r) => ({
+    conditions: remapCond(r.conditions, axes, values),
+    areaIds: r.areaIds,
+  }))
+}
+
+/**
+ * Point the users of the deleted row at the new one: linked slots (cleared to
+ * null by the delete), outfit lists still holding the old item id, and local
+ * axis values keyed by the old axis ids.
+ */
+function repointOwnerUses(
+  kind: OwnerKind,
+  oldId: number,
+  newId: number,
+  before: Obj,
+  axes: Map<number, number>,
+  values: Map<number, number>,
+) {
+  db.transaction((tx) => {
+    if (kind === 'character') {
+      const slots = ((before.slots ?? []) as Array<unknown>).filter(
+        (x): x is number => typeof x === 'number',
+      )
+      if (slots.length)
+        tx.update(characters)
+          .set({ libraryCharacterId: newId })
+          .where(
+            and(
+              inArray(characters.id, slots),
+              sql`${characters.libraryCharacterId} IS NULL`,
+            ),
+          )
+          .run()
+    }
+    const fixOutfit = (raw: string | null): string | null => {
+      if (kind !== 'item' || raw === null) return null
+      const entries = parseOutfitEntries(raw)
+      if (!entries.some((e) => e.id === oldId)) return null
+      return JSON.stringify(
+        entries.map((e) => (e.id === oldId ? { ...e, id: newId } : e)),
+      )
+    }
+    for (const c of tx.select().from(characters).all()) {
+      const outfit = fixOutfit(c.outfitItemIds)
+      const av = axes.size ? remapValues(c.axisValues, axes, values) : null
+      if (outfit !== null || av !== null)
+        tx.update(characters)
+          .set({
+            ...(outfit !== null && { outfitItemIds: outfit }),
+            ...(av !== null && { axisValues: av }),
+          })
+          .where(eq(characters.id, c.id))
+          .run()
+    }
+    for (const o of tx.select().from(characterSceneOverrides).all()) {
+      const outfit = fixOutfit(o.outfitItemIds)
+      const av = axes.size ? remapValues(o.axisValues, axes, values) : null
+      if (outfit !== null || av !== null)
+        tx.update(characterSceneOverrides)
+          .set({
+            ...(outfit !== null && { outfitItemIds: outfit }),
+            ...(av !== null && { axisValues: av }),
+          })
+          .where(eq(characterSceneOverrides.id, o.id))
+          .run()
+    }
+    if (kind === 'item')
+      for (const p of tx.select().from(outfitPresets).all()) {
+        const outfit = fixOutfit(p.itemIds)
+        if (outfit !== null)
+          tx.update(outfitPresets)
+            .set({ itemIds: outfit })
+            .where(eq(outfitPresets.id, p.id))
+            .run()
+      }
+  })
 }

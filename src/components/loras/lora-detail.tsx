@@ -132,14 +132,36 @@ export function LoraDetail({ name }: { name: string }) {
   const saver = useDebouncedSave()
   const [rereading, setRereading] = useState(false)
 
-  // Fill once per LoRA (the parent remounts with key = name)
+  // Fill once per LoRA (the parent remounts with key = name); later server
+  // values (e.g. an agent edit) replace only fields not edited here since the
+  // last adopted value, and never while a save is pending
+  const adoptedRef = useRef<{ triggers: string; strength: number; memo: string }>(
+    { triggers: '', strength: 1, memo: '' },
+  )
   useEffect(() => {
-    if (!data || loadedRef.current) return
-    loadedRef.current = true
-    setTriggers(data.triggers)
-    setStrength(data.defaultStrength)
-    setMemo(data.memo ?? '')
-  }, [data])
+    if (!data) return
+    const next = {
+      triggers: JSON.stringify(data.triggers),
+      strength: data.defaultStrength,
+      memo: data.memo ?? '',
+    }
+    if (!loadedRef.current) {
+      loadedRef.current = true
+      adoptedRef.current = next
+      setTriggers(data.triggers)
+      setStrength(data.defaultStrength)
+      setMemo(next.memo)
+      return
+    }
+    if (saver.isPending()) return
+    const prev = adoptedRef.current
+    adoptedRef.current = next
+    setTriggers((cur) =>
+      JSON.stringify(cur) === prev.triggers ? data.triggers : cur,
+    )
+    setStrength((cur) => (cur === prev.strength ? next.strength : cur))
+    setMemo((cur) => (cur === prev.memo ? next.memo : cur))
+  }, [data, saver])
 
   const refresh = () =>
     Promise.all([

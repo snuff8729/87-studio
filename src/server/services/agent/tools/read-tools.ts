@@ -18,6 +18,7 @@ import {
   styles,
 } from '../../../db/schema'
 import { loadLibraryData } from '../../parts'
+import { listLoraItems } from '../../lora-library'
 import {
   composeQuickPrompts,
   previewResolvedPrompts,
@@ -154,15 +155,37 @@ function conditionNames(
   return out
 }
 
-/** `{axisId: valueId}` → `{"View": "Front"}` */
+/** Owner name of a local axis (undefined = global). */
+function axisOwnerName(a: LibraryAxis, lib: LibraryData): string | undefined {
+  if (a.ownerCharacterId != null)
+    return (
+      lib.characters.find((c) => c.id === a.ownerCharacterId)?.name ??
+      `character#${a.ownerCharacterId}`
+    )
+  if (a.ownerItemId != null)
+    return (
+      lib.items.find((i) => i.id === a.ownerItemId)?.name ??
+      `item#${a.ownerItemId}`
+    )
+  return undefined
+}
+
+/** `View` / `Zipper (Blazer)` — local axes carry their owner so names never collide. */
+function axisLabelOf(a: LibraryAxis, lib: LibraryData): string {
+  const owner = axisOwnerName(a, lib)
+  return owner === undefined ? a.name : `${a.name} (${owner})`
+}
+
+/** `{axisId: valueId}` → `{"View": "Front", "Zipper (Blazer)": "Open"}` */
 function axisValueNames(
   values: AxisValues,
   axes: Map<number, LibraryAxis>,
+  lib: LibraryData,
 ): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [axisId, valueId] of Object.entries(values)) {
     const axis = axes.get(Number(axisId))
-    out[axis?.name ?? `axis#${axisId}`] =
+    out[axis ? axisLabelOf(axis, lib) : `axis#${axisId}`] =
       axis?.values.find((x) => x.id === valueId)?.name ?? `value#${valueId}`
   }
   return out
@@ -171,15 +194,16 @@ function axisValueNames(
 function axisOut(a: LibraryAxis, lib: LibraryData) {
   const owner =
     a.ownerCharacterId != null
-      ? `character:${lib.characters.find((c) => c.id === a.ownerCharacterId)?.name ?? a.ownerCharacterId}`
+      ? `character:${axisOwnerName(a, lib)}`
       : a.ownerItemId != null
-        ? `item:${lib.items.find((i) => i.id === a.ownerItemId)?.name ?? a.ownerItemId}`
+        ? `item:${axisOwnerName(a, lib)}`
         : 'global'
   return {
     id: a.id,
     name: a.name,
+    label: axisLabelOf(a, lib),
     owner,
-    values: a.values.map((v) => v.name),
+    values: a.values.map((v) => ({ id: v.id, name: v.name })),
     defaultValue: a.values[0]?.name ?? null,
   }
 }
@@ -435,7 +459,7 @@ const getScene: AgentTool = {
       projectId: s.projectId,
       pack: s.packName,
       placeholders: parseJsonObj(s.scene.placeholders),
-      axisValues: axisValueNames(parseAxisValues(s.scene.axisValues), axes),
+      axisValues: axisValueNames(parseAxisValues(s.scene.axisValues), axes, lib),
       loras: parseLoras(s.scene.loras),
       projectLorasOff: JSON.parse(s.scene.loraOff || '[]') as Array<string>,
       style: sceneStyle ? styleChoiceOut(sceneStyle) : 'follows project',
@@ -454,7 +478,7 @@ const getScene: AgentTool = {
           }),
           position: parsePositionSpec(o?.position ?? null, true) ?? 'inherit',
           placeholders: parseJsonObj(o?.placeholders),
-          axisValues: axisValueNames(parseAxisValues(o?.axisValues), axes),
+          axisValues: axisValueNames(parseAxisValues(o?.axisValues), axes, lib),
           outfit:
             o?.outfitItemIds != null
               ? outfitOut(o.outfitItemIds, lib)
@@ -507,7 +531,7 @@ const getCharacter: AgentTool = {
       appearance: c.appearance,
       libraryCharacter: libChar ? { id: libChar.id, name: libChar.name } : null,
       outfit: outfitOut(c.outfitItemIds, lib),
-      axisValues: axisValueNames(parseAxisValues(c.axisValues), axes),
+      axisValues: axisValueNames(parseAxisValues(c.axisValues), axes, lib),
       loras: parseLoras(c.loras),
     }
     return result(data, kv(data))
@@ -518,25 +542,34 @@ const listLibrary: AgentTool = {
   name: 'list_library',
   grade: 'read',
   description:
-    'List the global character-parts library. kind = "characters" (library characters), "outfits" (outfit items with areas), "presets" (outfit presets = ordered item lists) or "axes" (global and local axes with their values; the first value is the default).',
+    'List the character-parts library. kind = "characters" (library characters), "outfits" (outfit items with areas and variables), "presets" (outfit presets = ordered item lists with variable values), "axes" (global and local axes with value ids; the first value is the default; local axes are labelled "Name (Owner)") or "areas" (body areas as a tree: sub-areas under their parent). The global library always; with projectId (default: the project on screen) also that project\'s detached project-only copies (projectOnly = true).',
   parameters: schema(
     {
       kind: {
         type: 'string',
-        enum: ['characters', 'outfits', 'presets', 'axes'],
+        enum: ['characters', 'outfits', 'presets', 'axes', 'areas'],
+      },
+      projectId: {
+        type: 'integer',
+        description: 'Include this project\'s project-only copies',
       },
     },
     ['kind'],
   ),
-  run: async (args) => {
+  run: async (args, ctx) => {
     const kind = strArg(args, 'kind')
-    const lib = libraryFor(null)
+    const pid = intArg(args, 'projectId') ?? ctx.screen?.projectId ?? null
+    const lib = libraryFor(pid)
+    const itemName = (id: number) =>
+      lib.items.find((i) => i.id === id)?.name ?? `#${id}`
     let rows: Array<Obj>
     if (kind === 'characters') {
       rows = lib.characters.map((c) => ({
         id: c.id,
         name: c.name,
         fragments: c.fragments.length,
+        ...(c.projectId != null && { projectOnly: true }),
+        ...(c.loras?.length && { loras: c.loras.length }),
       }))
     } else if (kind === 'outfits') {
       rows = lib.items.map((i) => ({
@@ -544,24 +577,132 @@ const listLibrary: AgentTool = {
         name: i.name,
         fragments: i.fragments.length,
         areas: areaNames(i.areaIds, lib).join(', '),
+        ...(i.variables.length && {
+          variables: i.variables
+            .map((v) => (v.default ? `${v.name}=${v.default}` : v.name))
+            .join(', '),
+        }),
+        ...(i.projectId != null && { projectOnly: true }),
       }))
     } else if (kind === 'presets') {
       rows = lib.presets.map((p) => ({
         id: p.id,
         name: p.name,
         items: p.entries
-          .map((e) => lib.items.find((i) => i.id === e.id)?.name ?? `#${e.id}`)
+          .map((e) => {
+            const vars = Object.entries(e.vars ?? {})
+            return `${itemName(e.id)}#${e.id}${
+              vars.length ? ` {${vars.map(([k, v]) => `${k}=${v}`).join(', ')}}` : ''
+            }`
+          })
           .join(', '),
       }))
     } else if (kind === 'axes') {
       rows = lib.axes.map((a) => {
         const o = axisOut(a, lib)
-        return { ...o, values: o.values.join(', ') }
+        return {
+          ...o,
+          values: o.values.map((v) => `${v.name}#${v.id}`).join(', '),
+        }
       })
+    } else if (kind === 'areas') {
+      const tops = lib.areas.filter((a) => a.parentId == null)
+      rows = tops.flatMap((t) => [
+        { id: t.id, name: t.name, parent: null },
+        ...lib.areas
+          .filter((a) => a.parentId === t.id)
+          .map((a) => ({ id: a.id, name: a.name, parent: t.name })),
+      ])
     } else {
-      throw new ToolError('kind must be characters, outfits, presets or axes')
+      throw new ToolError(
+        'kind must be characters, outfits, presets, axes or areas',
+      )
     }
     return result(rows, table(rows))
+  },
+}
+
+const getPreset: AgentTool = {
+  name: 'get_preset',
+  grade: 'read',
+  description:
+    'Read an outfit preset (by id or name): its ordered outfit items with ids and per-entry variable values (and each item\'s variables with defaults), thumbnail image id and linked image count.',
+  parameters: schema({
+    id: { type: 'integer', description: 'Preset id' },
+    name: { type: 'string', description: 'Preset name' },
+  }),
+  run: async (args, ctx) => {
+    const id = intArg(args, 'id')
+    const name = argsObj(args).name
+    const lib = libraryFor(ctx.screen?.projectId ?? null)
+    const p =
+      id !== undefined
+        ? lib.presets.find((x) => x.id === id)
+        : typeof name === 'string'
+          ? lib.presets.find(
+              (x) => x.name.toLowerCase() === name.trim().toLowerCase(),
+            )
+          : undefined
+    if (!p)
+      throw new ToolError(
+        `Unknown preset. Presets: ${
+          lib.presets.map((x) => `${x.id}: ${x.name}`).join(', ') || '(none)'
+        }`,
+      )
+    const data = {
+      id: p.id,
+      name: p.name,
+      description: p.description ?? undefined,
+      items: p.entries.map((e) => {
+        const it = lib.items.find((i) => i.id === e.id)
+        return {
+          id: e.id,
+          item: it?.name ?? `(missing item #${e.id})`,
+          ...(e.vars && Object.keys(e.vars).length > 0 && { vars: e.vars }),
+          ...(it?.variables.length && { variables: it.variables }),
+        }
+      }),
+      thumbnailImageId: p.thumbnailImageId,
+      imageCount: p.imageCount,
+    }
+    return result(data, kv(data))
+  },
+}
+
+const listLoras: AgentTool = {
+  name: 'list_loras',
+  grade: 'read',
+  description:
+    'List the LoRAs (the ComfyUI LoRA list, or the loras folder when ComfyUI is off): name (use it in LoRA arguments), keywords ("on" = turned on by default when added), default strength, memo, image count and whether the file is missing. "query" filters by name or keyword. LoRAs apply only with the ComfyUI engine.',
+  parameters: schema({
+    query: { type: 'string', description: 'Filter (name or keyword)' },
+  }),
+  run: async (args) => {
+    const q = (strArg(args, 'query') ?? '').trim().toLowerCase()
+    const list = await listLoraItems()
+    const items = list.items.filter(
+      (i) =>
+        !q ||
+        i.name.toLowerCase().includes(q) ||
+        i.triggers.some((t) => t.text.toLowerCase().includes(q)),
+    )
+    const rows = items.slice(0, 200).map((i) => ({
+      name: i.name,
+      keywords: i.triggers
+        .map((t) => (t.defaultOn ? `${t.text} (on)` : t.text))
+        .join(', '),
+      defaultStrength: i.defaultStrength,
+      ...(i.memo && { memo: i.memo }),
+      images: i.imageCount,
+      ...(i.missing && { missing: true }),
+    }))
+    const data = {
+      available: list.available,
+      total: items.length,
+      ...(items.length > rows.length && { shown: rows.length }),
+      loras: rows,
+    }
+    return result(data, table(rows))
   },
 }
 
@@ -1018,6 +1159,8 @@ export const READ_TOOLS: Array<AgentTool> = [
   getScene,
   getCharacter,
   listLibrary,
+  getPreset,
+  listLoras,
   getLibraryCharacter,
   getOutfitItem,
   getBundle,

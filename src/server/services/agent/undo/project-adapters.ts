@@ -116,11 +116,29 @@ export function characterSnapshot(id: number): Snap | null {
     charNegative: c.charNegative,
     appearance: c.appearance,
     position: positionOf(c.position),
+    libraryCharacterId: c.libraryCharacterId ?? null,
+    outfit: toJson(parseOutfitEntries(c.outfitItemIds)),
+    ...flat('axisValues', parseAxisValues(c.axisValues)),
+    loras: toJson(parseLoras(c.loras)),
   }
 }
 
 async function restoreCharacter(id: number, b: Obj): Promise<void> {
   const upd: Parameters<typeof characterWrites.updateCharacter>[0] = { id }
+  if ('libraryCharacterId' in b)
+    upd.libraryCharacterId = liveLibraryCharacter(
+      typeof b.libraryCharacterId === 'number' ? b.libraryCharacterId : null,
+    )
+  if ('outfit' in b)
+    upd.outfitItemIds = liveOutfit(
+      parseOutfitEntries(JSON.stringify(b.outfit ?? [])),
+    )
+  const axes = unflat('axisValues', b)
+  if (axes) {
+    const cur = parseAxisValues(characterRow(id)?.axisValues)
+    upd.axisValues = liveAxisValues(applyMap(cur, axes))
+  }
+  if ('loras' in b) upd.loras = parseLoras(JSON.stringify(b.loras ?? []))
   if ('name' in b) upd.name = String(b.name ?? '')
   if ('charPrompt' in b) upd.charPrompt = String(b.charPrompt ?? '')
   if ('charNegative' in b) upd.charNegative = String(b.charNegative ?? '')
@@ -337,7 +355,9 @@ export function characterInUse(id: number): string | null {
     (o) =>
       Object.keys(parseObj(o.placeholders)).length > 0 ||
       o.presence !== null ||
-      o.position !== null,
+      o.position !== null ||
+      o.outfitItemIds !== null ||
+      Object.keys(parseAxisValues(o.axisValues)).length > 0,
   )
   return used
     ? tr(locale(), 'scenes have values for it now', '이후에 씬 값이 생겨서')
@@ -394,6 +414,8 @@ export function sceneSnapshot(id: number): Snap | null {
     ...flat('placeholders', parseObj(s.placeholders)),
     ...flat('axisValues', parseAxisValues(s.axisValues)),
     style: toJson(parseSceneStyle(s.style)),
+    loras: toJson(parseLoras(s.loras)),
+    loraOff: parseLoraOff(s.loraOff),
   }
 }
 
@@ -465,6 +487,15 @@ async function restoreScene(id: number, b: Obj): Promise<void> {
     await sceneWrites.updateSceneParts({
       sceneId: id,
       axisValues: applyMap(cur, axes),
+    })
+  }
+  if ('loras' in b || 'loraOff' in b) {
+    await sceneWrites.updateSceneLoras({
+      sceneId: id,
+      ...('loras' in b && { loras: parseLoras(JSON.stringify(b.loras ?? [])) }),
+      ...('loraOff' in b && {
+        loraOff: parseLoraOff(JSON.stringify(b.loraOff ?? [])),
+      }),
     })
   }
   if ('style' in b) {
@@ -602,14 +633,18 @@ export function sceneInUse(id: number, after?: Json | null): string | null {
     return tr(locale(), 'images were generated since', '이후에 이미지가 생겨서')
   const created = isObj(after) ? after : {}
   const now = sceneSnapshot(id) ?? {}
+  const empty = (v: Json) =>
+    v === null || v === '' || (Array.isArray(v) && v.length === 0)
   const added = Object.entries(now).some(
     ([k, v]) =>
-      !(k in created) &&
+      !k.startsWith('#') &&
       // the order follows other scenes; not a value of this one
       k !== 'index' &&
-      v !== null &&
-      v !== '' &&
-      !k.startsWith('#'),
+      !empty(v) &&
+      (!(k in created) ||
+        // LoRAs set since creation (a created scene's are recorded empty)
+        ((k === 'loras' || k === 'loraOff') &&
+          JSON.stringify(v) !== JSON.stringify(created[k]))),
   )
   const overridesNow = sceneOverridesDigest(id)
   const overridesThen = (created['#overrides'] ?? []) as Json
@@ -661,6 +696,11 @@ export function overrideSnapshot(
   const pos = parsePositionSpec(o?.position, true)
   return {
     ...flat('placeholders', parseObj(o?.placeholders)),
+    outfit:
+      o?.outfitItemIds == null
+        ? null
+        : toJson(parseOutfitEntries(o.outfitItemIds)),
+    ...flat('axisValues', parseAxisValues(o?.axisValues)),
     presence: o?.presence ?? null,
     replacePrompt: o?.replacePrompt ?? null,
     replaceNegative: o?.replaceNegative ?? null,
@@ -699,6 +739,33 @@ async function restoreOverride(id: string, b: Obj): Promise<void> {
     presence.replaceNegative = b.replaceNegative as string
   if (Object.keys(presence).length > 2)
     await sceneWrites.setCharacterPresence(presence)
+  const axes = unflat('axisValues', b)
+  if ('outfit' in b || axes) {
+    const o = db
+      .select({ axisValues: characterSceneOverrides.axisValues })
+      .from(characterSceneOverrides)
+      .where(
+        and(
+          eq(characterSceneOverrides.projectSceneId, sceneId),
+          eq(characterSceneOverrides.characterId, characterId),
+        ),
+      )
+      .get()
+    await sceneWrites.updateCharacterOverrideParts({
+      sceneId,
+      characterId,
+      ...(axes && {
+        axisValues: liveAxisValues(
+          applyMap(parseAxisValues(o?.axisValues), axes),
+        ),
+      }),
+      ...('outfit' in b && {
+        outfitItemIds: Array.isArray(b.outfit)
+          ? liveOutfit(parseOutfitEntries(JSON.stringify(b.outfit)))
+          : null,
+      }),
+    })
+  }
   if ('position' in b) {
     await sceneWrites.setCharacterPositionOverride({
       projectSceneIds: [sceneId],

@@ -9,6 +9,16 @@
 import { loadLibraryData } from '../../parts'
 import { requestClientAction } from '../client-channel'
 import {
+  LORAS_SCHEMA,
+  OUTFIT_SCHEMA,
+  axesArg,
+  localAxesOf,
+  lorasArg,
+  lorasText,
+  outfitArg,
+} from './parts-common'
+import { AXES_SCHEMA, partsDiff } from './slot-parts'
+import {
   S,
   cellText,
   defineWriteTool,
@@ -38,12 +48,19 @@ import type {
   QuickFields,
   QuickSnapshot,
 } from '@/lib/agent/client-actions'
-import type { OutfitEntry } from '@/lib/character-parts'
+import type { AxisValues, OutfitEntry } from '@/lib/character-parts'
 import type { JsonValue } from '@/lib/agent/types'
+import type { LoraEntry } from '@/lib/loras'
+import { parseOutfitEntries } from '@/lib/character-parts'
+import { parseLoras } from '@/lib/loras'
 import { PARAMETER_KEYS, quickFieldsOf } from '@/lib/agent/client-actions'
 import { parsePositionSpec } from '@/lib/character-positions'
 
 const QUICK = 'Quick Generate'
+/** Raw parameter keys (style and LoRAs have their own arguments). */
+const QUICK_PARAM_KEYS = PARAMETER_KEYS.filter(
+  (k) => k !== 'style' && k !== 'loras',
+)
 const HREF = '/generate'
 
 async function readQuick(fields: QuickFields): Promise<QuickSnapshot> {
@@ -84,10 +101,6 @@ function libraryCharacterId(ref: unknown): number | null {
   return resolveRef('library character', ref, lib.characters).id
 }
 
-function outfitEntries(refs: Array<unknown>): Array<OutfitEntry> {
-  const lib = globalLibrary()
-  return refs.map((r) => ({ id: resolveRef('outfit item', r, lib.items).id }))
-}
 
 function globalAxisIds(names: Record<string, string>): Record<string, number> {
   const globals = globalLibrary().axes.filter(
@@ -109,6 +122,60 @@ interface QChar {
   name?: string
   prompt?: string
   negative?: string
+  libraryCharacterId?: number | null
+  outfit?: Array<OutfitEntry>
+  axisValues?: AxisValues
+  loras?: Array<LoraEntry>
+}
+
+/** Flat parts view of a Quick character (for diffs). */
+function partsFlat(c: QChar | null): Record<string, Json> {
+  if (!c) return {}
+  const out: Record<string, Json> = {
+    libraryCharacterId: c.libraryCharacterId ?? null,
+    outfit: toJson(parseOutfitEntries(JSON.stringify(c.outfit ?? []))),
+    loras: toJson(parseLoras(JSON.stringify(c.loras ?? []))),
+  }
+  for (const [k, v] of Object.entries(c.axisValues ?? {}))
+    out[`axisValues.${k}`] = v
+  return out
+}
+
+/**
+ * Parts args of a Quick character (global library only): libraryCharacter,
+ * outfit (variable values kept unless changed), axes (local axes of the
+ * linked character / outfit items; null clears), loras.
+ */
+async function quickPartsArgs(o: Obj, cur: QChar | null) {
+  const lib = globalLibrary()
+  const patch: QuickCharacterPatch = {}
+  let linked = cur?.libraryCharacterId ?? null
+  if (o.libraryCharacter !== undefined) {
+    linked = libraryCharacterId(o.libraryCharacter)
+    patch.libraryCharacterId = linked
+  }
+  let outfit = parseOutfitEntries(JSON.stringify(cur?.outfit ?? []))
+  if (o.outfit !== undefined) {
+    outfit = outfitArg(o.outfit, lib, outfit)
+    patch.outfit = outfit
+  }
+  if (o.axes !== undefined) {
+    const local = localAxesOf(lib, linked, outfit)
+    if (local.length === 0)
+      throw new ToolError(
+        'This character has no local axes (they come from its linked library character and outfit items). Global axes like View are set with quick_update globalAxes.',
+      )
+    const { set, unset } = axesArg(o.axes, local)
+    const next: AxisValues = { ...(cur?.axisValues ?? {}), ...set }
+    for (const id of unset) delete next[id]
+    patch.axisValues = next
+  }
+  if (o.loras !== undefined)
+    patch.loras = await lorasArg(
+      o.loras,
+      parseLoras(JSON.stringify(cur?.loras ?? [])),
+    )
+  return { patch, lib }
 }
 
 /** `index` or `name` → index into the tab's characters. */
@@ -131,7 +198,20 @@ function charDiff(
     if (before) b[k] = before[k] ?? ''
     if (after) a[k] = after[k] ?? ''
   }
-  return diffEntries(l, b, a).map((e) => ({
+  const lib = globalLibrary()
+  const pb = partsFlat(before)
+  const pa = partsFlat(after)
+  // a new / removed character shows only the parts it has
+  const drop = (m: Record<string, Json>) =>
+    Object.fromEntries(
+      Object.entries(m).filter(
+        ([, v]) => v !== null && !(Array.isArray(v) && v.length === 0),
+      ),
+    )
+  return [
+    ...diffEntries(l, b, a),
+    ...partsDiff(l, before ? pb : {}, after ? (before ? pa : drop(pa)) : {}, lib),
+  ].map((e) => ({
     ...e,
     label: `${tr(l, 'Character', '캐릭터')} · ${e.label}`,
   }))
@@ -153,7 +233,7 @@ const STYLE_SCHEMA = {
 
 const quickUpdate = defineWriteTool({
   name: 'quick_update',
-  description: `Change Quick Generate (/generate) values in the user's open app tab: generalPrompt / negativePrompt (REPLACE the text), parameters {set, unset} (keys: ${PARAMETER_KEYS.filter((k) => k !== 'style').join(', ')}), style (style choice by name), globalAxes {axisName: valueName} (e.g. {"View": "Back"}), count (how many images Generate makes, 1–100). Needs an open app tab.`,
+  description: `Change Quick Generate (/generate) values in the user's open app tab: generalPrompt / negativePrompt (REPLACE the text), parameters {set, unset} (keys: ${QUICK_PARAM_KEYS.join(', ')}), style (style choice by name), loras (Quick LoRAs, REPLACES the list; ComfyUI only), globalAxes {axisName: valueName} (e.g. {"View": "Back"}), count (how many images Generate makes, 1–100). Needs an open app tab.`,
   parameters: schema({
     generalPrompt: S.str('Full new prompt'),
     negativePrompt: S.str('Full new negative'),
@@ -165,6 +245,7 @@ const quickUpdate = defineWriteTool({
       },
     },
     style: STYLE_SCHEMA,
+    loras: LORAS_SCHEMA,
     globalAxes: S.textMap('global axis name → value name'),
     count: S.int('Number of images Generate makes (1–100)'),
   }),
@@ -186,14 +267,13 @@ const quickUpdate = defineWriteTool({
       const pset = objArg(p, 'set') ?? {}
       const unset = strList(p, 'unset') ?? []
       for (const k of [...Object.keys(pset), ...unset])
-        if (
-          k === 'style' ||
-          !(PARAMETER_KEYS as ReadonlyArray<string>).includes(k)
-        )
+        if (!(QUICK_PARAM_KEYS as ReadonlyArray<string>).includes(k))
           throw new ToolError(
             k === 'style'
               ? 'Use the "style" argument for the style choice'
-              : `Unknown parameter "${k}". Allowed: ${PARAMETER_KEYS.join(', ')}`,
+              : k === 'loras'
+                ? 'Use the "loras" argument for LoRAs'
+                : `Unknown parameter "${k}". Allowed: ${QUICK_PARAM_KEYS.join(', ')}`,
           )
       action.parameters = {
         set: toJson(pset) as Record<string, JsonValue>,
@@ -202,6 +282,20 @@ const quickUpdate = defineWriteTool({
     }
     const st = objArg(o, 'style')
     if (st) action.style = styleChoiceArg(st)
+    if (o.loras !== undefined) {
+      const curLoras = await readQuick({ parameters: ['loras'] })
+      const list = await lorasArg(
+        o.loras,
+        parseLoras(JSON.stringify(curLoras.parameters?.loras ?? [])),
+      )
+      action.parameters = {
+        set: {
+          ...(action.parameters?.set ?? {}),
+          ...(list.length && { loras: toJson(list) }),
+        },
+        unset: [...(action.parameters?.unset ?? []), ...(list.length ? [] : ['loras'])],
+      }
+    }
     const axes = textMap(o, 'globalAxes')
     if (Object.keys(axes).length) action.globalAxisValues = globalAxisIds(axes)
     const count = optInt(o, 'count')
@@ -241,6 +335,15 @@ const quickUpdate = defineWriteTool({
         after: set.negativePrompt,
       })
     for (const k of fields.parameters ?? []) {
+      if (k === 'loras') {
+        const nextLoras = action.parameters?.set?.loras
+        entries.push({
+          label: fieldLabel(l, 'loras'),
+          before: lorasText(parseLoras(JSON.stringify(cur.parameters?.loras ?? []))),
+          after: lorasText(parseLoras(JSON.stringify(nextLoras ?? []))),
+        })
+        continue
+      }
       const next =
         k === 'style'
           ? toJson(action.style)
@@ -291,32 +394,50 @@ const POSITION_SCHEMA = {
   },
 }
 
+const POSITION_SCHEMA_Q = POSITION_SCHEMA
+
 const quickAddCharacter = defineWriteTool({
   name: 'quick_add_character',
   description:
-    "Add a character to Quick Generate in the user's open app tab. libraryCharacter (name or id) links a character-parts library character (its fragments are added to the prompt).",
+    "Add a character to Quick Generate in the user's open app tab. libraryCharacter (name or id) links a character-parts library character (its fragments are added to the prompt); outfit, axes (local axes of the linked character / outfit items) and loras as in quick_update_character; position.",
   parameters: schema(
     {
       name: S.str('Character name'),
       prompt: S.str('Character prompt'),
       negative: S.str('Character negative'),
+      position: POSITION_SCHEMA_Q,
       libraryCharacter: S.idOrName('Library character name or id'),
+      outfit: OUTFIT_SCHEMA,
+      axes: AXES_SCHEMA,
+      loras: LORAS_SCHEMA,
     },
     ['name'],
   ),
   grade: 'write',
   planKind: 'quick',
-  plan: (o, ctx) => {
+  plan: async (o, ctx) => {
     const l = localeOf(ctx)
     const character: QuickCharacterInput = { name: reqName(o, 'name') }
     const prompt = optText(o, 'prompt')
     const negative = optText(o, 'negative')
     if (prompt !== undefined) character.prompt = prompt
     if (negative !== undefined) character.negative = negative
-    if (o.libraryCharacter !== undefined && o.libraryCharacter !== null)
-      character.libraryCharacterId = libraryCharacterId(o.libraryCharacter)
+    if (o.position !== undefined && o.position !== null) {
+      const pos = parsePositionSpec(o.position)
+      if (!pos) throw new ToolError('Invalid position')
+      character.position = pos
+    }
+    const { patch } = await quickPartsArgs(
+      o.libraryCharacter === null ? { ...o, libraryCharacter: undefined } : o,
+      null,
+    )
+    if (patch.libraryCharacterId != null)
+      character.libraryCharacterId = patch.libraryCharacterId
+    if (patch.outfit) character.outfit = patch.outfit
+    if (patch.axisValues) character.axisValues = patch.axisValues
+    if (patch.loras) character.loras = patch.loras
     const target = `${QUICK} · ${tr(l, 'Character', '캐릭터')} "${character.name}"`
-    return Promise.resolve({
+    return {
       display: {
         verb: 'create' as const,
         target,
@@ -329,14 +450,14 @@ const quickAddCharacter = defineWriteTool({
           ok: true,
           added: character.name,
         }),
-    })
+    }
   },
 })
 
 const quickUpdateCharacter = defineWriteTool({
   name: 'quick_update_character',
   description:
-    "Change a Quick Generate character (find it by 0-based index or name) in the user's open app tab: name, prompt, negative (REPLACE the text), position, libraryCharacter (name/id, null = unlink), outfit (outfit item names/ids, in order inner → outer).",
+    "Change a Quick Generate character (find it by 0-based index or name) in the user's open app tab: name, prompt, negative (REPLACE the text), position, libraryCharacter (name/id, null = unlink), outfit (REPLACES the list, inner → outer; variable values of items already in it are kept unless \"vars\" changes them), axes (local axes of the linked character / outfit items: {axis: value}, null = default), loras (REPLACES the list).",
   parameters: schema({
     index: S.int('0-based character index'),
     name: S.str('Character name (to find it)'),
@@ -348,11 +469,9 @@ const quickUpdateCharacter = defineWriteTool({
       type: ['integer', 'string', 'null'],
       description: 'Library character name/id; null = unlink',
     },
-    outfit: {
-      type: 'array',
-      items: { type: ['integer', 'string'] },
-      description: 'Outfit item names or ids',
-    },
+    outfit: OUTFIT_SCHEMA,
+    axes: AXES_SCHEMA,
+    loras: LORAS_SCHEMA,
   }),
   grade: 'write',
   planKind: 'quick',
@@ -376,31 +495,29 @@ const quickUpdateCharacter = defineWriteTool({
         patch.position = p
       }
     }
-    if (o.libraryCharacter !== undefined)
-      patch.libraryCharacterId = libraryCharacterId(o.libraryCharacter)
-    if (o.outfit !== undefined) {
-      if (!Array.isArray(o.outfit))
-        throw new ToolError('"outfit" must be an array of item names/ids')
-      patch.outfit = outfitEntries(o.outfit)
-    }
+    const before = chars[index]
+    const parts = await quickPartsArgs(o, before)
+    Object.assign(patch, parts.patch)
     if (Object.keys(patch).length === 0)
       throw new ToolError('Nothing to change')
-    const before = chars[index]
     const after: QChar = {
       ...before,
       ...(patch.name !== undefined && { name: patch.name }),
       ...(patch.prompt !== undefined && { prompt: patch.prompt }),
       ...(patch.negative !== undefined && { negative: patch.negative }),
+      ...(patch.libraryCharacterId !== undefined && {
+        libraryCharacterId: patch.libraryCharacterId,
+      }),
+      ...(patch.outfit !== undefined && { outfit: patch.outfit }),
+      ...(patch.axisValues !== undefined && { axisValues: patch.axisValues }),
+      ...(patch.loras !== undefined && { loras: patch.loras }),
     }
     const entries = charDiff(l, before, after)
-    const other = Object.keys(patch).filter(
-      (k) => !['name', 'prompt', 'negative'].includes(k),
-    )
-    for (const k of other)
+    if (patch.position !== undefined)
       entries.push({
-        label: `${tr(l, 'Character', '캐릭터')} · ${k}`,
-        before: null,
-        after: cellText(patch[k as keyof QuickCharacterPatch]),
+        label: `${tr(l, 'Character', '캐릭터')} · ${fieldLabel(l, 'position')}`,
+        before: cellText((before as Obj).position),
+        after: cellText(toJson(patch.position)) ?? 'ai',
       })
     const target = `${QUICK} · ${tr(l, 'Character', '캐릭터')} "${before.name ?? index}"`
     return {
@@ -449,9 +566,97 @@ const quickRemoveCharacter = defineWriteTool({
   },
 })
 
+const quickDuplicateCharacter = defineWriteTool({
+  name: 'quick_duplicate_character',
+  description:
+    "Copy a Quick Generate character (by 0-based index or name) with all its values, added at the end as \"<name> copy\". Needs an open app tab.",
+  parameters: schema({
+    index: S.int('0-based character index'),
+    name: S.str('Character name'),
+  }),
+  grade: 'write',
+  planKind: 'quick',
+  plan: async (o, ctx) => {
+    const l = localeOf(ctx)
+    const cur = await readQuick({ characters: true })
+    const chars = (cur.characters ?? []) as Array<QChar>
+    const index = characterIndex(o, chars)
+    const target = `${QUICK} · ${tr(l, 'Character', '캐릭터')} "${chars[index].name ?? index}"`
+    return {
+      display: {
+        verb: 'create' as const,
+        target,
+        summary: tr(l, 'duplicate', '복제'),
+        href: HREF,
+      },
+      entries: charDiff(l, null, chars[index]),
+      run: () =>
+        runQuick({ type: 'quick.character.duplicate', index }, target, {
+          ok: true,
+          duplicated: index,
+          newIndex: chars.length,
+        }),
+    }
+  },
+})
+
+const quickMoveCharacter = defineWriteTool({
+  name: 'quick_move_character',
+  description:
+    'Move a Quick Generate character (by 0-based index or name) to position "to" (0-based; the character order is the order in the image prompt). Needs an open app tab.',
+  parameters: schema(
+    {
+      index: S.int('0-based character index'),
+      name: S.str('Character name'),
+      to: S.int('New 0-based position'),
+    },
+    ['to'],
+  ),
+  grade: 'write',
+  planKind: 'quick',
+  plan: async (o, ctx) => {
+    const l = localeOf(ctx)
+    const cur = await readQuick({ characters: true })
+    const chars = (cur.characters ?? []) as Array<QChar>
+    const index = characterIndex(o, chars)
+    if (typeof o.to !== 'number' || !Number.isInteger(o.to))
+      throw new ToolError('"to" must be an integer')
+    const to = Math.max(0, Math.min(o.to, chars.length - 1))
+    const names = chars.map((c, i) => c.name ?? `#${i}`)
+    const moved = [...names]
+    const [x] = moved.splice(index, 1)
+    moved.splice(to, 0, x)
+    const target = `${QUICK} · ${tr(l, 'Character', '캐릭터')} "${names[index]}"`
+    return {
+      display: {
+        verb: 'update' as const,
+        target,
+        summary: `${index + 1} → ${to + 1}`,
+        href: HREF,
+      },
+      entries: [
+        {
+          label: tr(l, 'Character order', '캐릭터 순서'),
+          before: names.join(', '),
+          after: moved.join(', '),
+        },
+      ],
+      note: to === index ? tr(l, 'No change', '바뀌는 것 없음') : undefined,
+      run: () =>
+        runQuick({ type: 'quick.character.move', index, to }, target, {
+          ok: true,
+          from: index,
+          to,
+        }),
+    }
+  },
+})
+
 export const QUICK_WRITE_TOOLS: Array<WriteTool> = [
   quickUpdate,
   quickAddCharacter,
   quickUpdateCharacter,
   quickRemoveCharacter,
+  quickDuplicateCharacter,
+  quickMoveCharacter,
 ]

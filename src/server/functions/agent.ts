@@ -22,6 +22,7 @@ import {
   updateSession,
 } from '../services/agent/store'
 import { setLatestScreen } from '../services/agent/screen-state'
+import { enrichScreen } from '../services/agent/screen-names'
 import {
   claimClientAction as claimClientActionServer,
   completeClientAction as completeClientActionReply,
@@ -304,7 +305,7 @@ export const reportScreen = createServerFn({ method: 'POST' })
     }
   })
   .handler(async ({ data }) => {
-    setLatestScreen(data.screen)
+    setLatestScreen(enrichScreen(data.screen))
     if (data.tabId) noteTabActive(data.tabId)
     return { ok: true }
   })
@@ -396,7 +397,9 @@ export const sendAgentMessage = createServerFn({ method: 'POST' })
     }
     await sendMessage(sessionId, {
       text: data.text,
-      attachments: data.attachments,
+      attachments: data.attachments.map((a) =>
+        a.type === 'screen' ? { ...a, screen: enrichScreen(a.screen) } : a,
+      ),
     })
     return { sessionId }
   })

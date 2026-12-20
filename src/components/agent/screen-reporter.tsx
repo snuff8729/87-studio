@@ -6,7 +6,11 @@
  */
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { useRouterState } from '@tanstack/react-router'
-import { useAgentSelection } from './selection-store'
+import {
+  getAgentCharacterFocus,
+  useAgentCharacterFocus,
+  useAgentSelection,
+} from './selection-store'
 import type { JsonValue, QuickSummary, ScreenContext } from '@/lib/agent/types'
 import { useBreadcrumbItems } from '@/components/layout/breadcrumb-context'
 import { getActiveNavItem } from '@/components/layout/nav-items'
@@ -65,6 +69,9 @@ export function readQuickSummary(): QuickSummary | undefined {
           }),
           ...(Array.isArray(o.outfit) && { outfit: o.outfit }),
           ...(o.axisValues != null && { axisValues: o.axisValues }),
+          ...(o.position != null && { position: o.position }),
+          ...(Array.isArray(o.loras) &&
+            o.loras.length > 0 && { loras: o.loras }),
         }
       }),
       parameters:
@@ -74,6 +81,7 @@ export function readQuickSummary(): QuickSummary | undefined {
       ...(s.globalAxisValues != null && {
         globalAxisValues: s.globalAxisValues,
       }),
+      ...(typeof s.count === 'number' && { count: s.count }),
     }
     return summary
   } catch {
@@ -97,9 +105,16 @@ export function buildClientScreen(): ScreenContext | null {
     title,
   }
   if (selected.length) s.selectedImageIds = selected
+  const focus = getAgentCharacterFocus()
+  if (focus && typeof focus.id === 'number' && s.projectId) {
+    s.characterId = focus.id
+    s.characterName = focus.name
+  }
   if (pathname.startsWith('/generate')) {
     const q = readQuickSummary()
     if (q) s.quick = q
+    if (focus && typeof focus.id === 'string')
+      s.quickCharacterIndex = focus.index
   }
   return s
 }
@@ -163,6 +178,8 @@ export function ScreenReporter() {
   const location = useRouterState({ select: (s) => s.location })
   const crumbs = useBreadcrumbItems()
   const selected = useAgentSelection()
+  const focus = useAgentCharacterFocus()
+  const focusKey = focus ? `${focus.id}:${focus.index}:${focus.name}` : ''
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const { t } = useTranslation()
   const nav = getActiveNavItem(location.pathname)
@@ -186,7 +203,7 @@ export function ScreenReporter() {
     timer.current = setTimeout(() => {
       void reportScreenNow()
     }, REPORT_DEBOUNCE_MS)
-  }, [location.pathname, searchKey, title, selected])
+  }, [location.pathname, searchKey, title, selected, focusKey])
 
   useEffect(
     () => () => {

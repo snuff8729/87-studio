@@ -15,7 +15,10 @@
 import type { AxisValues, OutfitEntry } from '@/lib/character-parts'
 import type { PositionSpec } from '@/lib/character-positions'
 import type { StyleChoice } from '@/lib/styles'
+import type { LoraEntry } from '@/lib/loras'
 import type { JsonValue } from './types'
+import { duplicateName } from '@/lib/characters'
+import { sanitizeLoras } from '@/lib/loras'
 
 export const QUICK_STORAGE_KEY = '87studio-quick-generate'
 export const reserveStorageKey = (projectId: number) =>
@@ -81,6 +84,7 @@ export interface QuickCharacterInput {
   libraryCharacterId?: number | null
   outfit?: Array<OutfitEntry>
   axisValues?: AxisValues
+  loras?: Array<LoraEntry>
 }
 
 /** `null` clears position / library link (position null = AI). */
@@ -92,6 +96,7 @@ export interface QuickCharacterPatch {
   libraryCharacterId?: number | null
   outfit?: Array<OutfitEntry>
   axisValues?: AxisValues
+  loras?: Array<LoraEntry>
 }
 
 /** Which Quick fields a snapshot covers (`quick.read`). */
@@ -143,6 +148,10 @@ export type ClientAction =
       patch: QuickCharacterPatch
     }
   | { type: 'quick.character.remove'; index: number }
+  /** Copy (name "X copy"), appended at the end like the Chars tab */
+  | { type: 'quick.character.duplicate'; index: number }
+  /** Move to `to` (0-based, clamped) */
+  | { type: 'quick.character.move'; index: number; to: number }
   /** Undo: put back the touched fields of a snapshot */
   | { type: 'quick.restore'; state: QuickSnapshot }
   | { type: 'reserve.read'; projectId: number; sceneIds?: Array<number> }
@@ -302,6 +311,12 @@ function applyCharPatch(
     next.libraryCharacterId = patch.libraryCharacterId
   if (patch.outfit !== undefined) next.outfit = patch.outfit
   if (patch.axisValues !== undefined) next.axisValues = patch.axisValues
+  if (patch.loras !== undefined) {
+    if (!Array.isArray(patch.loras)) fail('loras must be a list')
+    const loras = sanitizeLoras(patch.loras)
+    if (loras.length) next.loras = loras
+    else delete next.loras
+  }
   return next
 }
 
@@ -391,6 +406,7 @@ export function applyQuickAction(
           libraryCharacterId: c.libraryCharacterId,
           outfit: c.outfit,
           axisValues: c.axisValues,
+          loras: c.loras,
         },
       )
       const fields = { characters: true }
@@ -421,6 +437,39 @@ export function applyQuickAction(
         ...state,
         characters: state.characters.filter((_, i) => i !== action.index),
       }
+      return {
+        state: next,
+        before: quickSnapshot(state, fields),
+        after: quickSnapshot(next, fields),
+      }
+    }
+    case 'quick.character.duplicate': {
+      checkIndex(state, action.index)
+      const src = state.characters[action.index]
+      const copy: QuickCharacter = {
+        ...(JSON.parse(JSON.stringify(src)) as QuickCharacter),
+        id: newId(),
+        name: duplicateName(
+          src.name,
+          state.characters.map((c) => c.name),
+        ),
+      }
+      const fields = { characters: true }
+      const next = { ...state, characters: [...state.characters, copy] }
+      return {
+        state: next,
+        before: quickSnapshot(state, fields),
+        after: quickSnapshot(next, fields),
+      }
+    }
+    case 'quick.character.move': {
+      checkIndex(state, action.index)
+      if (!Number.isInteger(action.to)) fail('"to" must be an integer index')
+      const list = [...state.characters]
+      const [c] = list.splice(action.index, 1)
+      list.splice(Math.max(0, Math.min(action.to, list.length)), 0, c)
+      const fields = { characters: true }
+      const next = { ...state, characters: list }
       return {
         state: next,
         before: quickSnapshot(state, fields),
@@ -572,7 +621,14 @@ export function invalidationFor(
       case 'outfit-item':
       case 'fragment':
       case 'axis-value':
+      case 'outfit-preset':
+      case 'axis':
+      case 'area':
         add(['library'])
+        break
+      case 'lora':
+        add(['loras'])
+        if (t.id !== undefined) add(['lora', t.id])
         break
       case 'image':
         router = true

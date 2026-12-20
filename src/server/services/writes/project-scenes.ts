@@ -19,7 +19,12 @@ import { sanitizeStyleChoice } from '@/lib/styles'
 import { parseAxisValues, stringifyOutfitEntries } from '@/lib/character-parts'
 import { encodePosition } from '@/lib/character-positions'
 import { parsePresenceSetting } from '@/lib/scene-characters'
-import { parseLoraOff, sanitizeLoras } from '@/lib/loras'
+import {
+  applyBulkSceneLoras,
+  parseLoraOff,
+  parseLoras,
+  sanitizeLoras,
+} from '@/lib/loras'
 
 const encodeSceneStyle = (style: StyleChoice | null) =>
   style === null ? null : JSON.stringify(sanitizeStyleChoice(style))
@@ -440,4 +445,80 @@ export async function setCharacterPresence(data: {
     })
     .run()
   return { success: true }
+}
+
+/**
+ * Selection mode "LoRAs…": add (same LoRA = replaced) / remove scene LoRAs and
+ * turn project LoRAs off/on for every given scene, in one transaction.
+ */
+export async function bulkSetSceneLoras(data: {
+  sceneIds: Array<number>
+  add?: Array<LoraEntry>
+  remove?: Array<string>
+  projectOff?: Array<{ name: string; off: boolean }>
+}) {
+  if (data.sceneIds.length === 0) return { success: true, updated: 0 }
+  const now = new Date().toISOString()
+  db.transaction((tx) => {
+    const rows = tx
+      .select({
+        id: projectScenes.id,
+        loras: projectScenes.loras,
+        loraOff: projectScenes.loraOff,
+      })
+      .from(projectScenes)
+      .where(inArray(projectScenes.id, data.sceneIds))
+      .all()
+    for (const row of rows) {
+      const next = applyBulkSceneLoras(
+        { loras: parseLoras(row.loras), loraOff: parseLoraOff(row.loraOff) },
+        data,
+      )
+      tx.update(projectScenes)
+        .set({
+          loras: JSON.stringify(next.loras),
+          loraOff: JSON.stringify(next.loraOff),
+          updatedAt: now,
+        })
+        .where(eq(projectScenes.id, row.id))
+        .run()
+    }
+  })
+  return { success: true, updated: data.sceneIds.length }
+}
+
+/**
+ * Bulk presence: set Default/On/Off for the listed characters on every scene
+ * (one transaction). Stored Replace text is kept.
+ */
+export async function bulkSetCharacterPresence(data: {
+  sceneIds: Array<number>
+  changes: Array<{
+    characterId: number
+    presence: Exclude<PresenceSetting, 'replace'>
+  }>
+}) {
+  db.transaction((tx) => {
+    for (const sceneId of data.sceneIds) {
+      for (const c of data.changes) {
+        const presence = parsePresenceSetting(c.presence)
+        if (presence === 'replace') continue
+        tx.insert(characterSceneOverrides)
+          .values({
+            projectSceneId: sceneId,
+            characterId: c.characterId,
+            presence,
+          })
+          .onConflictDoUpdate({
+            target: [
+              characterSceneOverrides.projectSceneId,
+              characterSceneOverrides.characterId,
+            ],
+            set: { presence },
+          })
+          .run()
+      }
+    }
+  })
+  return { success: true, updated: data.sceneIds.length }
 }

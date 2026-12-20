@@ -28,6 +28,9 @@ function DefaultInput({
   placeholder: string
 }) {
   const [draft, setDraft] = useState(value)
+  // shortcuts are blocked only while typing here (Enter commits); a visible
+  // input alone must not block Generate / the scene palette
+  const [focused, setFocused] = useState(false)
   useEffect(() => setDraft(value), [value])
   return (
     <Input
@@ -35,9 +38,11 @@ function DefaultInput({
       aria-label={label}
       placeholder={placeholder}
       data-variable-default
-      data-block-shortcuts
+      data-block-shortcuts={focused || undefined}
+      onFocus={() => setFocused(true)}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => {
+        setFocused(false)
         const next = draft.trim()
         if (next !== value) onCommit(next)
       }}

@@ -258,7 +258,8 @@ try {
     'global axes selector + @{char}/@{outfit} hint shown once a character uses parts',
   )
   await until(
-    async () => /qp_hero_base/.test(await previewText()),
+    // the last added item: an earlier preview (character only) may land first
+    async () => /qp_badge/.test(await previewText()),
     10000,
     'preview shows composed text',
   )
