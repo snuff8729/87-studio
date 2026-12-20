@@ -19,7 +19,8 @@ import {
   nowText,
   updateSession,
 } from '../services/agent/store'
-import type { AgentSessionRow } from '@/lib/agent/types'
+import { setLatestScreen } from '../services/agent/screen-state'
+import type { AgentSessionRow, ScreenContext } from '@/lib/agent/types'
 
 const log = createLogger('fn.agent')
 
@@ -157,6 +158,16 @@ export const listAgentItems = createServerFn({ method: 'GET' })
     items: listItems(data.sessionId, data.after ?? 0),
     session: getSession(data.sessionId),
   }))
+
+// ─── Current screen ────────────────────────────────────────────────────────
+
+/** The app tab reports what it shows (debounced); read by get_current_screen. */
+export const reportScreen = createServerFn({ method: 'POST' })
+  .inputValidator((d: ScreenContext) => d)
+  .handler(async ({ data }) => {
+    if (data && typeof data.route === 'string') setLatestScreen(data)
+    return { ok: true }
+  })
 
 function publishSessionChange(_id: number) {
   // wired to the event bus in the runner task
