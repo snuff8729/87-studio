@@ -4,6 +4,9 @@
  * renders sessions from `/api/agent/stream` + these fns.
  */
 import { createServerFn } from '@tanstack/react-start'
+import { inArray } from 'drizzle-orm'
+import { db } from '../db'
+import { generatedImages } from '../db/schema'
 import { createLogger } from '../services/logger'
 import {
   AGENT_SETTING_KEYS,
@@ -41,6 +44,8 @@ import type {
   Attachment,
   ScreenContext,
 } from '@/lib/agent/types'
+
+import { imageThumbUrl } from '@/lib/agent/urls'
 
 const log = createLogger('fn.agent')
 
@@ -343,3 +348,28 @@ export const uploadAgentAttachment = createServerFn({ method: 'POST' })
 function publishSessionChange(id: number) {
   pubSession(id)
 }
+
+// ─── Image thumbnails (user-bubble attachments) ────────────────────────────
+
+/** Thumbnail URLs of gallery images attached to messages (missing ids are left out). */
+export const getAgentImageThumbs = createServerFn({ method: 'GET' })
+  .inputValidator((d: { ids: Array<number> }) => d)
+  .handler(async ({ data }) => {
+    const ids = [...new Set(data.ids)]
+      .filter((n) => Number.isInteger(n) && n > 0)
+      .slice(0, 64)
+    if (ids.length === 0) return []
+    return db
+      .select({
+        id: generatedImages.id,
+        thumbnailPath: generatedImages.thumbnailPath,
+        filePath: generatedImages.filePath,
+      })
+      .from(generatedImages)
+      .where(inArray(generatedImages.id, ids))
+      .all()
+      .map((r) => ({
+        id: r.id,
+        thumb: imageThumbUrl(r.thumbnailPath, r.filePath),
+      }))
+  })
