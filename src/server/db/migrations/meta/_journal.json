@@ -183,6 +183,13 @@
       "when": 1797701605515,
       "tag": "0025_loras",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1797732791259,
+      "tag": "0026_styles",
+      "breakpoints": true
     }
   ]
 }

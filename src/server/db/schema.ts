@@ -262,6 +262,8 @@ export const projectScenes = sqliteTable(
     loras: text('loras').notNull().default('[]'),
     /** JSON string[]: project LoRA names turned off in this scene */
     loraOff: text('lora_off').notNull().default('[]'),
+    /** JSON StyleChoice (`@/lib/styles`); NULL = follow the project */
+    style: text('style'),
     thumbnailImageId: integer('thumbnail_image_id'),
     sortOrder: integer('sort_order').default(0),
     createdAt: text('created_at').default(sql`(datetime('now'))`),
@@ -717,5 +719,40 @@ export const imageLoras = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.imageId, table.loraName] }),
     index('image_loras_lora_name_idx').on(table.loraName),
+  ],
+)
+
+// ─── Styles (prompt + negative + settings + LoRAs, picked in Params / scene) ─
+export const styles = sqliteTable('styles', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull().unique(),
+  prompt: text('prompt').notNull().default(''),
+  negative: text('negative').notNull().default(''),
+  /** JSON StyleParams (`@/lib/style-bundles`); NULL = none */
+  params: text('params'),
+  /** JSON LoraEntry[] (ComfyUI engine only) */
+  loras: text('loras').notNull().default('[]'),
+  thumbnailImageId: integer('thumbnail_image_id'),
+  /** Logical path of an uploaded preview `data/style-previews/<id>.webp` */
+  previewPath: text('preview_path'),
+  sortOrder: integer('sort_order').notNull().default(0),
+  createdAt: text('created_at').default(sql`(datetime('now'))`),
+  updatedAt: text('updated_at').default(sql`(datetime('now'))`),
+})
+
+/** Style an image was generated with — gallery `?style=` */
+export const imageStyles = sqliteTable(
+  'image_styles',
+  {
+    imageId: integer('image_id')
+      .notNull()
+      .references(() => generatedImages.id, { onDelete: 'cascade' }),
+    styleId: integer('style_id')
+      .notNull()
+      .references(() => styles.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.imageId, table.styleId] }),
+    index('image_styles_style_id_idx').on(table.styleId),
   ],
 )

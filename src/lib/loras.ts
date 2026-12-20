@@ -5,7 +5,11 @@
  */
 
 /** One LoRA row as stored in every location. `triggers` = keywords turned on. */
-export type LoraEntry = { name: string; strength: number; triggers: Array<string> }
+export type LoraEntry = {
+  name: string
+  strength: number
+  triggers: Array<string>
+}
 
 export type LoraSource = 'project' | 'character' | 'scene' | 'style'
 
@@ -92,20 +96,23 @@ export function loraFolder(name: string): string {
 
 // ─── Style bundle markers ──────────────────────────────────────────────────
 
-/** Marker left where a style bundle with LoRAs is expanded. */
-export function styleMarker(bundleId: number): string {
-  return `@{sl:${bundleId}}`
+/**
+ * Marker left where a style with LoRAs is expanded: a style bundle id (old
+ * jobs) or `s<styleId>` for a style (`@/lib/styles`).
+ */
+export function styleMarker(key: number | string): string {
+  return `@{sl:${key}}`
 }
 
-export const STYLE_MARKER_RE = /@\{sl:(\d+)\}/g
+export const STYLE_MARKER_RE = /@\{sl:(s?\d+)\}/g
 
-/** Bundle ids of the markers in `texts`, in order of appearance, unique. */
-export function collectStyleMarkers(texts: Array<string>): Array<number> {
-  const out: Array<number> = []
+/** Marker keys in `texts` (`"5"`, `"s3"`), in order of appearance, unique. */
+export function collectStyleMarkers(texts: Array<string>): Array<string> {
+  const out: Array<string> = []
   for (const t of texts) {
     if (!t) continue
     for (const m of t.matchAll(STYLE_MARKER_RE)) {
-      const id = Number(m[1])
+      const id = m[1]
       if (!out.includes(id)) out.push(id)
     }
   }
@@ -118,12 +125,9 @@ export function collectStyleMarkers(texts: Array<string>): Array<number> {
  * `insert` when nothing follows). Empty insert → the marker is removed; a
  * marker standing alone between commas also takes one comma with it.
  */
-function replaceMarkers(
-  text: string,
-  insert: (id: number) => string,
-): string {
+function replaceMarkers(text: string, insert: (key: string) => string): string {
   if (!text.includes('@{sl:')) return text
-  const re = /@\{sl:(\d+)\}/
+  const re = /@\{sl:(s?\d+)\}/
   let out = ''
   let rest = text
   for (;;) {
@@ -136,7 +140,7 @@ function replaceMarkers(
     let after = rest.slice(m.index + m[0].length)
     const afterTrim = after.trimStart()
     const contentEmpty = afterTrim === '' || afterTrim.startsWith(',')
-    const ins = insert(Number(m[1]))
+    const ins = insert(m[1])
     if (ins) {
       if (contentEmpty) out += ins
       else {
@@ -245,7 +249,8 @@ export function mergeLoras(layers: {
       items.push({ ...l, from: 'character', character: c.name })
   for (const l of layers.scene) items.push({ ...l, from: 'scene' })
   for (const s of layers.styles)
-    for (const l of s.loras) items.push({ ...l, from: 'style', bundle: s.bundle })
+    for (const l of s.loras)
+      items.push({ ...l, from: 'style', bundle: s.bundle })
 
   const order: Array<string> = []
   const best = new Map<string, AppliedLora>()
@@ -307,7 +312,7 @@ export function applyLorasToImage(args: {
   const withStyles = (text: string) => {
     const existing = tokensOf(stripStyleMarkers(text))
     return replaceMarkers(text, (id) => {
-      const s = args.styleLoras[String(id)]
+      const s = args.styleLoras[id]
       if (!s) return ''
       return newKeywords(
         s.loras.flatMap((l) => l.triggers),
@@ -332,7 +337,7 @@ export function applyLorasToImage(args: {
     characters: args.characters.map((c) => ({ name: c.name, loras: c.loras })),
     scene: args.scene,
     styles: styleIds.flatMap((id) => {
-      const s = args.styleLoras[String(id)]
+      const s = args.styleLoras[id]
       return s ? [s] : []
     }),
   })
@@ -379,7 +384,9 @@ export function parseLoraOff(json: string | null | undefined): Array<string> {
     const v = JSON.parse(json) as unknown
     if (!Array.isArray(v)) return []
     return [
-      ...new Set(v.filter((x): x is string => typeof x === 'string' && x !== '')),
+      ...new Set(
+        v.filter((x): x is string => typeof x === 'string' && x !== ''),
+      ),
     ]
   } catch {
     return []
