@@ -17,7 +17,7 @@ function item(
     payload,
     status: 'done',
     createdAt: null,
-  } as AgentItem
+  } as unknown as AgentItem
 }
 
 const tool = (name: string, args: Record<string, unknown> = {}) =>
@@ -29,7 +29,7 @@ describe('mergeItems', () => {
     const b = item('assistant', { text: 'x' }, 2)
     const merged = mergeItems([b], [a])
     expect(merged.map((i) => i.seq)).toEqual([1, 2])
-    const b2 = { ...b, payload: { text: 'xyz' } } as AgentItem
+    const b2 = { ...b, payload: { text: 'xyz' } } as unknown as AgentItem
     const again = mergeItems(merged, [b2, b2])
     expect(again).toHaveLength(2)
     expect((again[1].payload as { text: string }).text).toBe('xyz')
