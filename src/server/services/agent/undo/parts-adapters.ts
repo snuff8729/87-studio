@@ -4,6 +4,7 @@
  * stored with ids (`{axisId: [valueId]}`) like the app; the tools render
  * names for the diff. All writes go through `services/writes/library`.
  */
+import { createHash } from 'node:crypto'
 import { and, asc, count, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
 import { db } from '../../../db'
 import {
@@ -19,8 +20,10 @@ import {
   outfitPresets,
 } from '../../../db/schema'
 import * as libraryWrites from '../../writes/library'
+import { repointTarget } from '../changes'
 import { lastLocale } from '../locale'
 import { isObj, toJson, tr } from '../tools/write-helpers'
+import { quickUsesAxis, readQuickLibraryRefs, relinkQuick } from './quick-refs'
 import { registerUndoAdapter } from './registry'
 import type { Json, Obj } from '../tools/write-helpers'
 import type {
@@ -117,8 +120,12 @@ function libraryCharacterInUse(id: number, after?: Json | null): string | null {
     )
   if (linkedImages('character', id) > 0)
     return tr(l, 'images were generated since', '이후에 이미지가 생겨서')
-  if (fragmentCount({ characterId: id }) !== createdFragments(after))
-    return tr(l, 'its fragments changed since', '이후에 조각이 바뀌어서')
+  if (partsChangedSince('character', id, after))
+    return tr(
+      l,
+      'its fragments or local axes changed since',
+      '이후에 조각이나 고유 축이 바뀌어서',
+    )
   return null
 }
 
@@ -197,8 +204,12 @@ function outfitItemInUse(id: number, after?: Json | null): string | null {
     )
   if (linkedImages('item', id) > 0)
     return tr(l, 'images were generated since', '이후에 이미지가 생겨서')
-  if (fragmentCount({ itemId: id }) !== createdFragments(after))
-    return tr(l, 'its fragments changed since', '이후에 조각이 바뀌어서')
+  if (partsChangedSince('item', id, after))
+    return tr(
+      l,
+      'its fragments or local axes changed since',
+      '이후에 조각이나 고유 축이 바뀌어서',
+    )
   return null
 }
 
@@ -429,7 +440,15 @@ registerUndoAdapter('axis-value', {
     }
     return String(v.id)
   },
-  inUse: (id) => Promise.resolve(axisValueInUse(Number(id))),
+  inUse: async (id) => {
+    const inDb = axisValueInUse(Number(id))
+    if (inDb) return inDb
+    const v = axisValueSnapshot(Number(id))
+    const q = v ? await readQuickLibraryRefs() : null
+    return q && v && quickUsesAxis(q, Number(v.axisId), Number(id))
+      ? tr(locale(), 'Quick Generate has it set', 'Quick Generate에서 고른 값이라서')
+      : null
+  },
 })
 
 /** Axes usable by an owner: global ones + the owner's local axes. */
@@ -516,6 +535,55 @@ function localAxesOf(kind: OwnerKind, id: number) {
   }))
 }
 
+/**
+ * Digest of an owner's parts (fragments text / conditions / areas in order +
+ * local axes and their values). Recorded on create (`#digest`) so undo can
+ * tell whether the user edited the copy since — any difference = in use.
+ */
+export function ownerDigest(kind: OwnerKind, id: number): string {
+  // Local axes / values by position, so a recreate (new ids) digests the same
+  const local = localAxesOf(kind, id)
+  const axisKey = new Map<string, string>()
+  const valueKey = new Map<number, string>()
+  local.forEach((a, i) => {
+    axisKey.set(String(a.id), `L${i}`)
+    a.values.forEach((v, j) => valueKey.set(v.id, `L${i}.${j}`))
+  })
+  const cond = (raw: unknown) =>
+    Object.entries(parseCondition(raw))
+      .map(([k, ids]) => [
+        axisKey.get(k) ?? k,
+        ids.map((v) => valueKey.get(v) ?? v),
+      ])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
+  const frags = db
+    .select()
+    .from(fragments)
+    .where(ownerWhere(kind, id))
+    .orderBy(asc(fragments.sortOrder), asc(fragments.id))
+    .all()
+    .map((f) => [f.text ?? '', cond(f.conditions), parseIdList(f.areaIds)])
+  const axes = local.map((a) => [a.name, a.values.map((v) => v.name)])
+  return createHash('sha1')
+    .update(JSON.stringify({ frags, axes }))
+    .digest('hex')
+}
+
+/** The user changed the parts of an owner created by the agent? */
+function partsChangedSince(
+  kind: OwnerKind,
+  id: number,
+  after: Json | null | undefined,
+): boolean {
+  if (isObj(after) && typeof after['#digest'] === 'string')
+    return ownerDigest(kind, id) !== after['#digest']
+  // Older records: fragment count only
+  return (
+    fragmentCount(kind === 'character' ? { characterId: id } : { itemId: id }) !==
+    createdFragments(after)
+  )
+}
+
 /** Images linked to a library character / outfit item (lost on delete). */
 export function ownerImageCount(kind: OwnerKind, id: number): number {
   return linkedImages(kind, id)
@@ -536,6 +604,7 @@ export function ownerFull(kind: OwnerKind, id: number): Snap | null {
     .orderBy(asc(fragments.sortOrder), asc(fragments.id))
     .all()
     .map((f) => ({
+      id: f.id,
       text: f.text ?? '',
       conditions: toJson(parseCondition(f.conditions)),
       areaIds: parseIdList(f.areaIds),
@@ -613,6 +682,7 @@ async function recreateOwner(kind: OwnerKind, before: Obj): Promise<string> {
         })
   const newId = created.id
   const owner = kind === 'character' ? { characterId: newId } : { itemId: newId }
+  const fragmentMap = new Map<number, number>()
   try {
     for (const a of (before.axes ?? []) as Array<Obj>) {
       const values = (a.values ?? []) as Array<Obj>
@@ -629,12 +699,13 @@ async function recreateOwner(kind: OwnerKind, before: Obj): Promise<string> {
       })
     }
     for (const f of (before.fragments ?? []) as Array<Obj>) {
-      await libraryWrites.createFragment({
+      const fr = await libraryWrites.createFragment({
         ...owner,
         text: String(f.text ?? ''),
         conditions: remapCond(condOf(f.conditions as Json), axesMap, valuesMap),
         areaIds: idsOf(f.areaIds as Json),
       })
+      if (typeof f.id === 'number') fragmentMap.set(f.id, fr.id)
     }
     if (kind === 'character') {
       await libraryWrites.updateLibraryCharacter({
@@ -666,6 +737,16 @@ async function recreateOwner(kind: OwnerKind, before: Obj): Promise<string> {
     }
     throw e
   }
+  // Other change rows that name the old local axes / values / fragments
+  // (agent edits before the delete) follow the new rows, so Undo all can
+  // still undo them; the owner itself is re-pointed by the engine
+  for (const [o, n] of axesMap) repointTarget('axis', String(o), String(n))
+  for (const [o, n] of valuesMap)
+    repointTarget('axis-value', String(o), String(n))
+  for (const [o, n] of fragmentMap)
+    repointTarget('fragment', String(o), String(n))
+  // Quick Generate characters (browser state) still naming the old rows
+  await relinkQuick(kind, oldId, newId, axesMap, valuesMap)
   return String(newId)
 }
 

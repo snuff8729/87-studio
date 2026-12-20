@@ -40,6 +40,8 @@ const fx = vi.hoisted(() => ({
   applied: [] as Array<{ name: string; args: unknown }>,
   irreversible: false,
   summary: '',
+  /** preview grades the call as a cost */
+  cost: false,
 }))
 
 vi.mock('../tools/write-tools', () => {
@@ -62,6 +64,7 @@ vi.mock('../tools/write-tools', () => {
       ui: { type: 'text', text: `preview ${name}` },
       irreversible: fx.irreversible,
       ...(fx.irreversible && { irreversibleReason: 'gone for good' }),
+      ...(fx.cost && { grade: 'cost' }),
     }),
     apply: async (args: unknown) => {
       fx.applied.push({ name, args })
@@ -456,6 +459,23 @@ function toolMsg(req: Array<ChatMessage>, callId: string): string {
 }
 
 describe('runner approvals', () => {
+  it('a write call graded as a cost by its preview asks in confirm-risky', async () => {
+    fx.cost = true
+    try {
+      const s = session('confirm-risky')
+      rounds = [calls(['c1', 'fake_update']), text('after')]
+      await send(s.id, 're-encode it')
+      const [t1] = tools(s.id)
+      expect(t1.status).toBe('awaiting')
+      expect(t1.payload).toMatchObject({ grade: 'cost' })
+      expect(fx.applied).toEqual([])
+      expect(runner.rejectToolCall(s.id, t1.id)).toBe(true)
+      await runner.whenIdle(s.id)
+    } finally {
+      fx.cost = false
+    }
+  })
+
   it('suspends on a delete in confirm-risky, applies once on approve and continues', async () => {
     const s = session('confirm-risky')
     rounds = [calls(['c1', 'fake_delete']), text('after delete')]

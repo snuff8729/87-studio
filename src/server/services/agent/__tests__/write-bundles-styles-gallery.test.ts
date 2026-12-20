@@ -83,6 +83,51 @@ function makeImage() {
 
 beforeEach(() => __resetClientChannelForTests())
 
+describe('thumbnails', () => {
+  it('bundle / style / library thumbnails accept only images linked to them', async () => {
+    const img = makeImage()
+    const other = makeImage()
+    const b = await h.apply('create_bundle', { name: uniq('tb'), content: 'x' })
+    const bid = b.llm.bundleId as number
+    db.insert(schema.imageBundles)
+      .values({ imageId: img.id, bundleId: bid })
+      .run()
+    await expect(
+      h.preview('update_bundle', { id: bid, thumbnailImageId: other.id }),
+    ).rejects.toThrow(/image id/)
+    await h.apply('update_bundle', { id: bid, thumbnailImageId: img.id })
+    expect(bundle(bid)?.thumbnailImageId).toBe(img.id)
+
+    const s = await h.apply('create_style', { name: uniq('ts'), engine: 'nai' })
+    const sid = s.llm.styleId as number
+    db.insert(schema.imageStyles)
+      .values({ imageId: img.id, styleId: sid })
+      .run()
+    await expect(
+      h.preview('update_style', { id: sid, thumbnailImageId: other.id }),
+    ).rejects.toThrow(/image id/)
+    await h.apply('update_style', { id: sid, thumbnailImageId: img.id })
+    expect(style(sid)?.thumbnailImageId).toBe(img.id)
+
+    const c = await h.apply('create_library_character', { name: uniq('tc') })
+    const cid = c.llm.libraryCharacterId as number
+    db.insert(schema.imageLibraryLinks)
+      .values({ imageId: img.id, kind: 'character', refId: cid })
+      .run()
+    await expect(
+      h.preview('update_library_character', {
+        id: cid,
+        thumbnailImageId: other.id,
+      }),
+    ).rejects.toThrow(/image id/)
+    const u = await h.apply('update_library_character', {
+      id: cid,
+      thumbnailImageId: img.id,
+    })
+    expect(u.llm.ok).toBe(true)
+  })
+})
+
 describe('bundles', () => {
   it('create → undo; duplicate name → ToolError; in use blocks undo', async () => {
     const name = uniq('hair')

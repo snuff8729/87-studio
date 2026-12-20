@@ -145,6 +145,17 @@ describe('pack tools', () => {
     ).rejects.toThrow(/already exists/)
   })
 
+  it('create_pack undo still removes it after the user reorders packs', async () => {
+    const a = await h.apply('create_pack', { projectId, name: 'Extra' })
+    await packWrites.reorderProjectScenePack({
+      projectId,
+      id: a.llm.packId as number,
+      direction: 'up',
+    })
+    expect(await h.undoAll(a.rows)).toMatchObject([{ result: 'undone' }])
+    expect(packs().map((p) => p.name)).toEqual(['Emotions', 'Poses'])
+  })
+
   it('update_pack renames + moves; undo restores; a later user rename blocks', async () => {
     const a = await h.apply('update_pack', {
       packId: packB,
@@ -280,6 +291,26 @@ describe('style duplicate', () => {
 })
 
 describe('reference tools', () => {
+  it('update_reference: a vibe re-encode (informationExtracted) is graded as a cost', async () => {
+    const a = await h.apply('add_reference', {
+      projectId,
+      type: 'vibe',
+      imageId: img1,
+    })
+    const id = a.llm.referenceId as number
+    const re = await h.preview('update_reference', {
+      referenceId: id,
+      informationExtracted: 0.5,
+    })
+    expect(re.grade).toBe('cost')
+    const plain = await h.preview('update_reference', {
+      referenceId: id,
+      strength: 0.2,
+    })
+    expect(plain.grade).toBeUndefined()
+    await h.undoAll(a.rows)
+  })
+
   it('add / update / reorder / delete references with undo', async () => {
     const pv = await h.preview('add_reference', {
       projectId,
@@ -435,6 +466,23 @@ describe('bookmark tools', () => {
     expect(bookmarkWrites.bookmarkImagesOf(nb.id).length).toBe(3)
     expect(bookmarkWrites.bookmarkTagNames(nb.id)).toEqual(['face'])
     expect(nb.thumbnailImageId).not.toBeNull()
+  })
+
+  it('Undo all after create → add images → delete leaves nothing behind', async () => {
+    const name = uniq('wink')
+    const c = await h.apply('create_bookmark', { name })
+    const id = c.llm.bookmarkId as number
+    const a = await h.apply('add_bookmark_images', { id, imageIds: [img1] })
+    const d = await h.apply('delete_bookmark', { id })
+    const out = await h.undoAll([...c.rows, ...a.rows, ...d.rows])
+    expect(out.map((o) => o.result)).toEqual(['undone', 'undone', 'undone'])
+    expect(
+      db
+        .select()
+        .from(schema.tagBookmarks)
+        .where(eq(schema.tagBookmarks.name, name))
+        .get(),
+    ).toBeUndefined()
   })
 })
 

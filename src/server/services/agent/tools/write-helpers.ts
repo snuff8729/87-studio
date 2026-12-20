@@ -305,6 +305,18 @@ export function changeLabel(target: string, fields: Array<string>): string {
 
 // ─── values / diffs ─────────────────────────────────────────────────────────
 
+/**
+ * A create record without the position (`index`): sibling reorders / deletes
+ * shift it, which must not make the created row "changed since".
+ */
+export function withoutIndex(
+  snap: Record<string, Json> | null,
+): Record<string, Json> | null {
+  if (!snap) return null
+  const { index: _index, ...rest } = snap
+  return rest
+}
+
 export function toJson(v: unknown): Json {
   if (v === undefined) return null
   return JSON.parse(JSON.stringify(v)) as Json
@@ -430,6 +442,8 @@ export interface WritePlan {
   note?: string
   irreversible?: boolean
   irreversibleReason?: string
+  /** This call's grade when it differs from the tool's (asks like that grade) */
+  grade?: 'write' | 'delete' | 'cost'
   /** Run the change (existing write logic) and describe what happened */
   run: () => Promise<{
     llm: unknown
@@ -463,6 +477,7 @@ export function defineWriteTool(def: {
         ...(p.irreversibleReason && {
           irreversibleReason: p.irreversibleReason,
         }),
+        ...(p.grade && p.grade !== def.grade && { grade: p.grade }),
       }
     },
     async apply(args, ctx): Promise<WriteResult> {

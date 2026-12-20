@@ -58,6 +58,7 @@ import {
   toJson,
   tr,
   unknownRef,
+  withoutIndex,
   writeError,
 } from './write-helpers'
 import { ToolError } from './types'
@@ -183,7 +184,7 @@ const createPack = defineWriteTool({
               targetLabel: target,
               op: 'create' as const,
               before: null,
-              after: packSnapshot(row.id),
+              after: withoutIndex(packSnapshot(row.id)),
               undoable: true,
             },
           ],
@@ -609,7 +610,7 @@ const OWNER_PROP = {
 const addReference = defineWriteTool({
   name: 'add_reference',
   description:
-    'Add a gallery image as a reference image of a project (or of Quick Generate when projectId is omitted). type "vibe" (Vibe Transfer: style / mood; max 16) or "precise" (Precise Reference: character / style, V4.5 only). The image file is copied. COST: a vibe reference is encoded by NovelAI on the next generation, which spends Anlas — so this always asks the user first.',
+    'Add a gallery image as a reference image of a project (or of Quick Generate when projectId is omitted). type "vibe" (Vibe Transfer: style / mood; max 16) or "precise" (Precise Reference: character / style, V4.5 only). The image file is copied. COST: a vibe reference is encoded by NovelAI on the next generation, which spends Anlas (graded as a cost: it asks first unless the session is in auto mode).',
   parameters: schema(
     {
       projectId: OWNER_PROP,
@@ -712,7 +713,7 @@ function unit(o: Obj, key: string): number | undefined {
 const updateReference = defineWriteTool({
   name: 'update_reference',
   description:
-    'Change a reference image: strength (0–1), informationExtracted (vibe, 0–1; changing it means a new encoding on the next generation = Anlas), fidelity (precise, 0–1), referenceMode (precise: "character", "style" or "character&style") and/or enabled (on / off).',
+    'Change a reference image: strength (0–1), informationExtracted (vibe, 0–1; changing it means a new encoding on the next generation = Anlas, so such a call is graded as a cost), fidelity (precise, 0–1), referenceMode (precise: "character", "style" or "character&style") and/or enabled (on / off).',
   parameters: schema(
     {
       referenceId: S.int('Reference id (list_references)'),
@@ -763,6 +764,14 @@ const updateReference = defineWriteTool({
       referenceSnapshot(r.id) ?? {},
       next,
     )
+    // A vibe needs a new NovelAI encoding (Anlas) on the next generation when
+    // its informationExtracted changes, or when an unencoded one is turned on
+    const reencodes =
+      r.type === 'vibe' &&
+      (u.keys.includes('informationExtracted') ||
+        (u.keys.includes('enabled') &&
+          u.after.enabled === true &&
+          !r.encodedVibePath))
     return Promise.resolve({
       display: {
         verb: 'update' as const,
@@ -771,7 +780,16 @@ const updateReference = defineWriteTool({
         href: refHref(r.projectId),
       },
       entries: diffEntries(l, u.before, u.after),
-      note: u.keys.length ? undefined : noChange(l),
+      note: u.keys.length
+        ? reencodes
+          ? tr(
+              l,
+              'The next generation encodes this vibe again (spends Anlas).',
+              '다음 생성 때 이 바이브를 다시 인코딩해요 (Anlas 사용).',
+            )
+          : undefined
+        : noChange(l),
+      ...(reencodes && { grade: 'cost' as const }),
       run: async () => {
         if (u.keys.length) {
           await referenceWrites.updateReference({

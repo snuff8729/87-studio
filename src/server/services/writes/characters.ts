@@ -52,24 +52,33 @@ export async function createCharacter(data: {
   return result
 }
 
-export async function updateCharacter(data: {
-  id: number
-  name?: string
-  charPrompt?: string
-  charNegative?: string
-  /** Link / unlink a library character (null = unlink) */
-  libraryCharacterId?: number | null
-  /** Default outfit: ordered outfit item ids */
-  outfitItemIds?: Array<OutfitEntry>
-  /** Slot defaults for local axes: { [axisId]: valueId } */
-  axisValues?: Record<string, number>
-  /** PositionSpec (null/ai = AI decides) */
-  position?: PositionSpec | null
-  /** Scene appearance default (all scenes / only selected scenes) */
-  appearance?: Appearance
-  /** Character LoRAs (used only while not linked to a library character) */
-  loras?: Array<LoraEntry>
-}) {
+export async function updateCharacter(
+  data: {
+    id: number
+    name?: string
+    charPrompt?: string
+    charNegative?: string
+    /** Link / unlink a library character (null = unlink) */
+    libraryCharacterId?: number | null
+    /** Default outfit: ordered outfit item ids */
+    outfitItemIds?: Array<OutfitEntry>
+    /** Slot defaults for local axes: { [axisId]: valueId } */
+    axisValues?: Record<string, number>
+    /** PositionSpec (null/ai = AI decides) */
+    position?: PositionSpec | null
+    /** Scene appearance default (all scenes / only selected scenes) */
+    appearance?: Appearance
+    /** Character LoRAs (used only while not linked to a library character) */
+    loras?: Array<LoraEntry>
+  },
+  opts?: {
+    /**
+     * Keep per-scene outfit overrides even when the slot ends unlinked with an
+     * empty outfit (agent undo: they may be the user's later edits).
+     */
+    keepOverrideOutfits?: boolean
+  },
+) {
   const { id, outfitItemIds, axisValues, position, loras, ...rest } = data
   db.update(characters)
     .set({
@@ -95,6 +104,7 @@ export async function updateCharacter(data: {
   const row = db.select().from(characters).where(eq(characters.id, id)).get()
   if (
     row &&
+    !opts?.keepOverrideOutfits &&
     row.libraryCharacterId === null &&
     parseOutfitEntries(row.outfitItemIds).length === 0
   ) {

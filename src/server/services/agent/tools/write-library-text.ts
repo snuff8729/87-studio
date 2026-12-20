@@ -3,9 +3,14 @@
  * go through `services/writes/{bundles,styles}`; undo adapters live in
  * `../undo/library-text-adapters.ts`.
  */
-import { asc, ne } from 'drizzle-orm'
+import { asc, desc, eq, ne } from 'drizzle-orm'
 import { db } from '../../../db'
-import { promptBundles, styles } from '../../../db/schema'
+import {
+  imageBundles,
+  imageStyles,
+  promptBundles,
+  styles,
+} from '../../../db/schema'
 import * as bundleWrites from '../../writes/bundles'
 import * as styleWrites from '../../writes/styles'
 import {
@@ -13,7 +18,6 @@ import {
   bundleRow,
   bundleSnapshot,
   bundleTagNames,
-  imageExists,
   styleImageCount,
   styleRow,
   styleSnapshot,
@@ -39,6 +43,7 @@ import {
   strList,
   toJson,
   tr,
+  unknownRef,
   writeError,
 } from './write-helpers'
 import { ToolError } from './types'
@@ -102,16 +107,34 @@ function tagsArg(o: Obj): Array<string> | undefined {
   ].sort()
 }
 
-/** `thumbnailImageId`: an existing gallery image id, null = none / automatic. */
-function thumbArg(o: Obj): number | null | undefined {
+/** `thumbnailImageId`: an image linked to that bundle / style, null = none / automatic. */
+function thumbArg(
+  o: Obj,
+  link: { kind: 'bundle' | 'style'; id: number },
+): number | null | undefined {
   if (o.thumbnailImageId === undefined) return undefined
   if (o.thumbnailImageId === null) return null
   const id = Number(o.thumbnailImageId)
-  if (!Number.isInteger(id) || !imageExists(id))
-    throw new ToolError(
-      `Unknown gallery image id ${JSON.stringify(o.thumbnailImageId)} (use view_images or query to find one)`,
-    )
-  return id
+  const linked =
+    link.kind === 'bundle'
+      ? db
+          .select({ id: imageBundles.imageId })
+          .from(imageBundles)
+          .where(eq(imageBundles.bundleId, link.id))
+          .orderBy(desc(imageBundles.imageId))
+          .all()
+      : db
+          .select({ id: imageStyles.imageId })
+          .from(imageStyles)
+          .where(eq(imageStyles.styleId, link.id))
+          .orderBy(desc(imageStyles.imageId))
+          .all()
+  if (Number.isInteger(id) && linked.some((r) => r.id === id)) return id
+  throw unknownRef(
+    `image id (an image generated with this ${link.kind})`,
+    o.thumbnailImageId,
+    linked.slice(0, 11).map((r) => ({ id: r.id, name: `image #${r.id}` })),
+  )
 }
 
 function modeArg(v: unknown): WildcardMode | undefined {
@@ -207,7 +230,7 @@ const createBundle = defineWriteTool({
 const updateBundle = defineWriteTool({
   name: 'update_bundle',
   description:
-    'Change a prompt bundle (find it by "id" or "name"): newName, description, content (REPLACES the text), kind ("text" ↔ "wildcard": a wildcard picks one line per image), wildcardMode, tags (REPLACES the tag list), thumbnailImageId (a gallery image id; null = none). Renaming does not update `@{bundle:…}` references in prompts.',
+    'Change a prompt bundle (find it by "id" or "name"): newName, description, content (REPLACES the text), kind ("text" ↔ "wildcard": a wildcard picks one line per image), wildcardMode, tags (REPLACES the tag list), thumbnailImageId (an image generated with this bundle; null = none). Renaming does not update `@{bundle:…}` references in prompts.',
   parameters: schema({
     id: S.int('Bundle id'),
     name: S.str('Bundle name (to find it)'),
@@ -219,7 +242,8 @@ const updateBundle = defineWriteTool({
     tags: S.strs('Full new tag list'),
     thumbnailImageId: {
       type: ['integer', 'null'],
-      description: 'Gallery image id shown as the thumbnail; null = none',
+      description:
+        'Id of an image generated with this bundle, shown as the thumbnail; null = none',
     },
   }),
   grade: 'write',
@@ -247,7 +271,7 @@ const updateBundle = defineWriteTool({
     }
     const tags = tagsArg(o)
     if (tags) next.tags = tags
-    const thumb = thumbArg(o)
+    const thumb = thumbArg(o, { kind: 'bundle', id: b.id })
     if (thumb !== undefined) next.thumbnailImageId = thumb
     if (Object.keys(next).length === 0)
       throw new ToolError(
@@ -621,7 +645,7 @@ const updateStyle = defineWriteTool({
     thumbnailImageId: {
       type: ['integer', 'null'],
       description:
-        'Gallery image id shown as the thumbnail; null = automatic (uploaded preview / icon)',
+        'Id of an image generated with this style, shown as the thumbnail; null = automatic (uploaded preview / icon)',
     },
   }),
   grade: 'write',
@@ -667,7 +691,7 @@ const updateStyle = defineWriteTool({
         )
       next.loras = toJson(loras)
     }
-    const thumb = thumbArg(o)
+    const thumb = thumbArg(o, { kind: 'style', id: s.id })
     if (thumb !== undefined) next.thumbnailImageId = thumb
     if (Object.keys(next).length === 0) throw new ToolError('Nothing to change')
     const cur = styleSnapshot(s.id) ?? {}

@@ -144,7 +144,9 @@ async function restoreCharacter(id: number, b: Obj): Promise<void> {
   if ('charNegative' in b) upd.charNegative = String(b.charNegative ?? '')
   if ('appearance' in b) upd.appearance = b.appearance as Appearance
   if ('position' in b) upd.position = parsePositionSpec(b.position)
-  await characterWrites.updateCharacter(upd)
+  // Never clear scene outfits on undo: they may be edits made after the agent
+  // change (an outfit clear the agent caused is its own recorded row)
+  await characterWrites.updateCharacter(upd, { keepOverrideOutfits: true })
 }
 
 type OverrideRow = typeof characterSceneOverrides.$inferSelect

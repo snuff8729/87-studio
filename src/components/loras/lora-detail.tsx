@@ -176,7 +176,20 @@ export function LoraDetail({ name }: { name: string }) {
       pendingRef.current = {}
       try {
         await updateLora({ data: { name, ...p } })
+        // The saved fields are now the server values: a later server change
+        // (e.g. an agent edit) to them is adopted, not kept back as "edited"
+        adoptedRef.current = {
+          ...adoptedRef.current,
+          ...(p.triggers !== undefined && {
+            triggers: JSON.stringify(p.triggers),
+          }),
+          ...(p.defaultStrength !== undefined && {
+            strength: p.defaultStrength,
+          }),
+          ...(p.memo !== undefined && { memo: p.memo }),
+        }
         void qc.invalidateQueries({ queryKey: LORAS_KEY })
+        void qc.invalidateQueries({ queryKey: ['lora', name] })
       } catch {
         toast.error(t('loras.detail.saveFailed'))
       }
