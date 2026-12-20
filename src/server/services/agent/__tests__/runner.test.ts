@@ -52,7 +52,6 @@ let completions: Array<string> = []
 
 function fakeLlm() {
   runner.__setLlmForTests({
-    // eslint-disable-next-line @typescript-eslint/require-await
     streamChat: async function* ({ messages, signal }) {
       requests.push(messages)
       const r = rounds.shift() ?? [{ type: 'text', delta: 'default' }]
