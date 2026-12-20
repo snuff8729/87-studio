@@ -166,6 +166,10 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
   // server changed while the user was typing there (not saved until [Load] /
   // keep mine)
   const lastServerRef = useRef<Record<string, string>>({})
+  // Cells saved here whose refetch may still show the pre-save value
+  const echoesRef = useRef<Map<string, { before: string; saved: string }>>(
+    new Map(),
+  )
   const [heldCells, setHeldCells] = useState<ReadonlySet<string>>(new Set())
   const heldRef = useRef(heldCells)
   heldRef.current = heldCells
@@ -208,8 +212,24 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
     for (const [ck, v] of Object.entries(inputs.localValues)) {
       if (heldRef.current.has(ck)) continue
       toSave[ck] = v
-      // its echo is not an outside change
-      lastServerRef.current[ck] = v
+    }
+    // After a save landed: the baseline moves to the saved values, and a
+    // refetch still showing the old value is not an outside change
+    const landed = (prefix: string) => {
+      for (const [ck, v] of Object.entries(toSave)) {
+        if (!ck.startsWith(prefix)) continue
+        // the echo already arrived and the overlay is gone: nothing to track
+        if (!(ck in saveInputsRef.current.localValues)) continue
+        const parts = ck.split(':')
+        const before =
+          lastServerRef.current[ck] ??
+          (parts[0] === 'g'
+            ? inputs.scenePlaceholders[parts[1]]
+            : inputs.characterOverrides[Number(parts[1])]?.[parts[2]]) ??
+          ''
+        if (before !== v) echoesRef.current.set(ck, { before, saved: v })
+        lastServerRef.current[ck] = v
+      }
     }
     const plan = planPlaceholderSaves(
       toSave,
@@ -221,7 +241,10 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
       saves.push(
         inputs
           .onSaveGeneral(plan.general)
-          .then(() => inputs.onPlaceholdersChange?.())
+          .then(() => {
+            landed('g:')
+            return inputs.onPlaceholdersChange?.()
+          })
           .catch(() => {
             toast.error(inputs.t('placeholder.failedToSave'))
           }),
@@ -231,7 +254,10 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
       saves.push(
         inputs
           .onSaveCharOverride(charId, json)
-          .then(() => inputs.onPlaceholdersChange?.())
+          .then(() => {
+            landed(`c:${charId}:`)
+            return inputs.onPlaceholdersChange?.()
+          })
           .catch(() => {
             toast.error(inputs.t('placeholder.failedToSaveOverride'))
           }),
@@ -259,6 +285,7 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
   useEffect(() => {
     setLocalValues({})
     lastServerRef.current = {}
+    echoesRef.current = new Map()
     setHeldCells(new Set())
     pinnedCellRef.current = null
     return () => {
@@ -282,6 +309,15 @@ export const PlaceholderEditor = memo(function PlaceholderEditor({
     const held = new Set(heldRef.current)
     for (const [ck, v] of Object.entries(prev)) {
       const server = serverValueOf(ck)
+      const echo = echoesRef.current.get(ck)
+      if (echo) {
+        if (server === echo.before) {
+          // a refetch from before our save landed: not an outside change
+          next[ck] = v
+          continue
+        }
+        echoesRef.current.delete(ck)
+      }
       const r = syncDraft({
         server,
         lastServer: lastServerRef.current[ck] ?? server,

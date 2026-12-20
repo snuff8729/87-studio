@@ -39,6 +39,7 @@ vi.mock('../tools/read-tools', () => ({
 const fx = vi.hoisted(() => ({
   applied: [] as Array<{ name: string; args: unknown }>,
   irreversible: false,
+  summary: '',
 }))
 
 vi.mock('../tools/write-tools', () => {
@@ -56,7 +57,7 @@ vi.mock('../tools/write-tools', () => {
       display: {
         verb: grade === 'delete' ? 'delete' : 'update',
         target: name,
-        summary: '',
+        summary: fx.summary,
       },
       ui: { type: 'text', text: `preview ${name}` },
       irreversible: fx.irreversible,
@@ -142,6 +143,7 @@ beforeEach(() => {
   completions = []
   fx.applied = []
   fx.irreversible = false
+  fx.summary = ''
   fakeLlm()
 })
 
@@ -564,6 +566,65 @@ describe('runner approvals', () => {
     expect(fx.applied).toEqual([])
   })
 
+  it('a message queued during a run that then suspends answers the card (reason, queue order kept)', async () => {
+    const s = session('confirm-risky')
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    rounds = [
+      async function* () {
+        await gate
+        yield {
+          type: 'tool_calls',
+          calls: [{ id: 'c1', name: 'fake_delete', argsRaw: '{}' }],
+        }
+        yield { type: 'done', finishReason: 'tool_calls' }
+      },
+      text('kept it'),
+      text('second handled'),
+    ]
+    await runner.sendMessage(s.id, { text: 'delete it', attachments: [] })
+    await vi.waitFor(() => expect(runner.isRunning(s.id)).toBe(true))
+    await runner.sendMessage(s.id, {
+      text: 'actually keep it',
+      attachments: [],
+    })
+    await runner.sendMessage(s.id, { text: 'then this', attachments: [] })
+    release()
+    await runner.whenIdle(s.id)
+    expect(fx.applied).toEqual([])
+    const t1 = tools(s.id)[0]
+    expect(t1.status).toBe('canceled')
+    expect(t1.payload).toMatchObject({
+      rejected: { reason: 'actually keep it' },
+    })
+    expect(toolMsg(requests[1], 'c1')).toContain('Reason: actually keep it')
+    const users = store
+      .listItems(s.id)
+      .filter((i) => i.kind === 'user')
+      .map((u) => (u.payload as { text: string }).text)
+    expect(users).toEqual(['delete it', 'actually keep it', 'then this'])
+    expect(store.getSession(s.id)?.queued).toEqual([])
+  })
+
+  it('a message sent while suspended goes after messages already queued', async () => {
+    const s = session('confirm-risky')
+    rounds = [calls(['c1', 'fake_delete']), text('a'), text('b')]
+    await send(s.id, 'delete it')
+    // e.g. queued earlier and still waiting
+    store.updateSession(s.id, {
+      queued: [{ id: 'q1', text: 'older', attachments: [] }],
+    })
+    await send(s.id, 'newer')
+    const users = store
+      .listItems(s.id)
+      .filter((i) => i.kind === 'user')
+      .map((u) => (u.payload as { text: string }).text)
+    expect(users).toEqual(['delete it', 'older', 'newer'])
+    expect(tools(s.id)[0].payload).toMatchObject({
+      rejected: { reason: 'older' },
+    })
+  })
+
   it('a restart keeps the card; approve afterwards works', async () => {
     const s = session('confirm-risky')
     rounds = [calls(['c1', 'fake_delete']), text('resumed')]
@@ -606,6 +667,54 @@ describe('runner approvals', () => {
     await send(s.id, 'go')
     expect(tools(s.id)[0].status).toBe('awaiting')
     expect(store.getSession(s.id)?.status).toBe('needs-input')
+  })
+
+  it('approve re-checks the preview: a change that became irreversible shows the card again', async () => {
+    const s = session('confirm-risky')
+    rounds = [calls(['c1', 'fake_delete'], ['c2', 'fake_update']), text('done')]
+    await send(s.id, 'delete it')
+    const [t1] = tools(s.id)
+    // Meanwhile the scene got images
+    fx.irreversible = true
+    expect(runner.approveToolCall(s.id, t1.id)).toBe(true)
+    await runner.whenIdle(s.id)
+    expect(fx.applied).toEqual([])
+    const again = tools(s.id)[0]
+    expect(again.status).toBe('awaiting')
+    expect(again.payload).toMatchObject({
+      approval: { refreshed: 1, preview: { irreversible: true } },
+    })
+    expect(tools(s.id)[1].status).toBe('waiting')
+    expect(store.getSession(s.id)?.status).toBe('needs-input')
+    // Approving the card as now shown applies it
+    expect(runner.approveToolCall(s.id, again.id)).toBe(true)
+    await runner.whenIdle(s.id)
+    // (the fake makes every call irreversible now, so the next one asks too)
+    expect(tools(s.id)[1].status).toBe('awaiting')
+    runner.approveToolCall(s.id, tools(s.id)[1].id)
+    await runner.whenIdle(s.id)
+    expect(fx.applied.map((a) => a.name)).toEqual([
+      'fake_delete',
+      'fake_update',
+    ])
+  })
+
+  it('approve re-checks the preview: a changed target / diff shows the card again', async () => {
+    const s = session('confirm-all')
+    rounds = [calls(['c1', 'fake_update']), text('done')]
+    await send(s.id, 'edit')
+    fx.summary = 'now different'
+    runner.approveToolCall(s.id, tools(s.id)[0].id)
+    await runner.whenIdle(s.id)
+    expect(fx.applied).toEqual([])
+    expect(tools(s.id)[0]).toMatchObject({
+      status: 'awaiting',
+      payload: { display: { summary: 'now different' } },
+    })
+    // Unchanged since → applies
+    runner.approveToolCall(s.id, tools(s.id)[0].id)
+    await runner.whenIdle(s.id)
+    expect(fx.applied).toHaveLength(1)
   })
 
   it('confirm-all asks for writes; auto does not', async () => {
@@ -694,6 +803,54 @@ describe('runner plan mode', () => {
     })
     expect(toolMsg(requests[1], 'p1')).toContain('too much')
     expect(store.getSession(s.id)?.mode).toBe('plan')
+  })
+
+  it('a restart ends an approved plan (partial); a later turn cannot write with it', async () => {
+    const s = session('plan')
+    rounds = [
+      calls([
+        'p1',
+        'propose_plan',
+        {
+          summary: 's',
+          steps: [{ kind: 'project', target: 'P', description: 'd' }],
+        },
+      ]),
+      // the plan run "crashes" mid-way: simulated by leaving it approved
+      calls(['c1', 'fake_update']),
+      text('ok'),
+    ]
+    await send(s.id, 'plan')
+    runner.approveToolCall(s.id, tools(s.id)[0].id)
+    await runner.whenIdle(s.id)
+    // Put the plan back to approved as a crash would have left it
+    const plan = tools(s.id)[0]
+    store.updateItem(plan.id, {
+      payload: {
+        ...plan.payload,
+        plan: { ...plan.payload.plan!, status: 'approved' },
+      },
+    })
+    store.updateSession(s.id, { status: 'running' })
+    runner.__resetRecoveryForTests()
+    runner.recoverAgentSessions()
+    expect(tools(s.id)[0].payload).toMatchObject({
+      plan: { status: 'partial' },
+    })
+
+    // Even an approved plan of an older turn never unlocks writes
+    store.updateItem(plan.id, {
+      payload: {
+        ...plan.payload,
+        plan: { ...plan.payload.plan!, status: 'approved' },
+      },
+    })
+    fx.applied = []
+    rounds = [calls(['c9', 'fake_update']), text('no')]
+    await send(s.id, 'now write again')
+    expect(toolLists.at(-2)).not.toContain('fake_update')
+    expect(tools(s.id).at(-1)?.status).toBe('error')
+    expect(fx.applied).toEqual([])
   })
 
   it('propose_plan is refused outside plan mode', async () => {

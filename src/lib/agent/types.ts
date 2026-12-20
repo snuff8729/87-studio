@@ -249,7 +249,11 @@ export interface ToolPayload {
   /** Write tools: how the row looks (from the preview) */
   display?: WriteDisplay
   /** Status `awaiting`: the approval card (kept afterwards for the row) */
-  approval?: { preview: WritePreview }
+  approval?: {
+    preview: WritePreview
+    /** Times the card was re-shown because the change looked different at approve time */
+    refreshed?: number
+  }
   /** `propose_plan`: the plan card */
   plan?: PlanPayload
   /** `agent_changes` ids recorded by this call */

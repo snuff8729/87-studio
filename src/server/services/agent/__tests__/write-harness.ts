@@ -7,6 +7,7 @@
 import { recordChanges } from '../changes'
 import {
   __resetClientChannelForTests,
+  claimClientAction,
   completeClientAction,
   connectTab,
   noteTabActive,
@@ -89,6 +90,7 @@ export function fakeTab(init?: Partial<QuickState>) {
     const action = evt.action
     tab.actions.push(action)
     queueMicrotask(() => {
+      if (!claimClientAction(evt.actionId, 'tab-test-0001')) return
       try {
         if (isQuickAction(action)) {
           const r = applyQuickAction(
@@ -99,6 +101,7 @@ export function fakeTab(init?: Partial<QuickState>) {
           tab.quick = r.state
           completeClientAction({
             actionId: evt.actionId,
+            tabId: 'tab-test-0001',
             ok: true,
             before: r.before,
             after: r.after,
@@ -110,6 +113,7 @@ export function fakeTab(init?: Partial<QuickState>) {
           tab.reserve.set(pid, r.value)
           completeClientAction({
             actionId: evt.actionId,
+            tabId: 'tab-test-0001',
             ok: true,
             before: r.before,
             after: r.after,
@@ -118,6 +122,7 @@ export function fakeTab(init?: Partial<QuickState>) {
       } catch (e) {
         completeClientAction({
           actionId: evt.actionId,
+          tabId: 'tab-test-0001',
           ok: false,
           error: e instanceof Error ? e.message : String(e),
         })

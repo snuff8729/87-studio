@@ -1982,6 +1982,7 @@ const ko: DeepStringify<typeof en> = {
       planTitle: '계획',
       planSteps: '{{n}}개 변경 예정',
       region: '확인을 기다리는 작업',
+      refreshed: '처음 보여 준 뒤 내용이 바뀌었어요 — 다시 확인해 주세요',
     },
     plan: {
       status: {
@@ -2137,6 +2138,7 @@ const ko: DeepStringify<typeof en> = {
     },
     footer: {
       worked: '작업 시간 {{t}}',
+      waiting: '확인을 기다리는 중',
       copy: '답변 복사',
       copied: '복사됨',
     },

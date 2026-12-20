@@ -14,9 +14,10 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import { Cancel01Icon } from '@hugeicons/core-free-icons'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FocusEvent } from 'react'
+import type { SavedEcho } from '@/lib/agent/sync-draft'
 import { Button } from '@/components/ui/button'
 import { LOCAL_STATE_EVENT } from '@/lib/agent/client-actions'
-import { sameValue, syncFields } from '@/lib/agent/sync-draft'
+import { dropStaleEchoes, sameValue, syncFields } from '@/lib/agent/sync-draft'
 import { useTranslation } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
@@ -145,6 +146,8 @@ export function useServerSync<T extends object>({
 }): ServerSync<T> {
   const lastRef = useRef(server)
   const keyRef = useRef(resetKey)
+  // Fields we saved whose refetch may still show the pre-save value
+  const echoesRef = useRef<Map<string, SavedEcho>>(new Map())
   const [conflicts, setConflicts] = useState<ReadonlySet<string>>(new Set())
   const conflictsRef = useRef(conflicts)
   conflictsRef.current = conflicts
@@ -156,16 +159,20 @@ export function useServerSync<T extends object>({
     if (keyRef.current !== resetKey) {
       keyRef.current = resetKey
       lastRef.current = server
+      echoesRef.current = new Map()
       if (conflictsRef.current.size > 0) setConflicts(new Set())
       return
     }
-    if (sameValue(server, lastRef.current)) return
+    const fresh = dropStaleEchoes(server, lastRef.current, echoesRef.current)
+    echoesRef.current = fresh.echoes
+    const incoming = fresh.server
+    if (sameValue(incoming, lastRef.current)) return
     const { getDraft: get, applyDraft: apply, dropPending: drop } = fns.current
     const f = fns.current.focus
     const draft = get()
     const last = lastRef.current
     const r = syncFields({
-      server,
+      server: incoming,
       lastServer: last,
       draft,
       focused: (k) => f?.isFocused(k) ?? false,
@@ -189,7 +196,7 @@ export function useServerSync<T extends object>({
     for (const k of r.adopted) next.delete(k)
     // a held field whose server value now equals the draft is resolved
     const d = draft as Record<string, unknown>
-    const sv = server as Record<string, unknown>
+    const sv = incoming as Record<string, unknown>
     for (const k of next) if (sameValue(d[k], sv[k])) next.delete(k)
     for (const k of r.conflicts) next.add(k)
     if (
@@ -229,6 +236,13 @@ export function useServerSync<T extends object>({
         remove(field)
       },
       noteSaved: (fields) => {
+        const last = lastRef.current as Record<string, unknown>
+        const echoes = new Map(echoesRef.current)
+        for (const [k, v] of Object.entries(fields)) {
+          if (!sameValue(last[k], v))
+            echoes.set(k, { before: last[k], saved: v })
+        }
+        echoesRef.current = echoes
         lastRef.current = { ...lastRef.current, ...fields }
       },
       lastServer: () => lastRef.current,

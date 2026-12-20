@@ -23,6 +23,7 @@ import {
 } from '../services/agent/store'
 import { setLatestScreen } from '../services/agent/screen-state'
 import {
+  claimClientAction as claimClientActionServer,
   completeClientAction as completeClientActionReply,
   noteTabActive,
 } from '../services/agent/client-channel'
@@ -308,11 +309,32 @@ export const reportScreen = createServerFn({ method: 'POST' })
     return { ok: true }
   })
 
+const TAB_ID_RE = /^[\w-]{8,80}$/
+
+function tabIdOf(v: unknown): string {
+  if (typeof v !== 'string' || !TAB_ID_RE.test(v))
+    throw new AgentInputError('Bad tab id')
+  return v
+}
+
+/** A tab is about to apply a client action: false = not (or no longer) its to apply. */
+export const claimClientAction = createServerFn({ method: 'POST' })
+  .inputValidator((d: { actionId: string; tabId: string }) => {
+    const o = obj(d)
+    const actionId = optStr(o.actionId, 'action id', 80)
+    if (!actionId) throw new AgentInputError('Missing action id')
+    return { actionId, tabId: tabIdOf(o.tabId) }
+  })
+  .handler(async ({ data }) => ({
+    ok: claimClientActionServer(data.actionId, data.tabId),
+  }))
+
 /** A tab's answer to a client action (Quick Generate / reserve values). */
 export const completeClientAction = createServerFn({ method: 'POST' })
   .inputValidator(
     (d: {
       actionId: string
+      tabId: string
       ok: boolean
       before?: JsonValue
       after?: JsonValue
@@ -323,6 +345,7 @@ export const completeClientAction = createServerFn({ method: 'POST' })
       if (!actionId) throw new AgentInputError('Missing action id')
       return {
         actionId,
+        tabId: tabIdOf(o.tabId),
         ok: o.ok === true,
         before: (o.before ?? null) as JsonValue,
         after: (o.after ?? null) as JsonValue,

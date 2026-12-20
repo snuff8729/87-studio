@@ -21,7 +21,7 @@ vi.mock('../../../db', async () => {
 
 const { db } = await import('../../../db')
 const schema = await import('../../../db/schema')
-const { eq } = await import('drizzle-orm')
+const { eq, sql } = await import('drizzle-orm')
 const h = await import('./write-harness')
 const { __resetClientChannelForTests } = await import('../client-channel')
 const sceneWrites = await import('../../writes/project-scenes')
@@ -559,6 +559,145 @@ describe('scene tools', () => {
       .all()
     expect(ov).toHaveLength(1)
     expect(ov[0]).toMatchObject({ characterId: rina, presence: 'on' })
+  })
+})
+
+describe('undo after deletes (review fixes)', () => {
+  const projectChars = () =>
+    db
+      .select()
+      .from(schema.characters)
+      .where(eq(schema.characters.projectId, projectId))
+      .all()
+
+  it('delete_character undo drops a library link / outfit that no longer exist', async () => {
+    const lib = db
+      .insert(schema.libraryCharacters)
+      .values({ name: 'LibRina' })
+      .returning()
+      .get().id
+    const item = db
+      .insert(schema.outfitItems)
+      .values({ name: 'Coat' })
+      .returning()
+      .get().id
+    db.update(schema.characters)
+      .set({
+        libraryCharacterId: lib,
+        outfitItemIds: JSON.stringify([{ id: item }, { id: 99999 }]),
+      })
+      .where(eq(schema.characters.id, rina))
+      .run()
+    const { rows } = await h.apply('delete_character', { characterId: rina })
+    db.delete(schema.libraryCharacters)
+      .where(eq(schema.libraryCharacters.id, lib))
+      .run()
+    expect(await h.undoAll(rows)).toMatchObject([{ result: 'undone' }])
+    const back = projectChars().find((c) => c.name === 'Rina')
+    expect(back?.libraryCharacterId).toBeNull()
+    expect(JSON.parse(back?.outfitItemIds ?? '[]')).toEqual([{ id: item }])
+  })
+
+  it('a failed recreate leaves no row; a retry makes exactly one', async () => {
+    const { rows } = await h.apply('delete_character', { characterId: rina })
+    db.run(
+      sql`CREATE TRIGGER t_fail BEFORE INSERT ON character_scene_overrides BEGIN SELECT RAISE(ABORT, 'boom'); END`,
+    )
+    try {
+      expect(await h.undoAll(rows)).toMatchObject([{ result: 'error' }])
+      expect(projectChars().map((c) => c.name)).toEqual(['Mio'])
+    } finally {
+      db.run(sql`DROP TRIGGER t_fail`)
+    }
+    expect(await h.undoAll(rows)).toMatchObject([{ result: 'undone' }])
+    expect(projectChars().filter((c) => c.name === 'Rina')).toHaveLength(1)
+  })
+
+  it('a failed scene recreate leaves no scene behind', async () => {
+    const { rows } = await h.apply('delete_scene', { sceneIds: [sad] })
+    db.run(
+      sql`CREATE TRIGGER t_fail BEFORE INSERT ON character_scene_overrides BEGIN SELECT RAISE(ABORT, 'boom'); END`,
+    )
+    const named = () =>
+      db
+        .select()
+        .from(schema.projectScenes)
+        .all()
+        .filter((x) => x.name === 'Sad' && x.projectScenePackId === packA)
+    try {
+      expect(await h.undoAll(rows)).toMatchObject([{ result: 'error' }])
+      expect(named()).toHaveLength(0)
+    } finally {
+      db.run(sql`DROP TRIGGER t_fail`)
+    }
+    expect(await h.undoAll(rows)).toMatchObject([{ result: 'undone' }])
+    expect(named()).toHaveLength(1)
+  })
+
+  it('session undo: an override edit before a scene delete is restored on the recreated scene', async () => {
+    const a = await h.apply('update_character_override', {
+      sceneId: sad,
+      characterId: rina,
+      set: { tears: 'tears' },
+    })
+    const b = await h.apply('delete_scene', { sceneIds: [sad] })
+    const out = await h.undoAll([...a.rows, ...b.rows])
+    expect(out.map((o) => o.result)).toEqual(['undone', 'undone'])
+    const back = db
+      .select()
+      .from(schema.projectScenes)
+      .all()
+      .find((x) => x.name === 'Sad' && x.projectScenePackId === packA)
+    const ov = db
+      .select()
+      .from(schema.characterSceneOverrides)
+      .all()
+      .find((o) => o.projectSceneId === back?.id && o.characterId === rina)
+    expect(JSON.parse(ov?.placeholders ?? '{}')).toEqual({ pose: 'crying' })
+  })
+
+  it('session undo: a character edit before its delete is restored on the recreated character', async () => {
+    const a = await h.apply('update_character', {
+      characterId: rina,
+      charPrompt: 'rina v2',
+    })
+    const b = await h.apply('delete_character', { characterId: rina })
+    const out = await h.undoAll([...a.rows, ...b.rows])
+    expect(out.map((o) => o.result)).toEqual(['undone', 'undone'])
+    expect(projectChars().find((c) => c.name === 'Rina')?.charPrompt).toBe(
+      'rina',
+    )
+  })
+
+  it('undoing an agent-created scene keeps values the user entered since', async () => {
+    const one = await h.apply('add_scene', { projectId, name: 'New1' })
+    const id1 = one.llm.sceneId as number
+    // a placeholder key the scene did not have at creation
+    db.update(schema.projectScenes)
+      .set({ placeholders: JSON.stringify({ expression: 'mine' }) })
+      .where(eq(schema.projectScenes.id, id1))
+      .run()
+    expect(await h.undoAll(one.rows)).toMatchObject([{ result: 'skip-in-use' }])
+    expect(scene(id1)).toBeDefined()
+
+    const two = await h.apply('add_scene', { projectId, name: 'New2' })
+    const id2 = two.llm.sceneId as number
+    db.insert(schema.characterSceneOverrides)
+      .values({
+        projectSceneId: id2,
+        characterId: rina,
+        placeholders: JSON.stringify({ pose: 'mine' }),
+      })
+      .run()
+    expect(await h.undoAll(two.rows)).toMatchObject([{ result: 'skip-in-use' }])
+
+    // values it came with (copied) do not block
+    const three = await h.apply('add_scene', {
+      projectId,
+      name: 'New3',
+      copyFromSceneId: sad,
+    })
+    expect(await h.undoAll(three.rows)).toMatchObject([{ result: 'undone' }])
   })
 })
 

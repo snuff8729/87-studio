@@ -17,6 +17,8 @@ export const Route = createFileRoute('/api/agent/client')({
         const url = new URL(request.url)
         const tabId = url.searchParams.get('tab') ?? ''
         if (!TAB_ID.test(tabId)) return new Response('bad tab', { status: 400 })
+        const pageRaw = url.searchParams.get('page')
+        const pageId = pageRaw && TAB_ID.test(pageRaw) ? pageRaw : null
         const encoder = new TextEncoder()
         let cleanup = () => {}
         const stream = new ReadableStream<Uint8Array>({
@@ -31,10 +33,14 @@ export const Route = createFileRoute('/api/agent/client')({
               }
             }
             send(': connected\n\n')
-            const disconnect = connectTab(tabId, (evt) => {
-              const { type, ...data } = evt
-              send(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`)
-            })
+            const disconnect = connectTab(
+              tabId,
+              (evt) => {
+                const { type, ...data } = evt
+                send(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`)
+              },
+              pageId,
+            )
             const heartbeat = setInterval(
               () => send(': ping\n\n'),
               HEARTBEAT_MS,

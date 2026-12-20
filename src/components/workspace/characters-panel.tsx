@@ -11,10 +11,11 @@ import {
 import type { CharacterPatch } from '@/components/characters/characters-editor'
 import type { PositionSpec } from '@/lib/character-positions'
 import type { Appearance } from '@/lib/scene-characters'
+import type { SavedEcho } from '@/lib/agent/sync-draft'
 import { CharactersEditor } from '@/components/characters/characters-editor'
 import { Segmented } from '@/components/common/segmented'
 import { ExternalChangeBar } from '@/components/common/external-change-bar'
-import { sameValue, syncFields } from '@/lib/agent/sync-draft'
+import { dropStaleEchoes, sameValue, syncFields } from '@/lib/agent/sync-draft'
 import { Label } from '@/components/ui/label'
 import { WorkspaceCharacterLoras } from '@/components/loras/character-loras-field'
 import { parseLoras } from '@/lib/loras'
@@ -109,6 +110,10 @@ export function CharactersPanel({
   // the server changed while the user was typing (not saved until [Load] /
   // keep mine)
   const lastServerRef = useRef<Record<number, Draft | undefined>>({})
+  // Fields saved here whose refetch may still show the pre-save value
+  const echoesRef = useRef<Record<number, Map<string, SavedEcho> | undefined>>(
+    {},
+  )
   const focusedRef = useRef(false)
   const typedRef = useRef<Record<number, Set<DraftField> | undefined>>({})
   const [held, setHeld] = useState<
@@ -132,6 +137,7 @@ export function CharactersPanel({
     delete rest[id]
     setDraftsNow(rest)
     delete lastServerRef.current[id]
+    delete echoesRef.current[id]
   }
 
   async function save(id: number, draft: Draft) {
@@ -141,13 +147,11 @@ export function CharactersPanel({
     const holding = heldRef.current[id] ?? []
     const changed = (k: DraftField) =>
       !holding.includes(k) && (!last || !sameValue(draft[k], last[k]))
-    if (last) {
-      lastServerRef.current[id] = {
-        name: changed('name') && draft.name.trim() ? draft.name : last.name,
-        prompt: changed('prompt') ? draft.prompt : last.prompt,
-        negative: changed('negative') ? draft.negative : last.negative,
-        position: changed('position') ? draft.position : last.position,
-      }
+    const writes: Partial<Draft> = {
+      ...(changed('name') && draft.name.trim() ? { name: draft.name } : {}),
+      ...(changed('prompt') && { prompt: draft.prompt }),
+      ...(changed('negative') && { negative: draft.negative }),
+      ...(changed('position') && { position: draft.position }),
     }
     try {
       await updateCharacter({
@@ -160,6 +164,18 @@ export function CharactersPanel({
           ...(changed('position') && { position: draft.position }),
         },
       })
+      // The baseline moves only now that the save landed; a refetch from
+      // before it (old values) is not an outside change
+      const cur = lastServerRef.current[id]
+      if (cur) {
+        const echoes = new Map(echoesRef.current[id] ?? [])
+        for (const [k, v] of Object.entries(writes)) {
+          const before = cur[k as DraftField]
+          if (!sameValue(before, v)) echoes.set(k, { before, saved: v })
+        }
+        echoesRef.current[id] = echoes
+        lastServerRef.current[id] = { ...cur, ...writes }
+      }
       await router.invalidate()
       // Keep the draft when it changed again while this save was running,
       // or while the name is blank (restored on blur instead)
@@ -204,7 +220,13 @@ export function CharactersPanel({
       const draft = draftsRef.current[c.id]
       const last = lastServerRef.current[c.id]
       if (!draft || !last) continue
-      const server = serverDraft(c)
+      const fresh = dropStaleEchoes(
+        serverDraft(c),
+        last,
+        echoesRef.current[c.id] ?? new Map(),
+      )
+      echoesRef.current[c.id] = fresh.echoes
+      const server = fresh.server
       if (sameValue(server, last)) continue
       const typed = typedRef.current[c.id]
       const r = syncFields<Draft>({

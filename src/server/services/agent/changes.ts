@@ -3,7 +3,7 @@
  * holds a normalized before/after snapshot of only the recorded fields; undo
  * (`undo/engine.ts`) compares the target's current snapshot with `after`.
  */
-import { and, asc, eq, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { agentChanges } from '../../db/schema'
 import { nowText } from './store'
@@ -14,6 +14,7 @@ import type {
   TargetType,
   WriteVerb,
 } from '@/lib/agent/types'
+import { DEPENDENT_TARGETS, repointRow } from '@/lib/agent/undo'
 
 export type ChangeRow = AgentChange
 
@@ -125,17 +126,43 @@ export function markUndone(id: number): void {
 
 /**
  * A deleted target was recreated with a new id: re-point every row of that
- * target (any session) so later undos still find it.
+ * target (any session) so later undos still find it — and the rows that
+ * refer to it (overrides `<scene>:<character>`, reserve targets / counts
+ * keyed by scene id, style ids inside project / scene / Quick snapshots), so
+ * earlier edits are not skipped as "changed since".
  */
 export function repointTarget(
   type: TargetType,
   oldId: string,
   newId: string,
 ): void {
-  db.update(agentChanges)
-    .set({ targetId: newId })
-    .where(
-      and(eq(agentChanges.targetType, type), eq(agentChanges.targetId, oldId)),
-    )
-    .run()
+  const deps = DEPENDENT_TARGETS[type] ?? []
+  db.transaction((tx) => {
+    const rows = tx
+      .select()
+      .from(agentChanges)
+      .where(
+        or(
+          and(
+            eq(agentChanges.targetType, type),
+            eq(agentChanges.targetId, oldId),
+          ),
+          deps.length > 0 ? inArray(agentChanges.targetType, deps) : sql`0`,
+        ),
+      )
+      .all()
+    for (const r of rows) {
+      const c = toChange(r)
+      const next = repointRow(c, type, oldId, newId)
+      if (!next) continue
+      tx.update(agentChanges)
+        .set({
+          targetId: next.targetId,
+          before: json(next.before),
+          after: json(next.after),
+        })
+        .where(eq(agentChanges.id, r.id))
+        .run()
+    }
+  })
 }

@@ -1,6 +1,7 @@
 /**
  * Fixed-height (24px) turn footer so rows above never jump (spec §4.3):
- * running = dots + elapsed m:ss; done = "Worked for …" (hover = time) + copy.
+ * running = dots + elapsed m:ss; suspended on a card = "Waiting for you";
+ * done = "Worked for …" (hover = time) + copy.
  */
 import { useEffect, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -10,11 +11,14 @@ import { useTranslation } from '@/lib/i18n'
 
 export function TurnFooter({
   running,
+  waiting,
   startMs,
   endMs,
   copyText,
 }: {
   running: boolean
+  /** The turn is suspended on an approval / plan card */
+  waiting?: boolean
   startMs: number
   endMs: number
   copyText: string
@@ -46,6 +50,8 @@ export function TurnFooter({
         )}
       </>
     )
+  } else if (waiting) {
+    body = <span data-agent-waiting>{t('agent.footer.waiting')}</span>
   } else if (valid && Number.isFinite(endMs)) {
     const d = durationParts(endMs - startMs)
     const dur =
@@ -82,7 +88,9 @@ export function TurnFooter({
   }
   return (
     <div
-      data-agent-turn-footer={running ? 'running' : 'done'}
+      data-agent-turn-footer={
+        running ? 'running' : waiting ? 'waiting' : 'done'
+      }
       className="flex h-6 items-center gap-2 px-1.5 text-xs text-muted-foreground"
     >
       {body}

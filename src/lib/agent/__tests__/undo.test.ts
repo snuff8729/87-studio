@@ -4,10 +4,12 @@ import {
   matchesAfter,
   orderForSessionUndo,
   outcomeMessage,
+  repointRow,
   summarizeOutcomes,
   undoDecision,
   undoNoticeText,
 } from '../undo'
+import type { JsonValue } from '../types'
 
 describe('undoDecision', () => {
   it('update: restores when the current value still equals `after`', () => {
@@ -123,5 +125,75 @@ describe('undo outcome messages', () => {
         { changeId: 4, label: 'd', result: 'error', reason: 'x' },
       ]),
     ).toEqual({ done: 1, skipped: 2 })
+  })
+})
+
+describe('repointRow', () => {
+  const row = (
+    targetType: string,
+    targetId: string,
+    before: JsonValue = null,
+    after: JsonValue = null,
+  ) => ({
+    targetType,
+    targetId,
+    before,
+    after,
+  })
+  it('re-points same-type rows and overrides of a recreated character / scene', () => {
+    expect(
+      repointRow(row('character', '5'), 'character', '5', '9'),
+    ).toMatchObject({ targetId: '9' })
+    expect(
+      repointRow(row('override', '3:5'), 'character', '5', '9'),
+    ).toMatchObject({ targetId: '3:9' })
+    expect(repointRow(row('override', '5:3'), 'character', '5', '9')).toBeNull()
+    expect(repointRow(row('override', '5:3'), 'scene', '5', '9')).toMatchObject(
+      { targetId: '9:3' },
+    )
+  })
+  it('reserve targets and their count keys follow a recreated scene', () => {
+    const r = repointRow(
+      row(
+        'reserve',
+        '1:4,5:default',
+        { counts: { '5': null } },
+        { counts: { '5': 3 }, defaultCount: 2 },
+      ),
+      'scene',
+      '5',
+      '9',
+    )
+    expect(r).toEqual({
+      targetId: '1:4,9:default',
+      before: { counts: { '9': null } },
+      after: { counts: { '9': 3 }, defaultCount: 2 },
+    })
+  })
+  it('style ids inside project / scene / quick snapshots follow a recreated style', () => {
+    const r = repointRow(
+      row(
+        'project',
+        '1',
+        { 'parameters.style': null },
+        { 'parameters.style': { mode: 'multi', ids: [7, 2], pick: 'random' } },
+      ),
+      'style',
+      '7',
+      '11',
+    )
+    expect(r?.after).toEqual({
+      'parameters.style': { mode: 'multi', ids: [11, 2], pick: 'random' },
+    })
+    expect(r?.targetId).toBe('1')
+    expect(repointRow(row('bundle', '7'), 'style', '7', '11')).toBeNull()
+  })
+})
+
+describe('matchesAfter meta keys', () => {
+  it('ignores `#` creation metadata', () => {
+    expect(matchesAfter({ name: 'A' }, { name: 'A', '#overrides': [1] })).toBe(
+      true,
+    )
   })
 })

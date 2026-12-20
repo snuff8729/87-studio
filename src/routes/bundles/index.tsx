@@ -293,6 +293,8 @@ function BundlesPage() {
   })
   const bundleSyncRef = useRef(bundleSync)
   bundleSyncRef.current = bundleSync
+  const syncedIdRef = useRef<number | null>(null)
+  syncedIdRef.current = detail?.id ?? null
 
   // The router reloaded the list (an outside/agent change): refetch the open
   // bundle so the editor follows it
@@ -332,16 +334,23 @@ function BundlesPage() {
       ;(changed as Record<string, unknown>)[k] = draft[k]
     }
     if (Object.keys(changed).length === 0) return
-    sync.noteSaved(
-      changed.name !== undefined
-        ? { ...changed, name: changed.name.trim() }
-        : changed,
-    )
     try {
       await updateBundle({ data: { id, ...changed } })
+      // the baseline moves only once the save landed (its echo, or a refetch
+      // from before it, is not an outside change)
+      // (still the bundle the editor syncs — not after switching away)
+      if (syncedIdRef.current === id)
+        bundleSyncRef.current.noteSaved(
+          changed.name !== undefined
+            ? { ...changed, name: changed.name.trim() }
+            : changed,
+        )
       refreshList()
     } catch {
       toast.error(t('bundles.updateFailed'))
+      // still changed: the next save (or flush) tries again
+      if (pendingIdRef.current === null && draftRef.current === draft)
+        pendingIdRef.current = id
     }
   }
 

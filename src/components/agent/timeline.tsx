@@ -520,6 +520,14 @@ export function Timeline({
             {segments.map((seg, si) => {
               const last = si === segments.length - 1
               const segRunning = last && running
+              // Suspended on a card: the turn has not ended yet
+              const segWaiting =
+                !segRunning &&
+                seg.rest.some(
+                  (r) =>
+                    r.kind === 'tool' &&
+                    (r.status === 'awaiting' || r.status === 'waiting'),
+                )
               // Dividers / notices after the turn's last work go below its footer
               let cut = seg.rest.length
               while (
@@ -571,6 +579,7 @@ export function Timeline({
                   {showFooter && (
                     <TurnFooter
                       running={segRunning}
+                      waiting={segWaiting}
                       startMs={startMs}
                       endMs={endMs}
                       copyText={copyText}

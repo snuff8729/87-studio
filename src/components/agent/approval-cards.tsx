@@ -147,9 +147,22 @@ function Card({ item }: { item: ToolItem }) {
         {plan ? (
           <PlanBody plan={plan} />
         ) : (
-          <AgentDetails payload={p} status={item.status} itemId={item.id} />
+          <AgentDetails
+            payload={p}
+            status={item.status}
+            itemId={item.id}
+            hideIrreversible
+          />
         )}
       </div>
+      {!!p.approval?.refreshed && (
+        <div
+          className="border-t bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-300"
+          data-agent-refreshed
+        >
+          {t('agent.approval.refreshed')}
+        </div>
+      )}
       {irreversible !== null && (
         <div
           className="border-t bg-destructive/5 px-2.5 py-1.5 text-xs text-destructive"
@@ -205,7 +218,7 @@ export function ApprovalCards({ items }: { items: Array<AgentItem> }) {
       data-agent-approvals
     >
       {pending.map((i) => (
-        <Card key={i.id} item={i} />
+        <Card key={`${i.id}:${i.payload.approval?.refreshed ?? 0}`} item={i} />
       ))}
     </div>
   )

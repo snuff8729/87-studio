@@ -1985,6 +1985,7 @@ const en = {
       planTitle: 'Plan',
       planSteps: '{{n}} changes planned',
       region: 'Waiting for your decision',
+      refreshed: 'This changed since you saw it — check again',
     },
     plan: {
       status: {
@@ -2143,6 +2144,7 @@ const en = {
     },
     footer: {
       worked: 'Worked for {{t}}',
+      waiting: 'Waiting for you',
       copy: 'Copy reply',
       copied: 'Copied',
     },

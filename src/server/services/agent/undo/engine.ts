@@ -61,7 +61,7 @@ async function undoRow(row: ChangeRow): Promise<{
     const current = await adapter.snapshot(row.targetId)
     const inUse =
       row.op === 'create' && current !== null && adapter.inUse
-        ? await adapter.inUse(row.targetId)
+        ? await adapter.inUse(row.targetId, row.after)
         : null
     const d = undoDecision(row.op, current, row.after, inUse, row.undoable)
     let targetId = row.targetId

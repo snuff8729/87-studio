@@ -34,15 +34,18 @@ export function deepEqual(a: Json, b: Json): boolean {
   return false
 }
 
+/** Snapshot keys starting with `#` are creation metadata (for `inUse`), not compared. */
+export const META_KEY_PREFIX = '#'
+
 /**
  * `current` equals `after` on the keys `after` has (objects), else fully.
  * A key missing from `current` counts as null (null = absent in snapshots).
  */
 export function matchesAfter(current: Json, after: Json): boolean {
   if (isObj(after) && isObj(current)) {
-    return Object.keys(after).every((k) =>
-      deepEqual(current[k] ?? null, after[k] ?? null),
-    )
+    return Object.keys(after)
+      .filter((k) => !k.startsWith(META_KEY_PREFIX))
+      .every((k) => deepEqual(current[k] ?? null, after[k] ?? null))
   }
   return deepEqual(current, after)
 }
@@ -138,4 +141,80 @@ export function summarizeOutcomes(outcomes: Array<UndoOutcome>): {
     else if (o.result !== 'already') skipped++
   }
   return { done, skipped }
+}
+
+// ─── re-point after a recreate ─────────────────────────────────────────────
+
+/** Change-row target types whose rows can refer to a recreated `type`. */
+export const DEPENDENT_TARGETS: Partial<Record<string, Array<string>>> = {
+  character: ['override'],
+  scene: ['override', 'reserve'],
+  style: ['project', 'scene', 'quick'],
+}
+
+/** Swap `oldId` → `newId` in every style choice (`{mode, ids}`) inside a snapshot. */
+function swapStyleIds(v: Json, oldId: number, newId: number): Json {
+  if (Array.isArray(v))
+    return v.map((x) => swapStyleIds(x, oldId, newId) as JsonValue)
+  if (!isObj(v)) return v
+  const out: { [k: string]: JsonValue } = {}
+  for (const [k, x] of Object.entries(v)) {
+    out[k] = swapStyleIds(x, oldId, newId) as JsonValue
+  }
+  if (typeof v.mode === 'string' && Array.isArray(v.ids)) {
+    out.ids = v.ids.map((i) => (i === oldId ? newId : i))
+  }
+  return out
+}
+
+/** Reserve snapshot `{counts: {sceneId: n}}`: the old scene key → new. */
+function swapCountKey(v: Json, oldId: string, newId: string): Json {
+  if (!isObj(v) || !isObj(v.counts) || !(oldId in v.counts)) return v
+  const counts: { [k: string]: JsonValue } = {}
+  for (const [k, x] of Object.entries(v.counts)) {
+    counts[k === oldId ? newId : k] = x
+  }
+  return { ...v, counts }
+}
+
+/**
+ * A deleted `type` target came back as `newId`: what changes on another
+ * change row so later undos still find (and match) it — same-type rows,
+ * scene × character overrides, reserve targets keyed by scene id, style ids
+ * inside project / scene / Quick snapshots. `null` = row unaffected.
+ */
+export function repointRow(
+  row: { targetType: string; targetId: string; before: Json; after: Json },
+  type: string,
+  oldId: string,
+  newId: string,
+): { targetId: string; before: Json; after: Json } | null {
+  let { targetId, before, after } = row
+  if (row.targetType === type && targetId === oldId) targetId = newId
+  if (row.targetType === 'override') {
+    const [s, c] = targetId.split(':')
+    if (type === 'character' && c === oldId) targetId = `${s}:${newId}`
+    if (type === 'scene' && s === oldId) targetId = `${newId}:${c}`
+  }
+  if (row.targetType === 'reserve' && type === 'scene') {
+    const parts = targetId.split(':')
+    const ids = (parts[1] ?? '').split(',')
+    if (ids.includes(oldId)) {
+      parts[1] = ids.map((i) => (i === oldId ? newId : i)).join(',')
+      targetId = parts.join(':')
+    }
+    before = swapCountKey(before, oldId, newId)
+    after = swapCountKey(after, oldId, newId)
+  }
+  if (type === 'style' && row.targetType !== 'style') {
+    const o = Number(oldId)
+    const n = Number(newId)
+    before = swapStyleIds(before, o, n)
+    after = swapStyleIds(after, o, n)
+  }
+  return targetId === row.targetId &&
+    deepEqual(before, row.before) &&
+    deepEqual(after, row.after)
+    ? null
+    : { targetId, before, after }
 }

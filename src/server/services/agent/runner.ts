@@ -75,6 +75,7 @@ import {
   effectiveMode,
   modeSwitchDivider,
   needsApproval,
+  previewChanged,
   toolsExposed,
 } from '@/lib/agent/modes'
 import {
@@ -320,6 +321,16 @@ export async function sendMessage(
     setSession(sessionId, { queued })
     return
   }
+  // Messages queued earlier (e.g. during the run that then suspended on a
+  // card) go first: the oldest one answers the card, this one waits its turn
+  if (session.queued.length > 0) {
+    const [head, ...rest] = session.queued
+    setSession(sessionId, {
+      queued: [...rest, { id: randomUUID(), ...clean }],
+    })
+    startTurn(sessionId, { text: head.text, attachments: head.attachments })
+    return
+  }
   startTurn(sessionId, clean)
 }
 
@@ -337,6 +348,8 @@ function startTurn(sessionId: number, msg: OutgoingMessage): void {
   for (const it of listItemsByStatus(sessionId, ['awaiting'])) {
     rejectItem(it, msg.text)
   }
+  // A plan being carried out belongs to the earlier message: it ends here
+  finalizePlans(sessionId, 'stopped')
   runTurn(sessionId, user.seq)
 }
 
@@ -412,13 +425,32 @@ export function approveToolCall(sessionId: number, itemId: number): boolean {
           status: 'error',
         })
       } else {
-        await applyWrite(
-          sessionId,
-          item.id,
-          p,
-          tool,
-          toolCtx(sessionId, userSeq, item.id),
-        )
+        const ctx = toolCtx(sessionId, userSeq, item.id)
+        // The data may have changed since the card was shown (a scene got
+        // images, another tab edited the target): never apply something the
+        // user did not see — show the card again with the fresh preview.
+        let fresh
+        try {
+          fresh = await tool.preview(p.args, ctx)
+        } catch (e) {
+          failItem(item.id, p, e)
+          return runWaiting(sessionId, p.step, userSeq, signal)
+        }
+        if (previewChanged(p.approval?.preview, fresh)) {
+          patch(item.id, {
+            payload: {
+              ...p,
+              display: fresh.display,
+              approval: {
+                preview: fresh,
+                refreshed: (p.approval?.refreshed ?? 0) + 1,
+              },
+            },
+            status: 'awaiting',
+          })
+          return 'suspended'
+        }
+        await applyWrite(sessionId, item.id, p, tool, ctx)
       }
     }
     return runWaiting(sessionId, p.step, userSeq, signal)
@@ -515,11 +547,18 @@ interface PlanState {
   allowedKinds: Set<PlanKind>
 }
 
-/** An approved plan of this turn is being carried out (plan mode only). */
+/**
+ * An approved plan of this turn is being carried out (plan mode only). Only
+ * a plan proposed after the latest user message counts — an old plan left
+ * `approved` (crash, older data) never unlocks writes in a later turn.
+ */
 function planState(sessionId: number, mode: AgentMode): PlanState {
   const allowed = new Set<PlanKind>()
   if (mode === 'plan') {
-    for (const it of listItems(sessionId)) {
+    const items = listItems(sessionId)
+    const userSeq = lastUserSeq(sessionId)
+    for (const it of items) {
+      if (it.seq < userSeq) continue
       if (it.kind === 'tool' && it.payload.plan?.status === 'approved') {
         for (const k of planKinds(it.payload.plan.steps)) allowed.add(k)
       }
@@ -798,6 +837,11 @@ export function recoverAgentSessions(): void {
   for (const archived of [false, true]) {
     for (const s of listSessions({ archived })) {
       if (isRunning(s.id)) continue
+      // A plan run cut off by the restart ends `partial` (unless its turn is
+      // still waiting on a card and will go on after approve)
+      if (listItemsByStatus(s.id, ['awaiting']).length === 0) {
+        finalizePlans(s.id, 'stopped')
+      }
       if (s.status !== 'running') continue
       for (const it of listRunningItems(s.id)) {
         updateItem(it.id, { status: 'canceled' })
@@ -900,13 +944,20 @@ function runTurn(
       resolveDone()
       return
     }
-    if (outcome === 'suspended' && !run.next) {
-      setSession(sessionId, { status: 'needs-input' })
+    if (outcome === 'suspended') {
       if (!session.title) void generateTitle(sessionId)
+      // A message sent during the run (queued / "send now") answers the
+      // card: it becomes the rejection reason and the turn goes on with it
+      const next = state.deleting.has(sessionId)
+        ? undefined
+        : (run.next ?? takeQueueHead(sessionId))
+      setSession(sessionId, { status: 'needs-input' })
       resolveDone()
+      if (next) {
+        startTurn(sessionId, { text: next.text, attachments: next.attachments })
+      }
       return
     }
-    if (outcome === 'suspended') outcome = 'stopped'
     cancelLeftovers(sessionId)
     finalizePlans(sessionId, outcome)
     setSession(sessionId, { status: outcome === 'error' ? 'error' : 'idle' })
@@ -942,6 +993,10 @@ function takeNext(
   if (state.deleting.has(sessionId)) return undefined
   if (run.next) return run.next
   if (outcome === 'error') return undefined
+  return takeQueueHead(sessionId)
+}
+
+function takeQueueHead(sessionId: number): QueuedMessage | undefined {
   const fresh = getSession(sessionId)
   if (!fresh || fresh.queued.length === 0) return undefined
   setSession(sessionId, { queued: fresh.queued.slice(1) })

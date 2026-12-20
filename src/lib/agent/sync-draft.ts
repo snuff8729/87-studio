@@ -130,3 +130,60 @@ export function mergeChangedKeys(
   }
   return out
 }
+
+/** Keys whose values differ between two objects (added, removed or changed). */
+export function changedKeys(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+): Array<string> {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)])
+  return [...keys].filter((k) => !sameValue(a[k], b[k]))
+}
+
+/**
+ * The object to save: the latest server value with ONLY `keys` (changed
+ * here) taken from `local` — a key missing from `local` is removed. Keys
+ * the agent / another tab changed meanwhile are never written back.
+ */
+export function mergeKeys(
+  latest: Record<string, unknown>,
+  local: Record<string, unknown>,
+  keys: Iterable<string>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...latest }
+  for (const k of keys) {
+    if (local[k] === undefined) delete out[k]
+    else out[k] = local[k]
+  }
+  return out
+}
+
+/** A field this editor saved: the server value before, and what was saved. */
+export interface SavedEcho {
+  before: unknown
+  saved: unknown
+}
+
+/**
+ * A refetch that started before our save landed still shows the old value —
+ * that is not an outside change. While a saved field shows its pre-save
+ * value it keeps `last`'s value; once the server shows the saved value (or
+ * anything else = a real outside change) the field is no longer watched.
+ */
+export function dropStaleEchoes<T extends object>(
+  server: T,
+  last: T,
+  echoes: ReadonlyMap<string, SavedEcho>,
+): { server: T; echoes: Map<string, SavedEcho> } {
+  const sv = { ...(server as Record<string, unknown>) }
+  const lv = last as Record<string, unknown>
+  const next = new Map(echoes)
+  for (const [k, e] of echoes) {
+    if (sameValue(sv[k], e.saved)) next.delete(k)
+    else if (sameValue(sv[k], e.before)) {
+      if (lv[k] === undefined) delete sv[k]
+      else sv[k] = lv[k]
+    } else next.delete(k)
+  }
+  return { server: sv as T, echoes: next }
+}

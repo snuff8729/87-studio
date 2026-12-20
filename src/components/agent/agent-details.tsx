@@ -298,7 +298,14 @@ function DiffText({
   )
 }
 
-function DiffView({ ui }: { ui: Extract<ToolUi, { type: 'diff' }> }) {
+/** `plain`: a delete — show what goes, without a struck-through diff. */
+function DiffView({
+  ui,
+  plain,
+}: {
+  ui: Extract<ToolUi, { type: 'diff' }>
+  plain?: boolean
+}) {
   const { t } = useTranslation()
   return (
     <Section>
@@ -317,7 +324,13 @@ function DiffView({ ui }: { ui: Extract<ToolUi, { type: 'diff' }> }) {
                 {e.label}
               </dt>
               <dd className="min-w-0">
-                <DiffText before={e.before} after={e.after} />
+                {plain ? (
+                  <span className="font-mono whitespace-pre-wrap break-words text-foreground/80 select-text">
+                    {e.before ?? e.after ?? '—'}
+                  </span>
+                ) : (
+                  <DiffText before={e.before} after={e.after} />
+                )}
               </dd>
             </div>
           ))}
@@ -416,7 +429,15 @@ function ChangesSection({ ids }: { ids: Array<number> }) {
   )
 }
 
-export function UiView({ ui, itemId }: { ui: ToolUi; itemId: number }) {
+export function UiView({
+  ui,
+  itemId,
+  plainDiff,
+}: {
+  ui: ToolUi
+  itemId: number
+  plainDiff?: boolean
+}) {
   const { t } = useTranslation()
   switch (ui.type) {
     case 'kv':
@@ -448,7 +469,7 @@ export function UiView({ ui, itemId }: { ui: ToolUi; itemId: number }) {
         </Section>
       )
     case 'diff':
-      return <DiffView ui={ui} />
+      return <DiffView ui={ui} plain={plainDiff} />
   }
 }
 
@@ -456,18 +477,22 @@ export function AgentDetails({
   payload,
   status,
   itemId,
+  hideIrreversible,
 }: {
   itemId: number
   payload: ToolPayload
   status: AgentItemStatus
+  /** The approval card shows the irreversible line itself */
+  hideIrreversible?: boolean
 }) {
   const { t } = useTranslation()
   const error = payload.error ?? (status === 'error' ? '' : undefined)
   // Write calls still waiting (or rejected) show their preview instead
   const ui = payload.ui ?? payload.approval?.preview.ui
-  const irreversible = payload.approval?.preview.irreversible
-    ? payload.approval.preview.irreversibleReason
-    : undefined
+  const irreversible =
+    !hideIrreversible && payload.approval?.preview.irreversible
+      ? payload.approval.preview.irreversibleReason
+      : undefined
   const showInput = !ui || error !== undefined
   const input =
     payload.args === null
@@ -504,7 +529,13 @@ export function AgentDetails({
           <p className="text-xs text-destructive">{irreversible}</p>
         </Section>
       )}
-      {ui && <UiView ui={ui} itemId={itemId} />}
+      {ui && (
+        <UiView
+          ui={ui}
+          itemId={itemId}
+          plainDiff={payload.display?.verb === 'delete'}
+        />
+      )}
       {payload.changes && payload.changes.length > 0 && (
         <ChangesSection ids={payload.changes} />
       )}

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { mergeChangedKeys, syncDraft, syncFields } from '../sync-draft'
+import {
+  changedKeys,
+  dropStaleEchoes,
+  mergeChangedKeys,
+  mergeKeys,
+  syncDraft,
+  syncFields,
+} from '../sync-draft'
 
 describe('syncDraft', () => {
   it('does nothing when the server value did not change', () => {
@@ -112,5 +119,47 @@ describe('mergeChangedKeys', () => {
     expect(mergeChangedKeys({ a: 1, b: 2 }, { a: 1, b: 2 }, { a: 1 })).toEqual({
       a: 1,
     })
+  })
+})
+
+describe('mergeKeys / changedKeys (workspace parameters)', () => {
+  it('writes only the keys changed here over the latest server value', () => {
+    const latest = { steps: 30, scale: 7, sampler: 'euler' } // agent set scale 7
+    const local = { steps: 32, scale: 5, sampler: 'euler' } // user: steps only
+    const keys = changedKeys({ steps: 30, scale: 5, sampler: 'euler' }, local)
+    expect(keys).toEqual(['steps'])
+    expect(mergeKeys(latest, local, keys)).toEqual({
+      steps: 32,
+      scale: 7,
+      sampler: 'euler',
+    })
+  })
+  it('a key removed here is removed; untouched keys stay', () => {
+    expect(mergeKeys({ a: 1, b: 2 }, { b: 2 }, ['a'])).toEqual({ b: 2 })
+    expect(changedKeys({ a: 1 }, { a: 1, b: 2 })).toEqual(['b'])
+  })
+})
+
+describe('dropStaleEchoes', () => {
+  it('Steps 30→32: a refetch started before the save still shows 30 → kept at 32', () => {
+    const last = { 'param:steps': 32 } // baseline advanced after the save
+    const echoes = new Map([['param:steps', { before: 30, saved: 32 }]])
+    const stale = dropStaleEchoes({ 'param:steps': 30 }, last, echoes)
+    expect(stale.server).toEqual({ 'param:steps': 32 })
+    expect(stale.echoes.size).toBe(1)
+    // the save's own refetch arrives → no longer watched
+    const landed = dropStaleEchoes({ 'param:steps': 32 }, last, stale.echoes)
+    expect(landed.server).toEqual({ 'param:steps': 32 })
+    expect(landed.echoes.size).toBe(0)
+    // afterwards 30 is a real outside change again
+    expect(
+      dropStaleEchoes({ 'param:steps': 30 }, last, landed.echoes).server,
+    ).toEqual({ 'param:steps': 30 })
+  })
+  it('a different value is an outside change at once', () => {
+    const echoes = new Map([['p', { before: 'a', saved: 'b' }]])
+    const r = dropStaleEchoes({ p: 'agent' }, { p: 'b' }, echoes)
+    expect(r.server).toEqual({ p: 'agent' })
+    expect(r.echoes.size).toBe(0)
   })
 })

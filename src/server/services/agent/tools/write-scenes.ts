@@ -25,6 +25,7 @@ import {
   sceneImageCount,
   sceneIndex,
   sceneInfo,
+  sceneOverridesDigest,
   sceneSnapshot,
 } from '../undo/project-adapters'
 import {
@@ -246,7 +247,12 @@ const addScene = defineWriteTool({
               targetLabel: target,
               op: 'create' as const,
               before: null,
-              after: sceneSnapshot(scene.id),
+              // `#overrides`: what a copied scene came with (undo keeps
+              // values the user enters later — sceneInUse)
+              after: {
+                ...sceneSnapshot(scene.id),
+                '#overrides': sceneOverridesDigest(scene.id),
+              },
               undoable: true,
             },
           ],

@@ -124,6 +124,28 @@ export function getTabId(): string {
   return id
 }
 
+/**
+ * A duplicated browser tab copied this tab's sessionStorage id (the client
+ * channel said `duplicate`): take a new one for this page.
+ */
+export function renewTabId(): string {
+  const id = crypto.randomUUID()
+  try {
+    sessionStorage.setItem(TAB_ID_KEY, id)
+  } catch {
+    /* private mode: memory only */
+  }
+  tabIdCache = id
+  return id
+}
+
+let pageIdCache: string | null = null
+/** This page load (a duplicated tab shares the tab id, never this). */
+export function getPageId(): string {
+  pageIdCache ??= crypto.randomUUID()
+  return pageIdCache
+}
+
 /** Report the freshest screen context now; resolves with it. */
 export async function reportScreenNow(): Promise<ScreenContext | null> {
   const s = buildClientScreen()

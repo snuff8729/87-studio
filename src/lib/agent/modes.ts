@@ -108,3 +108,46 @@ export function modeSwitchDivider(opts: {
   const to = effectiveMode(opts.after, opts.settingsMode)
   return from === to ? null : { from, to }
 }
+
+/**
+ * Approve time: the change no longer looks like the card the user approved
+ * (it became irreversible, the target / summary or the shown diff differs).
+ * Then the card is shown again instead of applying.
+ */
+export function previewChanged(
+  shown:
+    | {
+        display: unknown
+        ui: unknown
+        irreversible: boolean
+        irreversibleReason?: string
+      }
+    | undefined,
+  fresh: {
+    display: unknown
+    ui: unknown
+    irreversible: boolean
+    irreversibleReason?: string
+  },
+): boolean {
+  if (!shown) return true
+  if (fresh.irreversible && !shown.irreversible) return true
+  if ((fresh.irreversibleReason ?? '') !== (shown.irreversibleReason ?? ''))
+    return true
+  return (
+    stableJson(fresh.display) !== stableJson(shown.display) ||
+    stableJson(fresh.ui) !== stableJson(shown.ui)
+  )
+}
+
+function stableJson(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) =>
+    x && typeof x === 'object' && !Array.isArray(x)
+      ? Object.fromEntries(
+          Object.entries(x as Record<string, unknown>).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0,
+          ),
+        )
+      : x,
+  )
+}

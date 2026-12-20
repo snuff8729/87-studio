@@ -2,15 +2,24 @@
  * This tab's end of the agent client channel (spec §6.5, §6.6), mounted once
  * in the agent provider. Opens `/api/agent/client?tab=<id>` (reconnects with
  * backoff) and:
- * - `action`: applies a Quick Generate / reserve change to localStorage with
- *   the pure reducers, notifies this tab (`87studio:local-state`; other tabs
- *   get `storage`) and replies via `completeClientAction`.
+ * - `action`: claims it (`claimClientAction` — refused when the request
+ *   already timed out or was not for this tab), applies the Quick Generate /
+ *   reserve change to localStorage with the pure reducers, notifies this tab
+ *   (`87studio:local-state`; other tabs get `storage`) and replies via
+ *   `completeClientAction`.
+ * - `duplicate`: another page uses this tab id (duplicated browser tab) →
+ *   take a new id and reconnect.
  * - `changed`: refetches what the agent changed (router + query keys).
  */
 import { useEffect } from 'react'
 import { useRouter } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { getTabId } from './screen-reporter'
+import {
+  getPageId,
+  getTabId,
+  renewTabId,
+  reportScreenNow,
+} from './screen-reporter'
 import type { ClientAction } from '@/lib/agent/client-actions'
 import type { ChangedTarget, JsonValue } from '@/lib/agent/types'
 import {
@@ -26,7 +35,10 @@ import {
   parseReservePrefs,
   serializeReservePrefs,
 } from '@/components/workspace/reserve-prefs'
-import { completeClientAction } from '@/server/functions/agent'
+import {
+  claimClientAction,
+  completeClientAction,
+} from '@/server/functions/agent'
 
 const MAX_BACKOFF_MS = 30_000
 
@@ -70,18 +82,26 @@ export function ClientChannel() {
     let timer: ReturnType<typeof setTimeout> | null = null
     let backoff = 1000
 
-    const onAction = (e: MessageEvent<string>) => {
+    const onAction = async (e: MessageEvent<string>) => {
       const { actionId, action } = JSON.parse(e.data) as {
         actionId: string
         action: ClientAction
       }
+      const tabId = getTabId()
+      // Never apply what the server no longer waits for (timed out) or
+      // what is not this tab's
+      const claim = await claimClientAction({
+        data: { actionId, tabId },
+      }).catch(() => ({ ok: false }))
+      if (!claim.ok) return
       let reply: Parameters<typeof completeClientAction>[0]['data']
       try {
         const r = runClientAction(action)
-        reply = { actionId, ok: true, before: r.before, after: r.after }
+        reply = { actionId, tabId, ok: true, before: r.before, after: r.after }
       } catch (err) {
         reply = {
           actionId,
+          tabId,
           ok: false,
           error: err instanceof Error ? err.message : String(err),
         }
@@ -102,13 +122,21 @@ export function ClientChannel() {
       timer = null
       if (disposed) return
       const source = new EventSource(
-        `/api/agent/client?tab=${encodeURIComponent(getTabId())}`,
+        `/api/agent/client?tab=${encodeURIComponent(getTabId())}&page=${encodeURIComponent(getPageId())}`,
       )
       es = source
       source.onopen = () => {
         backoff = 1000
       }
-      source.addEventListener('action', onAction)
+      source.addEventListener('action', (e) => void onAction(e))
+      source.addEventListener('duplicate', () => {
+        source.close()
+        if (es === source) es = null
+        if (disposed) return
+        renewTabId()
+        connect()
+        void reportScreenNow()
+      })
       source.addEventListener('changed', onChanged)
       source.onerror = () => {
         source.close()

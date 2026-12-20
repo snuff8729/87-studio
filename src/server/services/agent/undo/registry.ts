@@ -15,7 +15,11 @@ export interface UndoAdapter {
   /** Re-create from `before` (delete undo); returns the new id */
   recreate?: (before: JsonValue | null) => Promise<string>
   /** Why a created target can't be removed any more (null = free), e.g. "이후에 이미지가 생겨서" */
-  inUse?: (targetId: string) => Promise<string | null>
+  inUse?: (
+    targetId: string,
+    /** The creation snapshot (`after` of the create row) */
+    after?: JsonValue | null,
+  ) => Promise<string | null>
 }
 
 const g = globalThis as { __studioAgentUndo?: Map<TargetType, UndoAdapter> }

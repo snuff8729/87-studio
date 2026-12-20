@@ -39,7 +39,7 @@ import type { ScenePositionSpec } from '@/lib/character-positions'
 import type { BulkCastChange } from '@/components/workspace/bulk-characters-dialog'
 import type { BulkLorasChange } from '@/components/loras/bulk-loras-dialog'
 import type { StyleChoice } from '@/lib/styles'
-import { mergeChangedKeys } from '@/lib/agent/sync-draft'
+import { changedKeys, mergeKeys } from '@/lib/agent/sync-draft'
 import {
   useFieldFocus,
   useLocalStateListener,
@@ -277,13 +277,26 @@ function projectSyncFields(
   for (const [k, v] of Object.entries(params)) out[PARAM_FIELD + k] = v
   return out
 }
-/** The sync fields a save wrote (parameters replace all param fields). */
-function savedSyncFields(fields: ProjectFields): Record<string, unknown> {
+/**
+ * The sync fields a save wrote. Saved parameters are the whole stored object,
+ * so every param field takes its saved value (keys not in it are gone).
+ */
+function savedSyncFields(
+  fields: ProjectFields,
+  last: Record<string, unknown>,
+): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   if (fields.generalPrompt !== undefined)
     out.generalPrompt = fields.generalPrompt
   if (fields.negativePrompt !== undefined)
     out.negativePrompt = fields.negativePrompt
+  if (fields.parameters !== undefined) {
+    const saved = JSON.parse(fields.parameters) as Record<string, unknown>
+    for (const k of Object.keys(last)) {
+      if (k.startsWith(PARAM_FIELD)) out[k] = undefined
+    }
+    for (const [k, v] of Object.entries(saved)) out[PARAM_FIELD + k] = v
+  }
   return out
 }
 function paramsOfSyncFields(
@@ -400,18 +413,28 @@ function WorkspacePage() {
   const pendingFieldsRef = useRef<PendingProjectFields>({})
   const projectSyncRef = useRef<ServerSync<Record<string, unknown>>>(null)
 
+  // Parameter keys changed here and not saved yet (only these are written)
+  const dirtyParamKeysRef = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    dirtyParamKeysRef.current = new Set()
+  }, [projectId])
+
   const saveProject = useCallback(
-    async (fields: ProjectFields) => {
+    async (fields: ProjectFields, paramKeys: Array<string> = []) => {
       setSaveStatus('saving')
       try {
         await updateProject({ data: { id: projectId, ...fields } })
-        // our own save coming back is not an outside change
-        projectSyncRef.current?.noteSaved(savedSyncFields(fields))
+        // our own save coming back is not an outside change (baseline moves
+        // only now, after the save landed)
+        const sync = projectSyncRef.current
+        if (sync) sync.noteSaved(savedSyncFields(fields, sync.lastServer()))
         setSaveStatus('saved')
         if (savedClearRef.current) clearTimeout(savedClearRef.current)
         savedClearRef.current = setTimeout(() => setSaveStatus('idle'), 2000)
         router.invalidate()
       } catch {
+        // not saved: the keys stay changed and go with the next save
+        for (const k of paramKeys) dirtyParamKeysRef.current.add(k)
         setSaveStatus('error')
         toast.error(t('common.saveFailed'))
       }
@@ -430,16 +453,19 @@ function WorkspacePage() {
     const { parameters, ...prompts } = pendingFieldsRef.current
     pendingFieldsRef.current = {}
     const fields: ProjectFields = { ...prompts }
-    if (parameters) {
+    let paramKeys: Array<string> = []
+    if (parameters && dirtyParamKeysRef.current.size > 0) {
       // only the keys changed here, over the latest server parameters
+      paramKeys = [...dirtyParamKeysRef.current]
+      dirtyParamKeysRef.current = new Set()
       const sync = projectSyncRef.current
       const latest = sync ? paramsOfSyncFields(sync.lastServer()) : {}
       fields.parameters = JSON.stringify(
-        mergeChangedKeys(latest, latest, paramsRef.current),
+        mergeKeys(latest, paramsRef.current, paramKeys),
       )
     }
     if (Object.keys(fields).length === 0) return projectSaveInFlightRef.current
-    const save = saveProject(fields)
+    const save = saveProject(fields, paramKeys)
     projectSaveInFlightRef.current = save
     return save
   }, [saveProject])
@@ -489,6 +515,8 @@ function WorkspacePage() {
   paramsRef.current = params
   const handleParamsChange = useCallback(
     (newParams: Record<string, unknown>) => {
+      for (const k of changedKeys(paramsRef.current, newParams))
+        dirtyParamKeysRef.current.add(k)
       paramsRef.current = newParams
       setParams(newParams)
       debouncedSave({ parameters: true })
@@ -548,6 +576,9 @@ function WorkspacePage() {
       for (const f of fields) {
         if (f === 'generalPrompt') delete pending.generalPrompt
         if (f === 'negativePrompt') delete pending.negativePrompt
+        // a parameter that took the outside value is not written back
+        if (f.startsWith(PARAM_FIELD))
+          dirtyParamKeysRef.current.delete(f.slice(PARAM_FIELD.length))
       }
       pendingFieldsRef.current = pending
     },

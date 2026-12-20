@@ -1430,6 +1430,28 @@ if (ONLY === '' || ONLY === 'write') {
       await c.locator('[data-agent-irreversible]').isVisible(),
       'P3 card has the irreversible red line',
     )
+    const reason = (
+      await c.locator('[data-agent-irreversible]').innerText()
+    ).trim()
+    const reasonCount = await c.getByText(reason, { exact: true }).count()
+    check(
+      !!reason && reasonCount === 1,
+      `P3 the irreversible line shows once (${reasonCount}× "${reason}")`,
+    )
+    check(
+      (await c.locator('[data-diff="del"]').count()) === 0,
+      'P3 a delete card shows the target without a struck-through diff',
+    )
+    check(
+      (await page.locator('[data-agent-turn-footer="waiting"]').count()) ===
+        1 &&
+        (await page
+          .locator('[data-agent-turn]')
+          .last()
+          .locator('[data-agent-worked]')
+          .count()) === 0,
+      'P3 the suspended turn shows "Waiting for you", not "Worked for"',
+    )
     await shot('p2-delete-card')
     const b = await go(
       'keep it, I still need those images',
@@ -1489,6 +1511,81 @@ if (ONLY === '' || ONLY === 'write') {
         (await det.locator('[data-agent-change]').count()) > 0,
       'P3 no Undo button for the irreversible delete',
     )
+  }
+
+  // ── P3b. approve re-checks: a scene that got images meanwhile → card again ──
+  {
+    const E = q1(
+      `select ps.id from project_scenes ps
+         join project_scene_packs pk on pk.id = ps.project_scene_pack_id
+        where pk.project_id <> ? and ps.id not in (?, ?)
+          and not exists (select 1 from generated_images gi where gi.project_scene_id = ps.id)
+        order by ps.id limit 1`,
+      P,
+      delScenes[0].id,
+      delScenes[1].id,
+    )
+    const job = q1(`select id, project_id from generation_jobs limit 1`)
+    if (!E || !job) {
+      check(false, 'P3b seed has an image-less scene and a job')
+    } else {
+      const proj3b = q1(
+        `select pk.project_id pid from project_scenes ps join project_scene_packs pk on pk.id = ps.project_scene_pack_id where ps.id = ?`,
+        E.id,
+      ).pid
+      await freshSession()
+      await fake('/__control', { vars: { delScene: E.id } })
+      await go('[[s:w-delete]] delete the empty scene', 'P3b w-delete')
+      const c = card().first()
+      check(
+        (await c.isVisible()) &&
+          (await c.locator('[data-agent-irreversible]').count()) === 0,
+        'P3b an image-less scene delete asks without the irreversible line',
+      )
+      // meanwhile the scene gets an image (another tab generated)
+      const w = new Database(DB_PATH, { fileMustExist: true })
+      w.pragma('busy_timeout = 8000')
+      const ins = w
+        .prepare(
+          `insert into generated_images (job_id, project_id, project_scene_id, file_path) values (?, ?, ?, ?)`,
+        )
+        .run(
+          job.id,
+          proj3b,
+          E.id,
+          `data/images/${proj3b}/smoke-refresh-${tag}.png`,
+        )
+      await c.locator('[data-agent-approve]').click()
+      check(
+        !!(await until(
+          async () =>
+            (await card().first().locator('[data-agent-refreshed]').count()) ===
+              1 &&
+            (await card()
+              .first()
+              .locator('[data-agent-irreversible]')
+              .count()) === 1,
+          8000,
+          'refreshed card',
+        )),
+        'P3b approve shows the card again, now irreversible + "changed" note',
+      )
+      check(
+        !!q1(`select id from project_scenes where id = ?`, E.id),
+        'P3b nothing was deleted on that approve',
+      )
+      await shot('p2-refreshed-card')
+      await card().first().locator('[data-agent-reject]').click()
+      await waitIdle2('P3b rejected')
+      check(
+        !!q1(`select id from project_scenes where id = ?`, E.id),
+        'P3b rejected: scene kept',
+      )
+      w.prepare(`delete from generated_images where id = ?`).run(
+        ins.lastInsertRowid,
+      )
+      w.close()
+    }
   }
 
   // ── P4. two calls in one step: delete waits for its card, update waits ──
@@ -1756,12 +1853,35 @@ if (ONLY === '' || ONLY === 'write') {
     )
 
     // two tabs: one applies, the other follows; the character is added once
+    // page2 = a DUPLICATED tab: it starts with page 1's sessionStorage tab id
+    const tabKey = '87studio-tab-id'
+    const id1 = await page.evaluate((k) => sessionStorage.getItem(k), tabKey)
     const page2 = await page.context().newPage()
+    await page2.addInitScript(
+      ([k, v]) => {
+        if (!sessionStorage.getItem(k + '-smoke')) {
+          sessionStorage.setItem(k, v)
+          sessionStorage.setItem(k + '-smoke', '1')
+        }
+      },
+      [tabKey, id1],
+    )
     await page2.goto(BASE + '/generate', { waitUntil: 'load' })
     const q2 = page2
       .locator('[data-sync-field="generalPrompt"] .cm-content')
       .first()
     await q2.waitFor({ timeout: 15000 })
+    check(
+      !!id1 &&
+        !!(await until(
+          async () =>
+            (await page2.evaluate((k) => sessionStorage.getItem(k), tabKey)) !==
+            id1,
+          8000,
+          'duplicate tab renews its id',
+        )),
+      'P7 a duplicated tab (same tab id) picks a new id',
+    )
     await sleep(800)
     await page.bringToFront()
     await fake('/__control', {
