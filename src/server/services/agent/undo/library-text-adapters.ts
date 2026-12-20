@@ -216,11 +216,6 @@ async function recreateBundle(before: Obj): Promise<string> {
     content: row.content,
     kind: row.kind as 'text' | 'wildcard',
     wildcardMode: row.wildcardMode as WildcardMode,
-    negative: row.negative,
-    ...(row.styleParams !== null && {
-      styleParams: parseStyleParams(row.styleParams),
-    }),
-    loras: parseLoras(row.loras),
   })
   if (tagNames.length)
     await bundleWrites.setBundleTags({ bundleId: created.id, tagNames })

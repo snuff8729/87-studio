@@ -28,7 +28,6 @@ import {
   isComfyParams,
   refreshComfySnapshot,
 } from './comfy-snapshot'
-import { readStyleMigrationRecord } from './style-migration-runner'
 import type { ReferenceData } from './nai'
 import type { ResolvedPrompts } from './prompt'
 import type { ResolvedPositions } from '@/lib/character-positions'
@@ -54,9 +53,6 @@ import { refreshedPendingParams } from '@/lib/comfy-sync'
 import {
   applyLorasToImage,
   buildA1111Parameters,
-  stripPickMarkers,
-  stripStyleMarkers,
-  stripWildcardOptionMarkers,
   styleMarker,
 } from '@/lib/loras'
 import { addPngTextChunks } from '@/lib/png-text'
@@ -74,7 +70,6 @@ import {
   applyStyleToParams,
   jitterDelay,
   normalizeStyleFollow,
-  pickImageStyle,
 } from '@/lib/style-bundles'
 import {
   DEFAULT_NAI_MODEL,
@@ -289,15 +284,6 @@ export function enqueueBatch(_batchId: number) {
   log.debug('queue.enqueueBatch', 'Batch enqueued, triggering processing', {
     batchId: _batchId,
   })
-  if (!processing && !queueStopped) processQueue()
-}
-
-/**
- * Legacy enqueue — kept for backward compatibility during transition.
- * For jobs without a batch (shouldn't happen after migration but defensive).
- */
-export function enqueueJob(_jobId: number) {
-  log.debug('queue.enqueueJob', 'Job enqueued (legacy)', { jobId: _jobId })
   if (!processing && !queueStopped) processQueue()
 }
 
@@ -645,18 +631,6 @@ export function dismissError() {
   if (!processing && getNextJob()) processQueue()
 }
 
-/** @deprecated Use getGlobalQueueStats() instead. Kept for transition. */
-export function getBatchTiming() {
-  if (!sessionTiming) return null
-  const stats = getGlobalQueueStats()
-  return {
-    startedAt: sessionTiming.startedAt,
-    totalImages: stats.totalImages,
-    completedImages: stats.completedImages,
-    avgImageDurationMs: stats.avgImageDurationMs,
-  }
-}
-
 // ─── Queue processing ─────────────────────────────────────────────────────
 
 async function processQueue() {
@@ -828,7 +802,7 @@ async function processJob(jobId: number) {
     }
 
     const startIndex = job.completedCount ?? 0
-    // Styles made for the other engine are skipped (old copies have no engine)
+    // Styles made for the other engine are skipped
     const jobStyleChoice = snapshotForEngine(
       jobPrompts.styleChoice,
       isComfy ? 'comfyui' : 'nai',
@@ -901,38 +875,16 @@ async function processJob(jobId: number) {
       // the job (restart-safe: the loop resumes from completedCount)
       const wildcardPicks = pickWildcards(jobPrompts.wildcards ?? [], i)
       const pickedPrompts = applyWildcardPicks(jobPrompts, wildcardPicks)
-      // The image's style: its negative is appended and the followed settings
-      // replace the project's. New jobs pick from the style choice copy
-      // (Params / scene; prompt in front of the general prompt); old jobs
-      // take it from the general prompt's style bundles (styleSlots).
+      // The image's style (picked from the style choice copy): its prompt goes
+      // in front of the general prompt, its negative is appended and the
+      // followed settings replace the project's
       const choiceStyle = resolveStyleForImage(jobStyleChoice, i, Math.random)
-      const imageStyle = choiceStyle
-        ? snapshotToStyleInfo(choiceStyle)
-        : pickImageStyle(
-            jobPrompts.styleSlots ?? [],
-            jobPrompts.wildcards ?? [],
-            wildcardPicks,
-          )
+      const imageStyle = choiceStyle ? snapshotToStyleInfo(choiceStyle) : null
       const styledPrompts = choiceStyle
         ? withChoiceStyle(pickedPrompts, choiceStyle)
-        : imageStyle
-          ? {
-              ...pickedPrompts,
-              negativePrompt: appendStyleNegative(
-                pickedPrompts.negativePrompt,
-                imageStyle,
-              ),
-              usedBundleIds: [
-                ...new Set([
-                  ...(pickedPrompts.usedBundleIds ?? []),
-                  imageStyle.bundleId,
-                ]),
-              ],
-            }
-          : pickedPrompts
+        : pickedPrompts
       // LoRAs: ComfyUI gets keywords + the merged list; NAI only loses the
-      // style markers (old jobs have no LoRA fields → nothing to apply); a
-      // workflow without a 87 LoRA node is treated like NAI here
+      // style markers; a workflow without a 87 LoRA node is treated like NAI
       const { prompts: resolvedPrompts, loras: appliedLoras } = applyImageLoras(
         styledPrompts,
         applyLoras,
@@ -964,7 +916,6 @@ async function processJob(jobId: number) {
           prompts: resolvedPrompts,
           parameters: imageParameters,
           style: imageStyle,
-          styleId: choiceStyle?.id ?? null,
           styleApplied: styled.applied,
           wildcardPicks,
           loras: appliedLoras,
@@ -1026,14 +977,10 @@ async function processJob(jobId: number) {
             prompts: resolvedPrompts,
             parameters: savedParameters,
             ...(wildcardPicks.length > 0 && {
-              wildcards: stripPickMarkers(toStoredPicks(wildcardPicks)),
+              wildcards: toStoredPicks(wildcardPicks),
             }),
             ...(imageStyle && {
-              style: styleMeta(
-                imageStyle,
-                choiceStyle?.id ?? null,
-                styled.applied,
-              ),
+              style: styleMeta(imageStyle, styled.applied),
             }),
             ...(positions && { characterPositions: positions }),
             ...(referenceMode !== 'none' &&
@@ -1062,7 +1009,7 @@ async function processJob(jobId: number) {
 
       // Link image to used bundles and its style
       linkImageBundles(insertedImage.id, resolvedPrompts.usedBundleIds ?? [])
-      linkImageStyle(insertedImage.id, choiceStyle?.id ?? null, imageStyle)
+      if (imageStyle) linkImageStyle(insertedImage.id, imageStyle.id)
 
       // Record the global axis values the image was generated with
       try {
@@ -1132,8 +1079,6 @@ async function runComfyImage(args: {
   prompts: ResolvedPrompts
   parameters: Record<string, unknown>
   style: StyleInfo | null
-  /** The style's id when it came from the style choice (null = old job) */
-  styleId: number | null
   styleApplied: Array<StyleFollowKey>
   wildcardPicks: Array<WildcardPick & { id: number }>
   loras: Array<AppliedLora>
@@ -1214,10 +1159,8 @@ async function runComfyImage(args: {
     controlValues: result.controlValues,
     prompts,
     positions,
-    wildcards: stripPickMarkers(toStoredPicks(args.wildcardPicks)),
-    style: args.style
-      ? styleMeta(args.style, args.styleId, applied)
-      : undefined,
+    wildcards: toStoredPicks(args.wildcardPicks),
+    style: args.style ? styleMeta(args.style, applied) : undefined,
     loras: args.loras,
   })
   const metadata = JSON.stringify(meta)
@@ -1285,7 +1228,7 @@ async function runComfyImage(args: {
       .returning()
       .get()
     linkImageBundles(inserted.id, prompts.usedBundleIds ?? [])
-    linkImageStyle(inserted.id, args.styleId, args.style)
+    if (args.style) linkImageStyle(inserted.id, args.style.id)
     for (const l of args.loras) {
       db.insert(imageLoras)
         .values({
@@ -1330,7 +1273,6 @@ function jobHasLoras(p: ResolvedPrompts): boolean {
     (p.loras?.project?.length ?? 0) > 0 ||
     (p.loras?.scene?.length ?? 0) > 0 ||
     p.characterPrompts.some((c) => (c.loras?.length ?? 0) > 0) ||
-    Object.values(p.styleLoras ?? {}).some((s) => s.loras.length > 0) ||
     (p.styleChoice?.styles ?? []).some((s) => s.loras.length > 0)
   )
 }
@@ -1364,18 +1306,12 @@ function withChoiceStyle(
   }
 }
 
-/** Image metadata `style`: `{id, name}` for a style, `{bundle}` for old jobs. */
-function styleMeta(
-  style: StyleInfo,
-  styleId: number | null,
-  applied: Array<StyleFollowKey>,
-) {
-  return styleId != null
-    ? { id: styleId, name: style.name, applied }
-    : { bundle: style.name, applied }
+/** Image metadata `style`: `{id, name, applied}`. */
+function styleMeta(style: StyleInfo, applied: Array<StyleFollowKey>) {
+  return { id: style.id, name: style.name, applied }
 }
 
-/** Link an image to bundles that still exist (old jobs may name deleted ones). */
+/** Link an image to bundles that still exist (one may be deleted meanwhile). */
 function linkImageBundles(imageId: number, bundleIds: Array<number>) {
   const ids = [...new Set(bundleIds)]
   if (ids.length === 0) return
@@ -1392,20 +1328,8 @@ function linkImageBundles(imageId: number, bundleIds: Array<number>) {
   }
 }
 
-/**
- * Link an image to its style (`image_styles`) when the style still exists.
- * Old jobs (style bundle) are linked through the migration record by name.
- */
-function linkImageStyle(
-  imageId: number,
-  styleId: number | null,
-  style: StyleInfo | null,
-) {
-  let id = styleId
-  if (id == null && style) {
-    id = readStyleMigrationRecord(db)?.styles[style.name]?.styleId ?? null
-  }
-  if (id == null) return
+/** Link an image to its style (`image_styles`) when the style still exists. */
+function linkImageStyle(imageId: number, id: number) {
   const exists = db
     .select({ id: styles.id })
     .from(styles)
@@ -1420,8 +1344,7 @@ function linkImageStyle(
 
 /**
  * Per-image LoRAs (after the wildcard pick): keywords/markers applied to the
- * texts, negatives cleared of markers, LoRA config fields dropped from the
- * prompts stored in metadata. NAI → no LoRAs and no keywords.
+ * texts, LoRA config fields dropped from the prompts stored in metadata. NAI → no LoRAs and no keywords.
  */
 function applyImageLoras(
   prompts: ResolvedPrompts,
@@ -1444,19 +1367,10 @@ function applyImageLoras(
   return {
     prompts: {
       ...rest,
-      // options of picked style bundles carry `@{sl:N}` markers
-      ...(rest.wildcards && {
-        wildcards: stripWildcardOptionMarkers(rest.wildcards),
-      }),
       generalPrompt: applied.general,
-      negativePrompt: stripStyleMarkers(prompts.negativePrompt),
       characterPrompts: prompts.characterPrompts.map((c, k) => {
         const { loras: _cl, ...char } = c
-        return {
-          ...char,
-          prompt: applied.characters[k],
-          negative: stripStyleMarkers(c.negative),
-        }
+        return { ...char, prompt: applied.characters[k] }
       }),
     },
     loras: applied.loras,

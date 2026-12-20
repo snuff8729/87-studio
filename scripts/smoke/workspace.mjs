@@ -316,10 +316,11 @@ const rows = (page) =>
   // ── Search + filter inside the search field ──
   const search = page.locator('#center input[aria-label="Search scenes"]')
   const filterBtn = page.locator('#center [data-scene-filter]').first()
-  check(
-    (await page.locator('#center [role="radio"]').count()) === 0,
-    'no filter chip row',
-  )
+  // (other radios in the scene view — Segmented controls — are not filters)
+  const filterRadios = await page
+    .locator('#center [role="radio"]', { hasText: /^(All|Reserved|No images)/ })
+    .allInnerTexts()
+  check(filterRadios.length === 0, `no filter chip row (${filterRadios.join(' | ')})`)
   check(
     (await filterBtn.innerText()).trim() === '' &&
       (await filterBtn.locator('svg').count()) === 1,
@@ -680,14 +681,17 @@ const rows = (page) =>
     await page.locator('[role="menuitem"]').allInnerTexts()
   ).map(norm)
   check(
-    moreItems.length === 6 &&
+    moreItems.length === 9 &&
       moreItems.some((t) => /view\/framing/i.test(t)) &&
+      moreItems.some((t) => /^Characters/.test(t)) &&
+      moreItems.some((t) => /^LoRAs/.test(t)) &&
+      moreItems.some((t) => /^Style/.test(t)) &&
       moreItems.some((t) => /Character positions/.test(t)) &&
       moreItems.some((t) => /Move to pack/.test(t)) &&
       moreItems.some((t) => /Save as Template/.test(t)) &&
       moreItems.some((t) => /Reset/.test(t)) &&
       moreItems.some((t) => /Delete/.test(t)),
-    `⋯ menu = template / move / reset / delete / view-framing / positions (${moreItems.join(' | ')})`,
+    `⋯ menu = template / move / reset / delete / view-framing / positions / characters / LoRAs / style (${moreItems.join(' | ')})`,
   )
   await page.keyboard.press('Escape')
   // search in the rail narrows the grid

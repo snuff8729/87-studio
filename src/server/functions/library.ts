@@ -648,7 +648,7 @@ export const createPreset = createServerFn({ method: 'POST' })
       name: string
       description?: string
       /** Item ids or entries (id + variable values) */
-      itemIds?: Array<number | OutfitEntry>
+      itemIds?: Array<OutfitEntry>
     }) => data,
   )
   .handler(async ({ data }) => {
@@ -672,7 +672,7 @@ export const updatePreset = createServerFn({ method: 'POST' })
       id: number
       name?: string
       description?: string | null
-      itemIds?: Array<number | OutfitEntry>
+      itemIds?: Array<OutfitEntry>
       thumbnailImageId?: number | null
     }) => data,
   )

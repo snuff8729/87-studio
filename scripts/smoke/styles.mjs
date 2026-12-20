@@ -1,20 +1,12 @@
 // Styles smoke (그림체, spec docs/superpowers/specs/2026-12-20-styles-split-design.md)
 // against a NAI_MOCK server, with REAL writes to throwaway data.
 //
-// Two phases:
-//   --prepare <db>  BEFORE the server starts: writes old style bundles + their
-//                   references into a freshly seeded DB (the one-time
-//                   migration runs at server start):
-//                   sm-water / sm-oil (with an uploaded preview) / sm-ink
-//                   (with a LoRA), a sequential wildcard sm-wc of water + oil,
-//                   project P1 `@{slot:look}` with scene values water / oil /
-//                   water…, P1 character prompt `@{bundle:sm-ink}`, project P2
-//                   `@{bundle:sm-wc}` in the general prompt, project P3
-//                   `@{bundle:sm-oil}` static, a template scene value, a text
-//                   bundle with a style ref, an image linked to sm-water
+// Writes its own fixtures into the throwaway DB at the start: styles
+// sm-water / sm-oil (NovelAI, sm-oil with an uploaded preview) / sm-ink
+// (ComfyUI, with a LoRA), P1 = One · sm-water with its 2nd scene "this scene
+// only" = sm-oil, P3 = One · sm-oil, the first image linked to sm-water.
 //   (run)           against the server:
-//     1. migration: styles rows, project / scene choices, prompt texts, no
-//        style kind in bundles, preview copied, image_styles, no notice dialog
+//     1. fixtures: /styles list (uploaded preview thumbnail)
 //     2. /styles: create, rename (duplicate name error), prompt / negative /
 //        settings autosave, duplicate, delete with the usage note (project →
 //        no style)
@@ -28,9 +20,7 @@
 //        a text bundle" switch
 //     7. gallery ?style= (count = image_styles) + ＋ Filter "Style", image
 //        detail "Style: name" → /styles
-//     8. Quick Generate: old local state converted once (parameters.style,
-//        refs removed / text), not again after a reload; generation with the
-//        migrated choice
+//     8. Quick Generate: Several in order from the local state → 2 images
 //     9. screenshots 1440 / 390
 //
 // REFUSES to run unless the server shows the MOCK badge (NAI_MOCK=1) and the
@@ -38,13 +28,12 @@
 //
 // Usage (throwaway data, dev server, from the repo root):
 //   runtime/node/node.exe scripts/demo/seed.mjs --out demo-mock-styles
-//   runtime/node/node.exe scripts/smoke/styles.mjs --prepare demo-mock-styles/data/studio.db
 //   NAI_MOCK=1 NAI_MOCK_DELAY_MS=300 STUDIO_DATA_DIR=<repo>/demo-mock-styles/data \
 //     runtime/node/node.exe node_modules/vite/bin/vite.js dev --port 3105 --strictPort
 //   PW_CORE=<playwright-core> runtime/node/node.exe scripts/smoke/styles.mjs \
 //     http://127.0.0.1:3105 demo-mock-styles/data/studio.db
 //
-// Needs a NEW seed each run (the migration runs once per DB).
+// Needs a NEW seed each run (refuses when the fixtures are already there).
 // Args / env: argv[2] / SMOKE_BASE, argv[3] / SMOKE_DB, PW_CORE, CHROME,
 //   SMOKE_OUT (screenshots).
 import fs from 'node:fs'
@@ -62,104 +51,6 @@ const sharp = require('sharp')
 const P1 = 5 // 6 scenes, 1 character
 const P2 = 2 // 12 scenes
 const P3 = 4
-
-// ───────────────────────── --prepare ─────────────────────────
-if (process.argv[2] === '--prepare') {
-  const dbPath = path.resolve(process.argv[3] ?? 'demo-mock-styles/data/studio.db')
-  const db = new Database(dbPath, { fileMustExist: true })
-  const q1 = (sql, ...a) => db.prepare(sql).get(...a)
-  const q = (sql, ...a) => db.prepare(sql).all(...a)
-  const run = (sql, ...a) => db.prepare(sql).run(...a)
-  if (q1(`select 1 from settings where key = 'styles_migrated'`)) {
-    console.error('REFUSING: this DB was already migrated (seed a new one)')
-    process.exit(2)
-  }
-  const bundle = (name, f) =>
-    Number(
-      run(
-        `insert into prompt_bundles (name, kind, content, negative, style_params, loras, wildcard_mode)
-         values (?, ?, ?, ?, ?, ?, ?)`,
-        name,
-        f.kind,
-        f.content,
-        f.negative ?? '',
-        f.styleParams ? JSON.stringify(f.styleParams) : null,
-        JSON.stringify(f.loras ?? []),
-        f.mode ?? 'random',
-      ).lastInsertRowid,
-    )
-  const water = bundle('sm-water', {
-    kind: 'style',
-    content: 'watercolor (medium), soft edges',
-    negative: 'photo',
-    styleParams: { steps: 37, cfgRescale: 0.16 },
-  })
-  const oil = bundle('sm-oil', {
-    kind: 'style',
-    content: 'oil painting (medium)',
-    negative: 'flat color',
-    styleParams: { scale: 7.5 },
-  })
-  bundle('sm-ink', {
-    kind: 'style',
-    content: 'ink sketch',
-    loras: [{ name: 'ink.safetensors', strength: 0.7, triggers: ['inky'] }],
-  })
-  bundle('sm-wc', {
-    kind: 'wildcard',
-    mode: 'sequential',
-    content: '@{bundle:sm-water}\n@{bundle:sm-oil}',
-  })
-  bundle('sm-textref', { kind: 'text', content: '@{bundle:sm-oil}, extra' })
-  // uploaded preview of sm-oil
-  const dataDir = path.dirname(dbPath)
-  fs.mkdirSync(path.join(dataDir, 'bundle-previews'), { recursive: true })
-  await sharp({
-    create: { width: 64, height: 96, channels: 3, background: '#a06030' },
-  })
-    .webp()
-    .toFile(path.join(dataDir, 'bundle-previews', `${oil}.webp`))
-  run(
-    'update prompt_bundles set preview_path = ? where id = ?',
-    `data/bundle-previews/${oil}.webp`,
-    oil,
-  )
-  // an image linked to sm-water
-  const img = q1('select id from generated_images order by id limit 1')
-  run('insert into image_bundles (image_id, bundle_id) values (?, ?)', img.id, water)
-
-  // P1: per-scene style through the `look` placeholder (2nd scene = oil)
-  run(
-    'update projects set general_prompt = ? where id = ?',
-    '1girl, @{slot:look}, maid',
-    P1,
-  )
-  const scenes1 = q(
-    `select ps.id, ps.placeholders from project_scenes ps
-       join project_scene_packs sp on sp.id = ps.project_scene_pack_id
-      where sp.project_id = ? order by sp.sort_order, sp.id, ps.sort_order, ps.id`,
-    P1,
-  )
-  scenes1.forEach((s, i) => {
-    const ph = JSON.parse(s.placeholders || '{}')
-    ph.look = i === 1 ? '@{bundle:sm-oil}' : '@{bundle:sm-water}'
-    run('update project_scenes set placeholders = ? where id = ?', JSON.stringify(ph), s.id)
-  })
-  const char1 = q1('select id from characters where project_id = ? order by slot_index', P1)
-  run('update characters set char_prompt = ? where id = ?', 'smile, @{bundle:sm-ink}', char1.id)
-  // P2: style wildcard in the general prompt
-  run('update projects set general_prompt = ? where id = ?', '@{bundle:sm-wc}, 2girls', P2)
-  // P3: static style
-  run('update projects set general_prompt = ? where id = ?', '@{bundle:sm-oil}, cat', P3)
-  // a template scene value
-  const tpl = q1('select id, placeholders from scenes order by id limit 1')
-  const tph = JSON.parse(tpl.placeholders || '{}')
-  tph.look = '@{bundle:sm-water}'
-  run('update scenes set placeholders = ? where id = ?', JSON.stringify(tph), tpl.id)
-  db.close()
-  console.log(`prepared ${dbPath}: 3 style bundles + references (P1 ${P1}, P2 ${P2}, P3 ${P3})`)
-  process.exit(0)
-}
 
 // ───────────────────────── smoke ─────────────────────────
 const PW_CORE =
@@ -313,7 +204,7 @@ async function buildNaiPng(file, comment) {
   )
 }
 
-// ── preflight (Quick old state goes in before /generate is ever loaded) ──
+// ── preflight ──
 await open('/')
 const badge = await page
   .locator('[data-testid="mock-badge"]')
@@ -326,9 +217,73 @@ if (!badge)
     `${BASE} does not show the MOCK badge (server not started with NAI_MOCK=1)`,
   )
 if (!idle()) refuse('the queue of that DB is not idle (pending/running jobs)')
-if (!q1(`select 1 from styles where name = 'sm-water'`))
-  refuse('no migrated sm-water style (run --prepare on a new seed before starting the server)')
+if (q1(`select 1 from styles where name = 'sm-water'`))
+  refuse('the fixtures are already in this DB (seed a new one)')
 check(true, 'preflight: MOCK badge visible, queue idle')
+
+// ── fixtures (straight into the throwaway DB) ──
+const addStyle = (name, f) =>
+  Number(
+    run(
+      `insert into styles (name, engine, prompt, negative, params, loras)
+       values (?, ?, ?, ?, ?, ?)`,
+      name,
+      f.engine,
+      f.prompt,
+      f.negative ?? '',
+      f.params ? JSON.stringify(f.params) : null,
+      JSON.stringify(f.loras ?? []),
+    ).lastInsertRowid,
+  )
+const waterId = addStyle('sm-water', {
+  engine: 'nai',
+  prompt: 'watercolor (medium), soft edges',
+  negative: 'photo',
+  params: { steps: 37, cfgRescale: 0.16 },
+})
+const oilId = addStyle('sm-oil', {
+  engine: 'nai',
+  prompt: 'oil painting (medium)',
+  negative: 'flat color',
+  params: { scale: 7.5 },
+})
+addStyle('sm-ink', {
+  engine: 'comfyui',
+  prompt: 'ink sketch',
+  loras: [{ name: 'ink.safetensors', strength: 0.7, triggers: ['inky'] }],
+})
+fs.mkdirSync(path.join(DATA_DIR, 'style-previews'), { recursive: true })
+await sharp({
+  create: { width: 64, height: 96, channels: 3, background: '#a06030' },
+})
+  .webp()
+  .toFile(path.join(DATA_DIR, 'style-previews', `${oilId}.webp`))
+run(
+  'update styles set preview_path = ? where id = ?',
+  `data/style-previews/${oilId}.webp`,
+  oilId,
+)
+const firstImage = q1('select id from generated_images order by id limit 1').id
+run('insert into image_styles (image_id, style_id) values (?, ?)', firstImage, waterId)
+const setProjectStyle = (pid, style) => {
+  const p = JSON.parse(q1('select parameters p from projects where id = ?', pid).p || '{}')
+  run('update projects set parameters = ? where id = ?', JSON.stringify({ ...p, style }), pid)
+}
+run('update projects set general_prompt = ? where id = ?', '1girl, maid', P1)
+setProjectStyle(P1, { mode: 'single', ids: [waterId], pick: 'random' })
+setProjectStyle(P3, { mode: 'single', ids: [oilId], pick: 'random' })
+{
+  const sc = q(
+    `select ps.id from project_scenes ps join project_scene_packs sp on sp.id = ps.project_scene_pack_id
+      where sp.project_id = ? order by sp.sort_order, sp.id, ps.sort_order, ps.id`,
+    P1,
+  )
+  run(
+    'update project_scenes set style = ? where id = ?',
+    JSON.stringify({ mode: 'single', ids: [oilId], pick: 'random' }),
+    sc[1].id,
+  )
+}
 
 const styleRow = (name) => q1('select * from styles where name = ?', name)
 const S = {
@@ -364,100 +319,17 @@ const linkedStyles = (imageId) =>
     (r) => r.s,
   )
 
-// ── 1. migration ──
-check(
-  !!S.water &&
-    !!S.oil &&
-    !!S.ink &&
-    S.water.prompt === 'watercolor (medium), soft edges' &&
-    S.water.negative === 'photo' &&
-    json(S.water.params)?.steps === 37 &&
-    json(S.ink.loras)?.[0]?.name === 'ink.safetensors',
-  'migration: 3 style bundles → styles rows (prompt, negative, params, LoRAs)',
-)
-check(
-  S.ink?.engine === 'comfyui' && S.water?.engine === 'nai' && S.oil?.engine === 'nai',
-  `migration: engine from the old bundle (LoRAs → ComfyUI) ink=${S.ink?.engine} water=${S.water?.engine}`,
-)
-check(
-  q1(`select count(*) c from prompt_bundles where kind = 'style'`).c === 0 &&
-    q1(`select 1 from prompt_bundles where name = 'sm-wc'`) != null,
-  'migration: style bundles deleted, the wildcard bundle kept',
-)
-check(
-  S.oil?.preview_path === `data/style-previews/${S.oil?.id}.webp` &&
-    fs.existsSync(path.join(DATA_DIR, 'style-previews', `${S.oil?.id}.webp`)),
-  `migration: sm-oil preview copied to style-previews (${S.oil?.preview_path})`,
-)
-const firstImage = q1('select id from generated_images order by id limit 1').id
-check(
-  linkedStyles(firstImage).includes(S.water?.id),
-  'migration: image_bundles link → image_styles',
-)
+// ── 1. fixtures on /styles ──
 const p1Scenes = scenesOf(P1)
-check(
-  sameChoice(projStyle(P1), 'single', [S.water.id]),
-  `migration P1: project style = water (majority) ${JSON.stringify(projStyle(P1))}`,
-)
-check(
-  sameChoice(json(p1Scenes[1].style), 'single', [S.oil.id]) &&
-    p1Scenes.filter((_, i) => i !== 1).every((s) => s.style == null),
-  'migration P1: 2nd scene "this scene only" = oil, the others follow',
-)
-check(
-  p1Scenes.every((s) => !(s.placeholders ?? '').includes('@{bundle:')) &&
-    json(p1Scenes[0].placeholders)?.look === '',
-  'migration P1: adopted scene refs removed from the placeholder values',
-)
-check(
-  q1('select char_prompt c from characters where project_id = ? order by slot_index', P1).c ===
-    'smile, ink sketch',
-  'migration P1: character prompt ref → style text',
-)
-check(
-  sameChoice(projStyle(P2), 'multi', [S.water.id, S.oil.id], 'sequential') &&
-    q1('select general_prompt g from projects where id = ?', P2).g === '2girls',
-  `migration P2: style wildcard → several, in order (${JSON.stringify(projStyle(P2))})`,
-)
-check(
-  sameChoice(projStyle(P3), 'single', [S.oil.id]) &&
-    q1('select general_prompt g from projects where id = ?', P3).g === 'cat',
-  'migration P3: static ref → one style, removed from the prompt',
-)
-check(
-  q1(`select content c from prompt_bundles where name = 'sm-textref'`).c ===
-    'oil painting (medium), extra' &&
-    json(q1('select placeholders p from scenes order by id limit 1').p)?.look ===
-      'watercolor (medium), soft edges',
-  'migration: text bundle + template scene refs → style text',
-)
-const summary = json(q1(`select value v from settings where key = 'styles_migrated'`)?.v)
-check(
-  summary?.styles === 3 && summary?.lostLoraRefs === 1 && summary?.seen === false,
-  `migration summary (${JSON.stringify(summary)})`,
-)
-await open('/bundles')
-await page.locator('[data-list-row]').first().waitFor({ timeout: 15000 })
-check(
-  (await page.locator('[data-list-row]', { hasText: 'sm-water' }).count()) === 0 &&
-    (await page.locator('[data-list-row]', { hasText: 'sm-wc' }).count()) === 1,
-  'bundles page: no style bundles listed',
-)
-
-// no migration notice on /styles (the move is silent)
 await open('/styles')
 await page.locator('[data-style-item]').first().waitFor({ timeout: 10000 })
 await sleep(800)
-check(
-  (await page.locator('[role="dialog"]').count()) === 0,
-  'styles page: no migration notice dialog',
-)
 check(
   await page
     .locator(`[data-style-item="${S.oil.id}"] img[src*="/api/style-previews/"]`)
     .evaluate((img) => img.complete && img.naturalWidth > 0)
     .catch(() => false),
-  'styles list: sm-oil thumbnail from the copied preview loads',
+  'styles list: sm-oil thumbnail from the uploaded preview loads',
 )
 
 // ── 2. /styles CRUD ──
@@ -683,7 +555,7 @@ check(
   (await styleSection.locator('[data-style-choice]').getAttribute('data-style-choice')) ===
     'single' &&
     /sm-water/.test(await styleSection.locator('[data-style-select]').innerText()),
-  'Params: migrated project shows One · sm-water',
+  'Params: the project shows One · sm-water',
 )
 check(
   (await page.locator('[data-param-value="steps"]').innerText()) === 'Style · 37' &&
@@ -1098,64 +970,24 @@ check(
   await page.keyboard.press('Escape')
 }
 
-// ── 8. Quick: old local state converted once ──
+// ── 8. Quick: Several in order from the local state ──
 const QUICK_KEY = '87studio-quick-generate'
-const oldQuick = {
-  generalPrompt: '@{bundle:sm-wc}, quickgirl',
-  negativePrompt: 'qneg, @{bundle:sm-ink}',
-  characters: [],
-  parameters: {},
-  count: 2,
-}
 await page.evaluate(
-  ([k, v]) => {
-    localStorage.removeItem('87studio-quick-styles-migrated')
-    localStorage.setItem(k, JSON.stringify(v))
-  },
-  [QUICK_KEY, oldQuick],
+  ([k, v]) => localStorage.setItem(k, JSON.stringify(v)),
+  [
+    QUICK_KEY,
+    {
+      generalPrompt: 'quickgirl',
+      negativePrompt: 'qneg',
+      characters: [],
+      parameters: {
+        style: { mode: 'multi', ids: [S.water.id, S.oil.id], pick: 'sequential' },
+      },
+      count: 2,
+    },
+  ],
 )
 await open('/generate')
-const quickState = () =>
-  page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? 'null'), QUICK_KEY)
-const converted = await until(
-  async () => {
-    const s = await quickState()
-    return s?.parameters?.style ? s : null
-  },
-  10000,
-  'quick state converted',
-)
-check(
-  sameChoice(converted?.parameters?.style, 'multi', [S.water.id, S.oil.id], 'sequential') &&
-    converted?.generalPrompt === 'quickgirl' &&
-    converted?.negativePrompt === 'qneg, ink sketch',
-  `Quick: converted once (${JSON.stringify(converted?.parameters?.style)}, "${converted?.generalPrompt}", "${converted?.negativePrompt}")`,
-)
-check(
-  (await page.evaluate(() => localStorage.getItem('87studio-quick-styles-migrated'))) != null,
-  'Quick: migration marker stored',
-)
-// a reload does not convert again (old refs put back stay as they are)
-await page.evaluate(
-  ([k, v]) => localStorage.setItem(k, JSON.stringify(v)),
-  [QUICK_KEY, { ...oldQuick, parameters: { style: converted.parameters.style } }],
-)
-await page.reload({ waitUntil: 'load' })
-// the agent client channel (SSE) never lets the network go idle
-await page.waitForTimeout(800)
-await sleep(1500)
-check(
-  (await quickState())?.generalPrompt === '@{bundle:sm-wc}, quickgirl',
-  'Quick: second load does not convert again',
-)
-// generate with the migrated choice (plain prompt)
-await page.evaluate(
-  ([k, v]) => localStorage.setItem(k, JSON.stringify(v)),
-  [QUICK_KEY, { ...converted, generalPrompt: 'quickgirl', count: 2 }],
-)
-await page.reload({ waitUntil: 'load' })
-// the agent client channel (SSE) never lets the network go idle
-await page.waitForTimeout(800)
 await page.getByRole('tab', { name: 'Params' }).click().catch(() => {})
 check(
   (await styleSection

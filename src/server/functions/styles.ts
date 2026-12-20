@@ -1,6 +1,5 @@
 /**
- * Styles (그림체): CRUD, "Save as style" and the migration record for Quick Generate
- * (spec `2026-12-20-styles-split-design.md`). The choice lives in project /
+ * Styles (그림체): CRUD and "Save as style" (spec `2026-12-20-styles-split-design.md`). The choice lives in project /
  * Quick `parameters.style` and `project_scenes.style` (`@/lib/styles`).
  */
 import { createServerFn } from '@tanstack/react-start'
@@ -9,10 +8,6 @@ import { db } from '../db'
 import { generatedImages, imageStyles, styles } from '../db/schema'
 import { createLogger } from '../services/logger'
 import { writePreviewImage } from '../services/preview-image'
-import {
-  STYLE_PREVIEW_DIR,
-  readStyleMigrationRecord,
-} from '../services/style-migration-runner'
 import * as styleWrites from '../services/writes/styles'
 import {
   cleanName,
@@ -26,6 +21,8 @@ import type { StyleDbRow } from '../services/writes/styles'
 import { formatStyleSummary, sanitizeStyleEngine } from '@/lib/style-bundles'
 
 const log = createLogger('fn.styles')
+
+const STYLE_PREVIEW_DIR = 'data/style-previews'
 
 /** Thumbnail URL: chosen image → uploaded preview → null (icon). */
 function thumbUrl(r: StyleDbRow, thumbnailPath: string | null): string | null {
@@ -265,8 +262,3 @@ export const createStyleFromImage = createServerFn({ method: 'POST' })
     })
     return { id: style.id, name, previewPath }
   })
-
-/** Migration record for the Quick Generate client (`migrateQuickState`); null = not migrated. */
-export const getStyleMigrationRecord = createServerFn({
-  method: 'GET',
-}).handler(async () => readStyleMigrationRecord(db))

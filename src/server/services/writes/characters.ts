@@ -60,7 +60,7 @@ export async function updateCharacter(data: {
   /** Link / unlink a library character (null = unlink) */
   libraryCharacterId?: number | null
   /** Default outfit: ordered outfit item ids */
-  outfitItemIds?: Array<number | OutfitEntry>
+  outfitItemIds?: Array<OutfitEntry>
   /** Slot defaults for local axes: { [axisId]: valueId } */
   axisValues?: Record<string, number>
   /** PositionSpec (null/ai = AI decides) */

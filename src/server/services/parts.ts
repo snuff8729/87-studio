@@ -310,7 +310,7 @@ export function loadLibraryData(
   }
 }
 
-/** Remap item ids of a stored outfit list (entries or legacy ids); vars kept. */
+/** Remap item ids of a stored outfit list; vars kept. */
 export function remapOutfitEntries(
   raw: string | null,
   itemMap: Map<number, number>,

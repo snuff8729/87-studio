@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   effectiveStyleChoice,
   engineSwitchLosses,
-  inferStyleEngine,
   otherEngineIds,
   paramsEngine,
   prependStylePrompt,
@@ -14,7 +13,6 @@ import {
   snapshotChoice,
   snapshotForEngine,
   styleChoiceSummary,
-  styleFitsEngine,
   stylesForEngine,
 } from '../styles'
 import type { StyleSnapshot } from '../styles'
@@ -26,6 +24,7 @@ const snap = (id: number, name: string): StyleSnapshot => ({
   negative: '',
   params: {},
   loras: [],
+  engine: 'nai',
 })
 const a = snap(1, 'a')
 const b = snap(2, 'b')
@@ -164,12 +163,9 @@ describe('resolveSnapshotTexts', () => {
 describe('one engine per style', () => {
   const nai = { ...snap(1, 'n'), engine: 'nai' as const }
   const comfy = { ...snap(2, 'c'), engine: 'comfyui' as const }
-  const old = snap(3, 'old') // copy from an old job (no engine)
+  const nai2 = { ...snap(3, 'n2'), engine: 'nai' as const }
 
-  it('styleFitsEngine / paramsEngine', () => {
-    expect(styleFitsEngine('nai', 'nai')).toBe(true)
-    expect(styleFitsEngine('comfyui', 'nai')).toBe(false)
-    expect(styleFitsEngine(undefined, 'comfyui')).toBe(true)
+  it('paramsEngine', () => {
     expect(paramsEngine({ engine: 'comfyui' })).toBe('comfyui')
     expect(paramsEngine({})).toBe('nai')
     expect(paramsEngine({ engine: 'x' })).toBe('nai')
@@ -202,10 +198,10 @@ describe('one engine per style', () => {
   })
 
   it('snapshotForEngine drops the other engine; empty → no style', () => {
-    const s = { pick: 'random' as const, styles: [nai, comfy, old] }
+    const s = { pick: 'random' as const, styles: [nai, comfy, nai2] }
     expect(snapshotForEngine(s, 'nai')?.styles.map((x) => x.id)).toEqual([1, 3])
     expect(snapshotForEngine(s, 'comfyui')?.styles.map((x) => x.id)).toEqual([
-      2, 3,
+      2,
     ])
     const onlyComfy = { pick: 'single' as const, styles: [comfy] }
     expect(snapshotForEngine(onlyComfy, 'nai')).toBeUndefined()
@@ -231,12 +227,5 @@ describe('one engine per style', () => {
       sampler: false,
       loras: 0,
     })
-  })
-
-  it('inferStyleEngine: LoRAs or ComfyUI names → ComfyUI', () => {
-    expect(inferStyleEngine({}, 1)).toBe('comfyui')
-    expect(inferStyleEngine({ comfyScheduler: 'simple' }, 0)).toBe('comfyui')
-    expect(inferStyleEngine({ sampler: 'k_euler' }, 0)).toBe('nai')
-    expect(inferStyleEngine({}, 0)).toBe('nai')
   })
 })

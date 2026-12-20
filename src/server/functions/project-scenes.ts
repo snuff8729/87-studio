@@ -169,7 +169,7 @@ export const updateCharacterOverrideParts = createServerFn({ method: 'POST' })
       sceneId: number
       characterId: number
       axisValues?: Record<string, number>
-      outfitItemIds?: Array<number | OutfitEntry> | null
+      outfitItemIds?: Array<OutfitEntry> | null
     }) => data,
   )
   .handler(async ({ data }) => sceneWrites.updateCharacterOverrideParts(data))
