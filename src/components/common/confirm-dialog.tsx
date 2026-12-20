@@ -17,6 +17,8 @@ interface ConfirmDialogBaseProps {
   description: string
   actionLabel?: string
   variant?: 'destructive' | 'default'
+  /** Extra attributes on the dialog content (e.g. `data-agent-dialog`) */
+  contentAttrs?: Record<`data-${string}`, string>
   /** Extra content under the description (e.g. an opt-in checkbox) */
   children?: React.ReactNode
   onConfirm: () => void | Promise<void>
@@ -42,6 +44,7 @@ export function ConfirmDialog({
   description,
   actionLabel,
   variant = 'destructive',
+  contentAttrs,
   children,
   onConfirm,
   open: controlledOpen,
@@ -68,7 +71,7 @@ export function ConfirmDialog({
   return (
     <AlertDialog open={open} onOpenChange={setOpen}>
       {trigger && <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>}
-      <AlertDialogContent>
+      <AlertDialogContent {...contentAttrs}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>

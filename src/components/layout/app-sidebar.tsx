@@ -25,6 +25,7 @@ import { SidebarAccountRow } from '@/components/account/nai-account'
 import { useTranslation } from '@/lib/i18n'
 import { useDataStatus } from '@/components/datasets/use-data-files'
 import { getAppInfo } from '@/server/functions/settings'
+import { AgentSidebarButton } from '@/components/agent/agent-sidebar-button'
 
 function NavMenuItem({
   item,
@@ -153,7 +154,10 @@ export function AppSidebar() {
         )}
         {(isMobile || state !== 'collapsed') && <QueueStatusWidget />}
         <SidebarAccountRow />
-        <SidebarMenu>{renderGroup('footer')}</SidebarMenu>
+        <SidebarMenu>
+          <AgentSidebarButton />
+          {renderGroup('footer')}
+        </SidebarMenu>
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>
