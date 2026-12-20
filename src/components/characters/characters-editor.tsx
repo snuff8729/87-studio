@@ -8,9 +8,9 @@ import {
   MoreVerticalIcon,
 } from '@hugeicons/core-free-icons'
 import { CharacterPositionField } from './character-position-field'
-import { setAgentCharacterFocus } from '@/components/agent/selection-store'
 import type { PositionSpec } from '@/lib/character-positions'
 import type { SortableId } from '@/components/common/sortable-list/sortable-list'
+import { setAgentCharacterFocus } from '@/components/agent/selection-store'
 import { PromptEditorHeader } from '@/components/prompt-editor/prompt-editor-header'
 import { ExpandedEditorDialog } from '@/components/prompt-editor/expanded-editor-dialog'
 import { LazyPromptEditor } from '@/components/quick-generate/lazy-prompt-editor'
