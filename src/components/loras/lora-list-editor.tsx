@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
@@ -23,7 +23,10 @@ import type { LoraEntry } from '@/lib/loras'
 import {
   LORA_STRENGTH_MAX,
   LORA_STRENGTH_MIN,
+  STRENGTH_DRAFT_RE,
   loraDisplayName,
+  parseStrengthDraft,
+  roundStrength,
 } from '@/lib/loras'
 import { Input } from '@/components/ui/input'
 import { Slider } from '@/components/ui/slider'
@@ -54,9 +57,7 @@ export type LoraSectionKind =
   | 'style'
   | 'template'
 
-const clampStrength = (v: number) =>
-  Math.round(Math.min(LORA_STRENGTH_MAX, Math.max(LORA_STRENGTH_MIN, v)) * 100) /
-  100
+const STRENGTH_STEP = 0.05
 
 /** Strength: value button → Popover with a number input + slider. */
 export function StrengthControl({
@@ -70,7 +71,24 @@ export function StrengthControl({
 }) {
   const { t } = useTranslation()
   const [text, setText] = useState(formatStrength(value))
-  useEffect(() => setText(formatStrength(value)), [value])
+  // While the input is focused the typed text stays as typed; `value` only
+  // rewrites it when not focused (slider, outside changes) or on commit.
+  const focused = useRef(false)
+  useEffect(() => {
+    if (!focused.current) setText(formatStrength(value))
+  }, [value])
+  /** Blur / Enter: typed value (or the current value if empty/invalid) → `0.00`. */
+  const commit = () => {
+    const n = parseStrengthDraft(text)
+    if (n !== null && n !== value) onChange?.(n)
+    setText(formatStrength(n ?? value))
+  }
+  /** ArrowUp / ArrowDown: ±0.05 */
+  const nudge = (dir: 1 | -1) => {
+    const v = roundStrength((parseStrengthDraft(text) ?? value) + dir * STRENGTH_STEP)
+    onChange?.(v)
+    setText(formatStrength(v))
+  }
 
   const label = (
     <>
@@ -107,19 +125,35 @@ export function StrengthControl({
             {t('loras.strength')}
           </span>
           <Input
-            type="number"
+            type="text"
             inputMode="decimal"
-            step={0.05}
-            min={LORA_STRENGTH_MIN}
-            max={LORA_STRENGTH_MAX}
+            autoComplete="off"
+            spellCheck={false}
             value={text}
-            onChange={(e) => {
-              setText(e.target.value)
-              const n = Number(e.target.value)
-              if (e.target.value.trim() !== '' && Number.isFinite(n))
-                onChange(clampStrength(n))
+            onFocus={(e) => {
+              focused.current = true
+              e.currentTarget.select()
             }}
-            onBlur={() => setText(formatStrength(value))}
+            onChange={(e) => {
+              const next = e.target.value.trim()
+              if (!STRENGTH_DRAFT_RE.test(next)) return
+              setText(next)
+              const n = parseStrengthDraft(next)
+              if (n !== null && n !== value) onChange(n)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                commit()
+              } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                e.preventDefault()
+                nudge(e.key === 'ArrowUp' ? 1 : -1)
+              }
+            }}
+            onBlur={() => {
+              focused.current = false
+              commit()
+            }}
             className="h-7 w-20 text-right font-mono text-xs"
             data-lora-strength-input
           />
@@ -129,7 +163,7 @@ export function StrengthControl({
           max={LORA_STRENGTH_MAX}
           step={0.05}
           value={[value]}
-          onValueChange={([v]) => onChange(clampStrength(v))}
+          onValueChange={([v]) => onChange(roundStrength(v))}
           aria-label={t('loras.strength')}
         />
         <div className="flex justify-between text-[10px] text-muted-foreground tabular-nums">
