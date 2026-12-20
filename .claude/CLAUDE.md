@@ -191,6 +191,7 @@ src/
 │   ├── loras/                 # 로라 UI: lora-list-editor(공용 줄 편집기 LoraListEditor/LoraRow/StrengthControl/TriggerChips), lora-picker(＋ Popover+Command), lora-detail(/loras 상세), scene-loras-section(SceneView), character-loras-field(Chars 탭), bulk-loras-dialog(선택 헤더 ⋯ "로라…"), applied-loras-list(생성 정보), lora-thumb, use-loras(쿼리 훅), use-lora-draft(디바운스 저장)
 │   ├── styles/                # 그림체 UI: style-detail(/styles 상세, 800ms 자동 저장), style-choice-picker(공용 선택기 없음/하나/여러 개 + 랜덤/순서대로, StyleThumb), scene-style-row(SceneView 그림체 줄), bulk-style-dialog(선택 헤더 ⋯ "그림체…"), use-styles(쿼리 훅), use-quick-styles-migration(Quick 로컬 상태 1회 변환)
 │   ├── comfy/                 # ComfyUI 엔진 UI: comfy-settings-card(설정 카드), folder-browser-dialog(서버 폴더 찾아보기), workflow-browser-dialog(워크플로 등록), workflow-status-badge, comfy-generate(Generate 차단 이유·토스트·Refs 안내), use-comfy(쿼리 훅)
+│   ├── agent/                 # 스튜디오 에이전트 UI: agent-provider(전역 상태·단축키·스트림), agent-window(플로팅 창)/agent-sheet(모바일), agent-body·session-list(세션), timeline·agent-row·agent-details·system-rows·turn-footer(타임라인), composer·slash-menu·attachment-tray·queued-panel·context-ring·gallery-picker-dialog(입력), agent-settings-card(설정), screen-reporter(현재 화면 보고)
 │   ├── queue/                 # 큐 컴포넌트
 │   │   └── queue-status-widget.tsx  # 큐 상태 위젯
 │   └── workspace/             # 워크스페이스 컴포넌트
@@ -331,6 +332,8 @@ scripts/smoke/wildcard.mjs     # 와일드카드 번들 스모크 (NAI_MOCK 서�
 scripts/smoke/fake-comfy.mjs   # 가짜 ComfyUI 서버 (`--port 8199 [--fail-validation] [--fail-exec] [--history-delay ms] [--images n] [--log file]`; /system_stats·/object_info(픽스처)·/prompt(본문을 jsonl에 기록, COMBO 값 검증)·/history·/view(sharp PNG)·/interrupt; `GET /queue`(아직 안 끝난 프롬프트); `POST /__control`로 down·실패·지연·장수 토글 + 진행 중 프롬프트에 `interruptExternal`(ComfyUI에서 중단) / `vanish`(대기열에서 삭제), `GET /__state`)
 scripts/smoke/comfy.mjs        # ComfyUI 엔진 스모크 (NAI_MOCK 서버 + fake-comfy 전용, 새 seed 필요, 실제 쓰기; `FAKE_COMFY`, `COMFY_FIXTURE_DIR`(픽스처 복사 위치): 설정·노드 설치·등록·배지, 워크스페이스 2씬×2·Quick, 시드/본문/metadata 교차검증, 2장 실행, 연결 끊김·node_errors·재저장 Retry·준비 안 됨 Retry, 없는 값 경고(등록·배지·Params, Generate 허용) → 2씬 중 1씬 검증 실패 → 고친 저장본 → 재시도 시 대기 씬까지 새 사본, ComfyUI에서 중단/삭제 문구 + 재시도, 재설치 시 옛 파일 제거, extra_pnginfo, 실행 중 일시정지/취소 interrupt, 이름 변경/삭제/복원, 1440/390)
 scripts/smoke/loras.mjs        # 로라 스모크 (NAI_MOCK 서버 + fake-comfy 전용, 실제 쓰기, 같은 데이터로 재실행 가능(시작 시 스모크 프로젝트·라이브러리 캐릭터·그림체의 로라 상태를 DB로 초기화); 픽스처 복사본에 헤더만 있는 가짜 safetensors(fake object_info의 로라 이름 전부, bibi_v6 trigger_phrase, crosscore ss_tag_frequency, 한자 이름 + .preview.png)와 87 LoRA 노드가 든 `로라.json`을 만듦: /loras 목록·키워드·썸네일·기본 강도, ComfyUI 꺼짐 → 폴더 목록, 프로젝트/라이브러리 캐릭터/씬(끄기 포함)/그림체 로라 → 87 LoRA 노드 `loras`·트리거 자리·image_loras·metadata.loras·PNG iTXt, Quick 와일드카드 그림체 2옵션, NovelAI 무적용, 87 LoRA 노드 없는 워크플로 경고, 이미지 상세·갤러리 ?lora=·번들로 저장, 씬 템플릿 → 적용, 1440/390)
+scripts/smoke/fake-llm.mjs     # 가짜 OpenAI 호환 LLM (`--port 8299 [--log file]`, 로그 기본 OS 임시 폴더; `[[s:<시나리오>]]` 마커로 응답 선택: text·think·tools·bad-json·images·sql-settings·sql·slow·long; 제목/요약 요청은 `Fake title`/`Fake summary`, `ping` 도구 요청엔 도구 호출; `POST /__control {failNext: auth|context|network, delayMs}`, `GET /__state`, `GET /__requests?since=N`)
+scripts/smoke/agent.mjs        # 스튜디오 에이전트 스모크 (NAI_MOCK 서버 + fake-llm 전용, 실제 쓰기: 설정 카드·연결 확인, 단축키(/·워크스페이스·갤러리·Quick)·창 이동/크기 유지, 텍스트·제목·안 읽음 점, Thinking, 도구 그룹·펼침·↗, 화면 JSON, 잘못된 인자, view_images(image_url·오버레이), settings 조회 차단, Stop·대기 메시지 자동 전송, 인증 오류 + 다시 시도, /rename /new /clear /compact·자동 압축, 📎 갤러리 첨부, 보관/복원/삭제, 390 시트·상세 시트; DB 읽기전용 교차검증)
 scripts/smoke/fixtures/comfy/  # 가짜 ComfyUI 폴더 (`ComfyUI/main.py`, `custom_nodes/`, `user/default/workflows/{정상,87없음,저장필요,없는값}.json` — 정상 = 확장이 저장한 실제 파일)
 scripts/comfy-test-instance.mjs # 실제 ComfyUI 테스트 인스턴스 `start|stop|restart|status` (포트 8189, `--cpu`, 임시 user/custom_nodes/output/temp/input, 기본은 87 노드만 로드; 8188 거부, PID로만 종료)
 scripts/comfy-nodes-check.mjs  # 노드 묶음 검사 (fingerprint 벡터 + 8189 인스턴스 실행 검사, `--ui`면 저장 훅까지)
@@ -1148,6 +1151,26 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 - **로라 목록 `/loras`** (사이드바 Library, MasterDetail, `?lora=`): 이름 목록 = ComfyUI 연결 시 `object_info.LoraLoader.lora_name`, 아니면 `<comfy_dir>/models/loras` 재귀 스캔(`.safetensors .ckpt .pt .bin .pth .sft`, 안내 한 줄), 폴더도 없으면 설정 안내. DB 행만 있고 목록에 없으면 "파일 없음"(정보 유지). 처음 보는 파일은 safetensors 헤더만 읽어(8바이트 길이 + JSON, 상한 64MB) 행 생성: `modelspec.trigger_phrase` → 기본 켬, 없으면 `ss_tag_frequency` 상위 20(빈도순, 꺼짐). 상세: 키워드(누르면 기본 켬 토글, 드래그 순서, 추가(`source: 'user'`)·삭제, "파일에서 다시 읽기" = user 키워드 유지), 기본 강도, 메모, 이 로라를 쓴 이미지(핀 = 썸네일 지정, "갤러리에서 보기"). 썸네일 = 지정 이미지 → 헤더 `modelspec.thumbnail` → 같은 폴더 `<base>.preview.png|.png|.jpg|.jpeg|.webp`, 파일 썸네일은 장변 256 webp로 `data/lora-thumbs/<sha1(name)>.webp` 캐시(`/api/lora-thumbs/`)
 - 선택자(스모크): 줄 `data-lora-row`, 칩 `data-lora-trigger` + `data-on`, 섹션 `data-lora-section="project|character|scene|style|template"`, ＋ `data-lora-add` / 옵션 `data-lora-option`, 강도 `data-lora-strength(-input)`, 씬 끄기 `data-lora-off`, 목록 `data-lora-item`, 상세 `data-lora-detail`/`data-lora-keyword`+`data-default-on`, 생성 정보 `data-image-lora`/`data-lora-from`, 그림체로 저장 `data-save-lora`, 경고 `data-comfy-no-lora-node`
 - 테스트: `src/lib/__tests__/{loras,png-text,lora-meta}.test.ts`, `comfy-run`/`comfy-workflow-check`/`nai-metadata` 케이스, `src/server/services/__tests__/lora-library.test.ts`. 스모크 `scripts/smoke/loras.mjs`(comfy.mjs와 같은 준비: NAI_MOCK 서버 + fake-comfy; 같은 데이터로 재실행 가능)
+
+## 스튜디오 에이전트 (Studio Agent)
+
+- 스펙: `docs/superpowers/specs/2026-12-20-studio-agent-design.md`, 계획 `docs/superpowers/plans/2026-12-20-studio-agent-phase1.md` (gitignored). 1단계 = 읽기 전용 도구 + 대화 UI(쓰기·계획 도구는 2단계)
+- **LLM**: OpenAI 호환 `/chat/completions`(스트리밍, 도구 호출). SDK 없이 `fetch` + 자체 SSE 파서(`services/agent/llm-client.ts`). 서버 실행(`services/agent/runner.ts`, 세션당 1개 턴, 최대 40라운드), 이벤트는 SSE `GET /api/agent/stream?session=&after=`(`routes/api/agent/stream.ts`; item/session/gone), 클라이언트 `use-agent-stream.ts`(오류 2회면 폴링 폴백)
+- **설정** (`settings` 키, 설정 › 에이전트 `agent-settings-card.tsx`): `agent_base_url`, `agent_api_key`(클라이언트에는 마스킹만, `getSetting`/`getAllSettings`도 반환 안 함), `agent_model`, `agent_context_tokens`(기본 128000), `agent_vision`('1'), `agent_expand_reasoning`('0'), `agent_auto_screen`('1'), `agent_extra_instructions`, `agent_default_mode`(미사용). 연결 확인 = `ping` 도구 호출 지원 여부
+- **테이블** (마이그레이션 0027): `agent_sessions`(title, status idle|running|error|interrupted, queued JSON, summary, compacted_through_seq, context_tokens, last_seen_at, last_activity_at, archived_at) · `agent_items`(session_id CASCADE, seq UNIQUE, kind user|assistant|reasoning|tool|notice|divider, payload JSON, status running|done|error|canceled). 첨부 이미지는 `data/agent-attachments/`(`/api/agent-attachments/`)
+- **도구** (`services/agent/tools/`): get_current_screen, list_projects, get_project, get_scene, get_character, list_library, get_library_character, get_outfit_item, get_bundle, get_style, search_tags, preview_prompts, preview_quick, view_images, query(읽기 전용 SQL, worker + `settings` 테이블 차단 — EXPLAIN rootpage 비교)
+- **압축**: 컨텍스트 ≥80%면 다음 전송 전 자동, `/compact [지시]` 수동 → 구분선(✂). 최근 사용자 2턴 보존. 링: <70% 흐림, 70–90% 경고, >90% 위험
+- **UI**: 전역 플로팅 창(Ctrl/Cmd+Shift+L, 사이드바 하단 버튼 + 세션 점; 최소 420×360, 기본 760×680, 폭 ≥720이면 세션 목록 옆에; 다른 모달이 열려 있으면 그 안으로 포털), 모바일은 하단 시트. 타임라인은 Paseo 패턴: 한 행 컴포넌트(`agent-row.tsx`, 12px 아이콘·요약·↗·⚠, 상세는 최대 400px 자체 스크롤) + 한 상세 렌더러(`agent-details.tsx`), 표시 모드 full / tools(연속 도구 묶음, 기본) / turns, 턴 푸터(진행 중 시간 / "Worked for" + 복사). 입력: Enter 전송, 슬래시 `/compact /new /rename /clear`, 📎(현재 화면 칩·갤러리·업로드, 최대 8장), 진행 중 전송 = 대기열(편집·지금 보내기·취소), Stop. 오류 알림 + 다시 시도
+- localStorage: `87studio-agent-window`({rect, open, minimized}), `87studio-agent-session`, `87studio-agent-display`, `87studio-agent-list`
+- 순수 로직 `src/lib/agent/`(history, context, timeline, row-display, sent-images, session-dot, slash, screen, format; 테스트 `__tests__/`), 서버 `src/server/services/agent/`, server fn `src/server/functions/agent.ts`
+- **스모크** (실제 LLM 없이):
+  ```bash
+  node scripts/demo/seed.mjs --out demo-mock
+  NAI_MOCK=1 STUDIO_DATA_DIR=$PWD/demo-mock/data node node_modules/vite/bin/vite.js dev --port 3100 --strictPort
+  node scripts/smoke/fake-llm.mjs --port 8299
+  PW_CORE=<playwright-core> node scripts/smoke/agent.mjs http://127.0.0.1:3100 demo-mock/data/studio.db
+  ```
+  fake-llm 로그·dev 로그는 레포 밖에. 같은 데이터로 재실행 가능(매번 새 세션)
 
 ## NAI Mock 모드 (유료 API 없이 큐 테스트)
 
