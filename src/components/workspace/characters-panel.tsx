@@ -11,8 +11,11 @@ import {
 import type { CharacterPatch } from '@/components/characters/characters-editor'
 import type { PositionSpec } from '@/lib/character-positions'
 import type { Appearance } from '@/lib/scene-characters'
+import type { SavedEcho } from '@/lib/agent/sync-draft'
 import { CharactersEditor } from '@/components/characters/characters-editor'
 import { Segmented } from '@/components/common/segmented'
+import { ExternalChangeBar } from '@/components/common/external-change-bar'
+import { dropStaleEchoes, sameValue, syncFields } from '@/lib/agent/sync-draft'
 import { Label } from '@/components/ui/label'
 import { WorkspaceCharacterLoras } from '@/components/loras/character-loras-field'
 import { parseLoras } from '@/lib/loras'
@@ -56,6 +59,17 @@ interface Draft {
 
 const SAVE_DELAY_MS = 1000
 
+type DraftField = keyof Draft
+
+function serverDraft(c: ProjectCharacter): Draft {
+  return {
+    name: c.name,
+    prompt: c.charPrompt,
+    negative: c.charNegative,
+    position: parsePositionSpec(c.position) ?? AI_POSITION,
+  }
+}
+
 /**
  * Workspace Chars tab: edits are kept as local drafts and saved debounced
  * (flushed by Generate through the pending-saves registry).
@@ -90,6 +104,28 @@ export function CharactersPanel({
   const charactersRef = useRef(characters)
   charactersRef.current = characters
 
+  // Editor protection (outside/agent changes), per character and field:
+  // the server values each draft was last synced with (or last sent), which
+  // fields were typed into during the current focus, and fields held because
+  // the server changed while the user was typing (not saved until [Load] /
+  // keep mine)
+  const lastServerRef = useRef<Record<number, Draft | undefined>>({})
+  // Fields saved here whose refetch may still show the pre-save value
+  const echoesRef = useRef<Record<number, Map<string, SavedEcho> | undefined>>(
+    {},
+  )
+  const focusedRef = useRef(false)
+  const typedRef = useRef<Record<number, Set<DraftField> | undefined>>({})
+  const [held, setHeld] = useState<
+    Record<number, Array<DraftField> | undefined>
+  >({})
+  const heldRef = useRef(held)
+  heldRef.current = held
+  function setHeldNow(next: Record<number, Array<DraftField> | undefined>) {
+    heldRef.current = next
+    setHeld(next)
+  }
+
   function setDraftsNow(next: Record<number, Draft | undefined>) {
     draftsRef.current = next
     setDrafts(next)
@@ -100,27 +136,54 @@ export function CharactersPanel({
     const rest = { ...draftsRef.current }
     delete rest[id]
     setDraftsNow(rest)
+    delete lastServerRef.current[id]
+    delete echoesRef.current[id]
   }
 
   async function save(id: number, draft: Draft) {
+    // Only the fields changed here (not held ones), so an outside change to
+    // another field is not written back
+    const last = lastServerRef.current[id]
+    const holding = heldRef.current[id] ?? []
+    const changed = (k: DraftField) =>
+      !holding.includes(k) && (!last || !sameValue(draft[k], last[k]))
+    const writes: Partial<Draft> = {
+      ...(changed('name') && draft.name.trim() ? { name: draft.name } : {}),
+      ...(changed('prompt') && { prompt: draft.prompt }),
+      ...(changed('negative') && { negative: draft.negative }),
+      ...(changed('position') && { position: draft.position }),
+    }
     try {
       await updateCharacter({
         data: {
           id,
           // An empty name would leave an unlabeled chip: keep the stored one
-          ...(draft.name.trim() ? { name: draft.name } : {}),
-          charPrompt: draft.prompt,
-          charNegative: draft.negative,
-          position: draft.position,
+          ...(changed('name') && draft.name.trim() ? { name: draft.name } : {}),
+          ...(changed('prompt') && { charPrompt: draft.prompt }),
+          ...(changed('negative') && { charNegative: draft.negative }),
+          ...(changed('position') && { position: draft.position }),
         },
       })
+      // The baseline moves only now that the save landed; a refetch from
+      // before it (old values) is not an outside change
+      const cur = lastServerRef.current[id]
+      if (cur) {
+        const echoes = new Map(echoesRef.current[id] ?? [])
+        for (const [k, v] of Object.entries(writes)) {
+          const before = cur[k as DraftField]
+          if (!sameValue(before, v)) echoes.set(k, { before, saved: v })
+        }
+        echoesRef.current[id] = echoes
+        lastServerRef.current[id] = { ...cur, ...writes }
+      }
       await router.invalidate()
       // Keep the draft when it changed again while this save was running,
       // or while the name is blank (restored on blur instead)
       if (
         draftsRef.current[id] === draft &&
         pendingIdRef.current !== id &&
-        draft.name.trim()
+        draft.name.trim() &&
+        !heldRef.current[id]?.length
       ) {
         dropDraft(id)
       }
@@ -147,6 +210,70 @@ export function CharactersPanel({
   }
 
   usePendingSave({ flush })
+
+  // Outside (agent) changes to a character with a local draft: per field,
+  // take the new value unless the user is typing in that field
+  useEffect(() => {
+    let nextDrafts: Record<number, Draft | undefined> | null = null
+    let nextHeld: Record<number, Array<DraftField> | undefined> | null = null
+    for (const c of characters) {
+      const draft = draftsRef.current[c.id]
+      const last = lastServerRef.current[c.id]
+      if (!draft || !last) continue
+      const fresh = dropStaleEchoes(
+        serverDraft(c),
+        last,
+        echoesRef.current[c.id] ?? new Map(),
+      )
+      echoesRef.current[c.id] = fresh.echoes
+      const server = fresh.server
+      if (sameValue(server, last)) continue
+      const typed = typedRef.current[c.id]
+      const r = syncFields<Draft>({
+        server,
+        lastServer: last,
+        draft,
+        focused: () => focusedRef.current,
+        dirty: (k) =>
+          !sameValue(draft[k as DraftField], last[k as DraftField]) ||
+          (typed?.has(k as DraftField) ?? false),
+      })
+      lastServerRef.current[c.id] = r.lastServer
+      if (r.adopted.length > 0) {
+        nextDrafts = { ...(nextDrafts ?? draftsRef.current), [c.id]: r.draft }
+      }
+      const prevHeld = heldRef.current[c.id] ?? []
+      const holding = [
+        ...prevHeld.filter(
+          (k) => !r.adopted.includes(k) && !sameValue(draft[k], server[k]),
+        ),
+        ...r.conflicts.filter((k) => !prevHeld.includes(k)),
+      ]
+      if (!sameValue(holding, prevHeld)) {
+        nextHeld = { ...(nextHeld ?? heldRef.current), [c.id]: holding }
+      }
+    }
+    if (nextDrafts) setDraftsNow(nextDrafts)
+    if (nextHeld) setHeldNow(nextHeld)
+  }, [characters])
+
+  function loadHeld(id: number) {
+    const draft = draftsRef.current[id]
+    const last = lastServerRef.current[id]
+    const holding = heldRef.current[id] ?? []
+    setHeldNow({ ...heldRef.current, [id]: [] })
+    if (!draft || !last) return
+    const next = { ...draft }
+    for (const k of holding) (next as Record<string, unknown>)[k] = last[k]
+    setDraftsNow({ ...draftsRef.current, [id]: next })
+  }
+
+  function keepHeld(id: number) {
+    setHeldNow({ ...heldRef.current, [id]: [] })
+    pendingIdRef.current = id
+    clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(() => void flush(), SAVE_DELAY_MS)
+  }
 
   // Unmount: save a pending edit instead of dropping it
   const flushRef = useRef(flush)
@@ -185,6 +312,14 @@ export function CharactersPanel({
           : null
       })()
     if (!base) return
+    if (!lastServerRef.current[id]) {
+      const c = charactersRef.current.find((ch) => ch.id === id)
+      if (c) lastServerRef.current[id] = serverDraft(c)
+    }
+    if (focusedRef.current) {
+      const typed = (typedRef.current[id] ??= new Set())
+      for (const k of Object.keys(patch) as Array<DraftField>) typed.add(k)
+    }
     setDraftsNow({
       ...draftsRef.current,
       [id]: {
@@ -301,89 +436,119 @@ export function CharactersPanel({
   )
 
   return (
-    <CharactersEditor
-      characters={items}
-      onAdd={handleAdd}
-      onUpdate={handleUpdate}
-      onNameBlur={handleNameBlur}
-      onDuplicate={handleDuplicate}
-      onMove={handleMove}
-      onReorder={handleReorder}
-      onDelete={handleDelete}
-      slots
-      renderParts={(c) => {
-        const slot = characters.find((x) => x.id === c.id)
-        return slot ? (
-          <CharacterPartsPanel
-            projectId={projectId}
-            slotId={slot.id}
-            slotName={c.name}
-            slot={slot}
-          />
-        ) : null
+    <div
+      className="contents"
+      onFocus={() => {
+        focusedRef.current = true
       }}
-      renderAppearance={(c) => {
-        const slot = characters.find((x) => x.id === c.id)
-        if (!slot) return null
-        const appearance = parseAppearance(slot.appearance)
-        return (
-          <div className="space-y-1.5" data-character-appearance>
-            <Label className="text-sm text-muted-foreground uppercase tracking-wider">
-              {t('sceneCast.appearance')}
-            </Label>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <Segmented
-                value={appearance}
-                label={t('sceneCast.appearance')}
-                onChange={(v) => void handleAppearance(slot.id, v)}
-                options={[
-                  { value: 'all', label: t('sceneCast.allScenes') },
-                  { value: 'selected', label: t('sceneCast.selectedScenes') },
-                ]}
-              />
-              {appearance === 'selected' && appearsIn && (
-                <span className="text-xs text-muted-foreground" data-appears-in>
-                  {t('sceneCast.appearsIn', { count: appearsIn[slot.id] ?? 0 })}
-                </span>
-              )}
+      onBlur={(e) => {
+        const next = e.relatedTarget as Node | null
+        if (next && e.currentTarget.contains(next)) return
+        focusedRef.current = false
+        typedRef.current = {}
+      }}
+    >
+      <CharactersEditor
+        characters={items}
+        onAdd={handleAdd}
+        onUpdate={handleUpdate}
+        onNameBlur={handleNameBlur}
+        onDuplicate={handleDuplicate}
+        onMove={handleMove}
+        onReorder={handleReorder}
+        onDelete={handleDelete}
+        slots
+        renderParts={(c) => {
+          const slot = characters.find((x) => x.id === c.id)
+          return slot ? (
+            <CharacterPartsPanel
+              projectId={projectId}
+              slotId={slot.id}
+              slotName={c.name}
+              slot={slot}
+            />
+          ) : null
+        }}
+        renderAppearance={(c) => {
+          const slot = characters.find((x) => x.id === c.id)
+          if (!slot) return null
+          const appearance = parseAppearance(slot.appearance)
+          return (
+            <div className="space-y-1.5" data-character-appearance>
+              <Label className="text-sm text-muted-foreground uppercase tracking-wider">
+                {t('sceneCast.appearance')}
+              </Label>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <Segmented
+                  value={appearance}
+                  label={t('sceneCast.appearance')}
+                  onChange={(v) => void handleAppearance(slot.id, v)}
+                  options={[
+                    { value: 'all', label: t('sceneCast.allScenes') },
+                    { value: 'selected', label: t('sceneCast.selectedScenes') },
+                  ]}
+                />
+                {appearance === 'selected' && appearsIn && (
+                  <span
+                    className="text-xs text-muted-foreground"
+                    data-appears-in
+                  >
+                    {t('sceneCast.appearsIn', {
+                      count: appearsIn[slot.id] ?? 0,
+                    })}
+                  </span>
+                )}
+              </div>
             </div>
-          </div>
-        )
-      }}
-      renderLoras={(c) => {
-        const slot = characters.find((x) => x.id === c.id)
-        if (!slot) return null
-        const libChar =
-          slot.libraryCharacterId != null
-            ? library?.characters.find((x) => x.id === slot.libraryCharacterId)
-            : undefined
-        const linked =
-          slot.libraryCharacterId != null && (!library || libChar)
-            ? {
-                id: slot.libraryCharacterId,
-                loras: libChar?.loras ?? [],
-                projectId: libChar?.projectId ?? null,
-              }
-            : undefined
-        return (
-          <WorkspaceCharacterLoras
-            key={slot.id}
-            stored={parseLoras(slot.loras)}
-            linked={linked}
-            engine={engine}
-            save={async (loras) => {
-              await updateCharacter({ data: { id: slot.id, loras } })
-              await router.invalidate()
-            }}
-          />
-        )
-      }}
-      renderPromptHint={(c) => {
-        const slot = characters.find((x) => x.id === c.id)
-        return slot && slotHasParts(slot) ? <PartsPromptHint /> : null
-      }}
-      positions={positions}
-      engine={engine}
-    />
+          )
+        }}
+        renderLoras={(c) => {
+          const slot = characters.find((x) => x.id === c.id)
+          if (!slot) return null
+          const libChar =
+            slot.libraryCharacterId != null
+              ? library?.characters.find(
+                  (x) => x.id === slot.libraryCharacterId,
+                )
+              : undefined
+          const linked =
+            slot.libraryCharacterId != null && (!library || libChar)
+              ? {
+                  id: slot.libraryCharacterId,
+                  loras: libChar?.loras ?? [],
+                  projectId: libChar?.projectId ?? null,
+                }
+              : undefined
+          return (
+            <WorkspaceCharacterLoras
+              key={slot.id}
+              stored={parseLoras(slot.loras)}
+              linked={linked}
+              engine={engine}
+              save={async (loras) => {
+                await updateCharacter({ data: { id: slot.id, loras } })
+                await router.invalidate()
+              }}
+            />
+          )
+        }}
+        renderPromptHint={(c) => {
+          const slot = characters.find((x) => x.id === c.id)
+          const hint = slot && slotHasParts(slot) ? <PartsPromptHint /> : null
+          if (!held[c.id]?.length) return hint
+          return (
+            <>
+              <ExternalChangeBar
+                onLoad={() => loadHeld(c.id)}
+                onKeep={() => keepHeld(c.id)}
+              />
+              {hint}
+            </>
+          )
+        }}
+        positions={positions}
+        engine={engine}
+      />
+    </div>
   )
 }

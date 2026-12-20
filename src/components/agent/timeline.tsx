@@ -12,7 +12,11 @@ import {
   useRef,
   useState,
 } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   ArrowDown02Icon,
@@ -29,7 +33,7 @@ import type { ReactNode } from 'react'
 import type { TimelineContextValue } from './timeline-context'
 import type { AgentItem, AgentSessionRow, Attachment } from '@/lib/agent/types'
 import type { TimelineMode, TimelineNode } from '@/lib/agent/timeline'
-import type { SummaryPart } from '@/lib/agent/row-display'
+import type { RowBadge, SummaryPart } from '@/lib/agent/row-display'
 import { groupTimeline } from '@/lib/agent/timeline'
 import { retryableNoticeId } from '@/lib/agent/retry'
 import { buildRowDisplay, groupSentenceCounts } from '@/lib/agent/row-display'
@@ -37,7 +41,7 @@ import { liveImageIds } from '@/lib/agent/sent-images'
 import { parseDbTime } from '@/lib/agent/format'
 import { screenLabel } from '@/lib/agent/screen'
 import { attachmentUrl } from '@/lib/agent/urls'
-import { getAgentImageThumbs } from '@/server/functions/agent'
+import { getAgentImageThumbs, listAgentChanges } from '@/server/functions/agent'
 import {
   Sheet,
   SheetContent,
@@ -61,6 +65,27 @@ export function summaryText(parts: Array<SummaryPart>, t: T): string {
     .map((p) => partText(p, t))
     .filter(Boolean)
     .join(' · ')
+}
+
+function badgeText(b: RowBadge | undefined, t: T): string | undefined {
+  if (!b) return undefined
+  return b.k === 'status'
+    ? t(`agent.row.status.${b.v}`)
+    : t(`agent.plan.status.${b.v}`)
+}
+
+/**
+ * Bumps whenever change records may have changed: a write row finished or an
+ * undo notice arrived (the change list query is keyed by it).
+ */
+function changesVersion(items: Array<AgentItem>): number {
+  let v = 0
+  for (const i of items) {
+    if (i.kind === 'tool' && i.payload.changes?.length)
+      v += i.payload.changes.length
+    else if (i.kind === 'notice' && i.payload.code === 'undo') v += 1000
+  }
+  return v
 }
 
 function groupLabel(items: Array<AgentItem>, t: T): string {
@@ -87,6 +112,7 @@ function ToolRow({ item }: { item: Extract<AgentItem, { kind: 'tool' }> }) {
       icon={d.icon}
       label={label}
       summary={summaryText(d.parts, t)}
+      badge={badgeText(d.badge, t)}
       running={item.status === 'running'}
       failed={d.error !== undefined}
       href={d.href}
@@ -98,6 +124,7 @@ function ToolRow({ item }: { item: Extract<AgentItem, { kind: 'tool' }> }) {
         />
       )}
       data-agent-tool={item.payload.name}
+      data-agent-item-status={item.status}
     />
   )
 }
@@ -353,6 +380,20 @@ export function Timeline({
     [items, session?.status],
   )
 
+  const qc = useQueryClient()
+  const sessionId = session?.id ?? null
+  const version = useMemo(() => changesVersion(items), [items])
+  const { data: changeList } = useQuery({
+    queryKey: ['agent-changes', sessionId, version],
+    queryFn: () => listAgentChanges({ data: { sessionId: sessionId ?? 0 } }),
+    enabled: sessionId != null && version > 0,
+    placeholderData: keepPreviousData,
+  })
+  const changes = useMemo(
+    () => new Map((changeList ?? []).map((c) => [c.id, c])),
+    [changeList],
+  )
+
   const ctx = useMemo<TimelineContextValue>(
     () => ({
       scrollRef,
@@ -362,8 +403,12 @@ export function Timeline({
       unstick: () => {
         stick.current = false
       },
+      changes,
+      refreshChanges: () => {
+        void qc.invalidateQueries({ queryKey: ['agent-changes', sessionId] })
+      },
     }),
-    [live, expandReasoning, isMobile],
+    [live, expandReasoning, isMobile, changes, qc, sessionId],
   )
 
   // Restore the remembered offset (or the bottom) when the session changes
@@ -475,6 +520,14 @@ export function Timeline({
             {segments.map((seg, si) => {
               const last = si === segments.length - 1
               const segRunning = last && running
+              // Suspended on a card: the turn has not ended yet
+              const segWaiting =
+                !segRunning &&
+                seg.rest.some(
+                  (r) =>
+                    r.kind === 'tool' &&
+                    (r.status === 'awaiting' || r.status === 'waiting'),
+                )
               // Dividers / notices after the turn's last work go below its footer
               let cut = seg.rest.length
               while (
@@ -526,6 +579,7 @@ export function Timeline({
                   {showFooter && (
                     <TurnFooter
                       running={segRunning}
+                      waiting={segWaiting}
                       startMs={startMs}
                       endMs={endMs}
                       copyText={copyText}

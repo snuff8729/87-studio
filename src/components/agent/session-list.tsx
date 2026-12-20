@@ -13,6 +13,7 @@ import { SessionDot } from './session-dot'
 import { useAgent } from './agent-provider'
 import { useAgentSessions } from './use-agent-stream'
 import { useSessionActions } from './use-session-actions'
+import { useRequestUndoAll } from './undo-all'
 import type { AgentSessionRow } from '@/lib/agent/types'
 import { sessionDot } from '@/lib/agent/session-dot'
 import { parseDbTime, relativeParts } from '@/lib/agent/format'
@@ -60,12 +61,14 @@ function SessionMenuItems({
   kind,
   archived,
   onRename,
+  onUndoAll,
   onArchive,
   onDelete,
 }: {
   kind: MenuKind
   archived: boolean
   onRename: () => void
+  onUndoAll: () => void
   onArchive: () => void
   onDelete: () => void
 }) {
@@ -77,6 +80,11 @@ function SessionMenuItems({
       {!archived && (
         <Item onSelect={onRename} data-agent-session-action="rename">
           {t('agent.rename')}
+        </Item>
+      )}
+      {!archived && (
+        <Item onSelect={onUndoAll} data-agent-session-action="undo">
+          {t('agent.undo.sessionMenu')}
         </Item>
       )}
       <Item onSelect={onArchive} data-agent-session-action="archive">
@@ -128,9 +136,11 @@ function SessionRow({
     if (next && next !== s.title) void actions.rename(s.id, next)
   }
 
+  const undoAll = useRequestUndoAll()
   const menu = {
     archived,
     onRename: () => setEditing(true),
+    onUndoAll: () => undoAll(s.id),
     onArchive: () => void actions.archive(s.id, !archived),
     onDelete: () => setConfirmDelete(true),
   }

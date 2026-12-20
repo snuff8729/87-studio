@@ -774,6 +774,8 @@ export const agentSessions = sqliteTable('agent_sessions', {
   model: text('model'),
   /** Per-session reasoning effort low|medium|high (NULL = default, not sent; 0028) */
   effort: text('effort'),
+  /** plan | confirm-all | confirm-risky | auto (NULL = setting agent_default_mode; 0029) */
+  mode: text('mode'),
   lastSeenAt: text('last_seen_at'),
   lastActivityAt: text('last_activity_at').default(sql`(datetime('now'))`),
   archivedAt: text('archived_at'),
@@ -799,5 +801,38 @@ export const agentItems = sqliteTable(
   },
   (table) => [
     uniqueIndex('agent_items_session_seq_idx').on(table.sessionId, table.seq),
+  ],
+)
+
+/** Changes made by agent write tools (undo records, 0029). */
+export const agentChanges = sqliteTable(
+  'agent_changes',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    sessionId: integer('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    itemId: integer('item_id')
+      .notNull()
+      .references(() => agentItems.id, { onDelete: 'cascade' }),
+    /** Order within the session (session undo goes newest first) */
+    seq: integer('seq').notNull(),
+    /** TargetType (`@/lib/agent/types`) */
+    targetType: text('target_type').notNull(),
+    targetId: text('target_id').notNull(),
+    targetLabel: text('target_label').notNull().default(''),
+    /** update | create | delete */
+    op: text('op').notNull(),
+    /** JSON normalized snapshot (only the recorded fields); NULL = absent */
+    before: text('before'),
+    after: text('after'),
+    undoable: integer('undoable').notNull().default(1),
+    undoneAt: text('undone_at'),
+    createdAt: text('created_at').default(sql`(datetime('now'))`),
+  },
+  (table) => [
+    index('agent_changes_session_idx').on(table.sessionId, table.seq),
+    index('agent_changes_item_idx').on(table.itemId),
+    index('agent_changes_target_idx').on(table.targetType, table.targetId),
   ],
 )

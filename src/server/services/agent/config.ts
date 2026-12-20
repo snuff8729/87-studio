@@ -2,6 +2,8 @@
 import { eq } from 'drizzle-orm'
 import { db } from '../../db'
 import { settings } from '../../db/schema'
+import type { AgentMode } from '@/lib/agent/modes'
+import { effectiveMode } from '@/lib/agent/modes'
 
 export interface AgentConfig {
   baseUrl: string
@@ -12,6 +14,8 @@ export interface AgentConfig {
   expandReasoning: boolean
   autoScreen: boolean
   extraInstructions: string
+  /** Mode of sessions without their own (`agent_default_mode`, default confirm-risky) */
+  defaultMode: AgentMode
 }
 
 export const AGENT_SETTING_KEYS = {
@@ -76,6 +80,7 @@ export function getAgentConfig(): AgentConfig {
     expandReasoning: flag(get(AGENT_SETTING_KEYS.expandReasoning), false),
     autoScreen: flag(get(AGENT_SETTING_KEYS.autoScreen), true),
     extraInstructions: get(AGENT_SETTING_KEYS.extraInstructions) ?? '',
+    defaultMode: effectiveMode(null, get(AGENT_SETTING_KEYS.defaultMode)),
   }
 }
 

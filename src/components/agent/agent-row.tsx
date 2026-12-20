@@ -13,7 +13,11 @@ import {
   ArrowRight01Icon,
   ArrowUpRight01Icon,
   Attachment01Icon,
+  Delete02Icon,
   Image01Icon,
+  LeftToRightListBulletIcon,
+  PencilEdit01Icon,
+  PlusSignIcon,
   Search01Icon,
   ViewIcon,
   Wrench01Icon,
@@ -25,19 +29,24 @@ import type { RowIcon } from '@/lib/agent/row-display'
 import { useTranslation } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
-const ICONS: Record<RowIcon, typeof ViewIcon> = {
+export const ROW_ICONS: Record<RowIcon, typeof ViewIcon> = {
   eye: ViewIcon,
   search: Search01Icon,
   image: Image01Icon,
   paperclip: Attachment01Icon,
   brain: AiBrain01Icon,
   wrench: Wrench01Icon,
+  pencil: PencilEdit01Icon,
+  plus: PlusSignIcon,
+  trash: Delete02Icon,
+  list: LeftToRightListBulletIcon,
 }
 
 export function AgentRow({
   icon,
   label,
   summary,
+  badge,
   running = false,
   failed = false,
   href,
@@ -49,6 +58,8 @@ export function AgentRow({
   icon: RowIcon
   label: ReactNode
   summary?: ReactNode
+  /** Muted status pill after the summary (approval / plan state) */
+  badge?: ReactNode
   running?: boolean
   failed?: boolean
   href?: string
@@ -84,7 +95,7 @@ export function AgentRow({
       sheet({
         header: (
           <span className="flex items-center gap-2">
-            <HugeiconsIcon icon={ICONS[icon]} className="size-3.5" />
+            <HugeiconsIcon icon={ROW_ICONS[icon]} className="size-3.5" />
             {label}
           </span>
         ),
@@ -97,7 +108,7 @@ export function AgentRow({
     setExpanded((v) => !v)
   }
 
-  const Icon = failed ? Alert02Icon : ICONS[icon]
+  const Icon = failed ? Alert02Icon : ROW_ICONS[icon]
 
   return (
     <div
@@ -161,6 +172,14 @@ export function AgentRow({
           </span>
         )}
         {(summary == null || summary === '') && <span className="flex-1" />}
+        {badge != null && (
+          <span
+            className="shrink-0 rounded-full border px-1.5 text-[11px] leading-4 text-muted-foreground"
+            data-agent-row-badge
+          >
+            {badge}
+          </span>
+        )}
         {href && (
           <button
             type="button"

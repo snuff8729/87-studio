@@ -38,3 +38,13 @@ describe('filterSlash', () => {
     expect(filterSlash('/compact x')).toEqual([])
   })
 })
+
+describe('phase 2 commands', () => {
+  it('parses /mode and /undo', () => {
+    expect(parseSlash('/mode auto')).toEqual({ cmd: 'mode', arg: 'auto' })
+    expect(parseSlash('/undo')).toEqual({ cmd: 'undo', arg: '' })
+    expect(SLASH_COMMANDS.find((c) => c.name === 'mode')?.argHint).toBe(
+      'plan|confirm-all|confirm-risky|auto',
+    )
+  })
+})

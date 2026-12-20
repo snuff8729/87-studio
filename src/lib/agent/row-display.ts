@@ -10,8 +10,10 @@ import type {
   AgentItem,
   AgentItemStatus,
   JsonValue,
+  PlanStatus,
   ScreenContext,
   ToolPayload,
+  WriteVerb,
 } from './types'
 
 export type RowIcon =
@@ -21,6 +23,10 @@ export type RowIcon =
   | 'paperclip'
   | 'brain'
   | 'wrench'
+  | 'pencil'
+  | 'plus'
+  | 'trash'
+  | 'list'
 
 /** i18n key under `agent.row.label.*` */
 export type RowLabelKey =
@@ -30,6 +36,10 @@ export type RowLabelKey =
   | 'screen'
   | 'tags'
   | 'tool'
+  | 'update'
+  | 'create'
+  | 'delete'
+  | 'plan'
 
 /** i18n key under `agent.row.part.*` (each takes `{{v}}`) */
 export type PartKey =
@@ -42,6 +52,7 @@ export type PartKey =
   | 'items'
   | 'favorites'
   | 'none'
+  | 'steps'
 
 /** Literal text (names, ids, SQL) or a translated piece. */
 export type SummaryPart = string | { k: PartKey; v?: string | number }
@@ -58,7 +69,16 @@ export interface RowDisplay {
   /** Unique target key for group counts */
   target: string
   error?: string
+  /**
+   * Muted status badge: approval states of a write call, or the plan status
+   * (i18n `agent.row.status.*` / `agent.plan.status.*`).
+   */
+  badge?: RowBadge
 }
+
+export type RowBadge =
+  | { k: 'status'; v: 'awaiting' | 'waiting' | 'rejected' | 'canceled' }
+  | { k: 'plan'; v: PlanStatus }
 
 type Obj = { [k: string]: JsonValue }
 
@@ -121,6 +141,23 @@ function uiRowCount(p: ToolPayload): number | undefined {
   return undefined
 }
 
+const WRITE_ICON: Record<WriteVerb, RowIcon> = {
+  update: 'pencil',
+  create: 'plus',
+  delete: 'trash',
+}
+
+function statusBadge(
+  p: ToolPayload,
+  status: AgentItemStatus,
+): RowBadge | undefined {
+  if (status === 'awaiting') return { k: 'status', v: 'awaiting' }
+  if (status === 'waiting') return { k: 'status', v: 'waiting' }
+  if (p.rejected) return { k: 'status', v: 'rejected' }
+  if (status === 'canceled') return { k: 'status', v: 'canceled' }
+  return undefined
+}
+
 export function buildRowDisplay(
   p: ToolPayload,
   status: AgentItemStatus,
@@ -131,6 +168,39 @@ export function buildRowDisplay(
   const name = str(resObj.name)
   const error = status === 'error' || p.error ? (p.error ?? '') : undefined
   const base = { error }
+
+  if (p.plan) {
+    const summary = p.plan.summary.replace(/\s+/g, ' ').trim()
+    return {
+      ...base,
+      icon: 'list',
+      verb: 'plan',
+      labelKey: 'plan',
+      parts: [
+        summary.length > 80 ? summary.slice(0, 79) + '…' : summary,
+        { k: 'steps', v: p.plan.steps.length },
+      ],
+      target: `plan:${p.callId}`,
+      badge:
+        p.plan.status === 'approved' && status !== 'running'
+          ? undefined
+          : { k: 'plan', v: p.plan.status },
+    }
+  }
+
+  const display = p.display ?? p.approval?.preview.display
+  if (display) {
+    return {
+      ...base,
+      icon: WRITE_ICON[display.verb],
+      verb: display.verb,
+      labelKey: display.verb,
+      parts: [display.target, display.summary].filter(Boolean),
+      href: display.verb === 'delete' ? undefined : display.href,
+      target: `${display.verb}:${display.target}`,
+      badge: statusBadge(p, status),
+    }
+  }
 
   if (p.name === 'get_current_screen') {
     const screen =

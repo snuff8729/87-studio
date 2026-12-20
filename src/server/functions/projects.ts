@@ -20,6 +20,7 @@ import {
   remapAxisValues,
   remapOutfitEntries,
 } from '../services/parts'
+import * as projectWrites from '../services/writes/projects'
 import {
   parseAxisValues,
   parseCondition,
@@ -148,14 +149,7 @@ export const updateProject = createServerFn({ method: 'POST' })
       thumbnailImageId?: number | null
     }) => data,
   )
-  .handler(async ({ data }) => {
-    const { id, ...updates } = data
-    db.update(projects)
-      .set({ ...updates, updatedAt: new Date().toISOString() })
-      .where(eq(projects.id, id))
-      .run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => projectWrites.updateProject(data))
 
 export const deleteProject = createServerFn({ method: 'POST' })
   .inputValidator((data: { id: number; deleteFiles?: boolean }) => data)

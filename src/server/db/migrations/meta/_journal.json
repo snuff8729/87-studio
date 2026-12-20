@@ -204,6 +204,13 @@
       "when": 1797745770818,
       "tag": "0028_agent_options",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1797748110780,
+      "tag": "0029_agent_changes",
+      "breakpoints": true
     }
   ]
 }

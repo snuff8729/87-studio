@@ -8,21 +8,14 @@ import {
   projectScenes,
 } from '../db/schema'
 import { deleteImageFiles } from '../services/image'
+import * as sceneWrites from '../services/writes/project-scenes'
 import type { ScenePositionSpec } from '@/lib/character-positions'
 import type { OutfitEntry } from '@/lib/character-parts'
 import type { PresenceSetting } from '@/lib/scene-characters'
 import type { LoraEntry } from '@/lib/loras'
 import type { StyleChoice } from '@/lib/styles'
-import { sanitizeStyleChoice } from '@/lib/styles'
-import { parseAxisValues, stringifyOutfitEntries } from '@/lib/character-parts'
-import { encodePosition } from '@/lib/character-positions'
 import { parsePresenceSetting } from '@/lib/scene-characters'
-import {
-  applyBulkSceneLoras,
-  parseLoraOff,
-  parseLoras,
-  sanitizeLoras,
-} from '@/lib/loras'
+import { applyBulkSceneLoras, parseLoraOff, parseLoras } from '@/lib/loras'
 
 export const listProjectScenePacks = createServerFn({ method: 'GET' })
   .inputValidator((projectId: number) => projectId)
@@ -83,39 +76,14 @@ export const upsertCharacterOverride = createServerFn({ method: 'POST' })
       placeholders: string
     }) => data,
   )
-  .handler(async ({ data }) => {
-    db.insert(characterSceneOverrides)
-      .values({
-        projectSceneId: data.projectSceneId,
-        characterId: data.characterId,
-        placeholders: data.placeholders,
-      })
-      .onConflictDoUpdate({
-        target: [
-          characterSceneOverrides.projectSceneId,
-          characterSceneOverrides.characterId,
-        ],
-        set: { placeholders: data.placeholders },
-      })
-      .run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => sceneWrites.upsertCharacterOverride(data))
 
 /** Set the scene's values for global axes (replaces the whole map). */
 export const updateSceneParts = createServerFn({ method: 'POST' })
   .inputValidator(
     (data: { sceneId: number; axisValues: Record<string, number> }) => data,
   )
-  .handler(async ({ data }) => {
-    db.update(projectScenes)
-      .set({
-        axisValues: JSON.stringify(data.axisValues),
-        updatedAt: new Date().toISOString(),
-      })
-      .where(eq(projectScenes.id, data.sceneId))
-      .run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => sceneWrites.updateSceneParts(data))
 
 /**
  * Scene LoRAs and the project LoRAs turned off in this scene (`loraOff` =
@@ -129,21 +97,7 @@ export const updateSceneLoras = createServerFn({ method: 'POST' })
       loraOff?: Array<string>
     }) => data,
   )
-  .handler(async ({ data }) => {
-    db.update(projectScenes)
-      .set({
-        ...(data.loras !== undefined && {
-          loras: JSON.stringify(sanitizeLoras(data.loras)),
-        }),
-        ...(data.loraOff !== undefined && {
-          loraOff: JSON.stringify(parseLoraOff(JSON.stringify(data.loraOff))),
-        }),
-        updatedAt: new Date().toISOString(),
-      })
-      .where(eq(projectScenes.id, data.sceneId))
-      .run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => sceneWrites.updateSceneLoras(data))
 
 /**
  * Selection mode "LoRAs…": add (same LoRA = replaced) / remove scene LoRAs and
@@ -189,42 +143,19 @@ export const bulkSetSceneLoras = createServerFn({ method: 'POST' })
     return { success: true, updated: data.sceneIds.length }
   })
 
-const encodeSceneStyle = (style: StyleChoice | null) =>
-  style === null ? null : JSON.stringify(sanitizeStyleChoice(style))
-
 /** Scene style: a choice of its own, or null = follow the project. */
 export const updateSceneStyle = createServerFn({ method: 'POST' })
   .inputValidator(
     (data: { sceneId: number; style: StyleChoice | null }) => data,
   )
-  .handler(async ({ data }) => {
-    db.update(projectScenes)
-      .set({
-        style: encodeSceneStyle(data.style),
-        updatedAt: new Date().toISOString(),
-      })
-      .where(eq(projectScenes.id, data.sceneId))
-      .run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => sceneWrites.updateSceneStyle(data))
 
 /** Selection mode "그림체…": same scene style for every given scene (one transaction). */
 export const bulkSetSceneStyle = createServerFn({ method: 'POST' })
   .inputValidator(
     (data: { sceneIds: Array<number>; style: StyleChoice | null }) => data,
   )
-  .handler(async ({ data }) => {
-    if (data.sceneIds.length === 0) return { success: true, updated: 0 }
-    const style = encodeSceneStyle(data.style)
-    const now = new Date().toISOString()
-    db.transaction((tx) => {
-      tx.update(projectScenes)
-        .set({ style, updatedAt: now })
-        .where(inArray(projectScenes.id, data.sceneIds))
-        .run()
-    })
-    return { success: true, updated: data.sceneIds.length }
-  })
+  .handler(async ({ data }) => sceneWrites.bulkSetSceneStyle(data))
 
 /** Merge: given keys are set on every scene, other keys stay untouched. */
 export const bulkSetSceneAxisValues = createServerFn({ method: 'POST' })
@@ -232,28 +163,7 @@ export const bulkSetSceneAxisValues = createServerFn({ method: 'POST' })
     (data: { sceneIds: Array<number>; axisValues: Record<string, number> }) =>
       data,
   )
-  .handler(async ({ data }) => {
-    if (data.sceneIds.length === 0) return { success: true, updated: 0 }
-    const now = new Date().toISOString()
-    db.transaction((tx) => {
-      const rows = tx
-        .select({ id: projectScenes.id, axisValues: projectScenes.axisValues })
-        .from(projectScenes)
-        .where(inArray(projectScenes.id, data.sceneIds))
-        .all()
-      for (const row of rows) {
-        const merged = {
-          ...parseAxisValues(row.axisValues),
-          ...data.axisValues,
-        }
-        tx.update(projectScenes)
-          .set({ axisValues: JSON.stringify(merged), updatedAt: now })
-          .where(eq(projectScenes.id, row.id))
-          .run()
-      }
-    })
-    return { success: true, updated: data.sceneIds.length }
-  })
+  .handler(async ({ data }) => sceneWrites.bulkSetSceneAxisValues(data))
 
 /**
  * Upsert the per-scene parts of a character override. `axisValues` replaces
@@ -269,33 +179,7 @@ export const updateCharacterOverrideParts = createServerFn({ method: 'POST' })
       outfitItemIds?: Array<number | OutfitEntry> | null
     }) => data,
   )
-  .handler(async ({ data }) => {
-    const patch: { axisValues?: string; outfitItemIds?: string | null } = {}
-    if (data.axisValues !== undefined) {
-      patch.axisValues = JSON.stringify(data.axisValues)
-    }
-    if (data.outfitItemIds !== undefined) {
-      patch.outfitItemIds =
-        data.outfitItemIds === null
-          ? null
-          : stringifyOutfitEntries(data.outfitItemIds)
-    }
-    db.insert(characterSceneOverrides)
-      .values({
-        projectSceneId: data.sceneId,
-        characterId: data.characterId,
-        ...patch,
-      })
-      .onConflictDoUpdate({
-        target: [
-          characterSceneOverrides.projectSceneId,
-          characterSceneOverrides.characterId,
-        ],
-        set: patch,
-      })
-      .run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => sceneWrites.updateCharacterOverrideParts(data))
 
 /** Set (or clear with null = inherit) the position override of one character in one or more scenes */
 export const setCharacterPositionOverride = createServerFn({ method: 'POST' })
@@ -306,24 +190,7 @@ export const setCharacterPositionOverride = createServerFn({ method: 'POST' })
       position: ScenePositionSpec | null
     }) => data,
   )
-  .handler(async ({ data }) => {
-    const position = encodePosition(data.position)
-    db.transaction((tx) => {
-      for (const projectSceneId of data.projectSceneIds) {
-        tx.insert(characterSceneOverrides)
-          .values({ projectSceneId, characterId: data.characterId, position })
-          .onConflictDoUpdate({
-            target: [
-              characterSceneOverrides.projectSceneId,
-              characterSceneOverrides.characterId,
-            ],
-            set: { position },
-          })
-          .run()
-      }
-    })
-    return { success: true }
-  })
+  .handler(async ({ data }) => sceneWrites.setCharacterPositionOverride(data))
 
 export const addProjectScene = createServerFn({ method: 'POST' })
   .inputValidator(
@@ -336,120 +203,7 @@ export const addProjectScene = createServerFn({ method: 'POST' })
       copyFromSceneId?: number
     }) => data,
   )
-  .handler(async ({ data }) => {
-    return db.transaction((tx) => {
-      let pack = data.packId
-        ? tx
-            .select()
-            .from(projectScenePacks)
-            .where(eq(projectScenePacks.id, data.packId))
-            .get()
-        : tx
-            .select()
-            .from(projectScenePacks)
-            .where(eq(projectScenePacks.projectId, data.projectId))
-            .orderBy(
-              asc(projectScenePacks.sortOrder),
-              asc(projectScenePacks.id),
-            )
-            .get()
-      if (pack && pack.projectId !== data.projectId) {
-        throw new Error('Pack not found')
-      }
-      if (data.packId && !pack) throw new Error('Pack not found')
-
-      if (!pack) {
-        pack = tx
-          .insert(projectScenePacks)
-          .values({
-            projectId: data.projectId,
-            name: 'Scenes',
-          })
-          .returning()
-          .get()
-      }
-
-      const duplicate = tx
-        .select({ id: projectScenes.id })
-        .from(projectScenes)
-        .where(
-          and(
-            eq(projectScenes.projectScenePackId, pack.id),
-            eq(projectScenes.name, data.name),
-          ),
-        )
-        .get()
-      if (duplicate) throw new Error('DUPLICATE_SCENE_NAME')
-
-      const source = data.copyFromSceneId
-        ? tx
-            .select()
-            .from(projectScenes)
-            .where(eq(projectScenes.id, data.copyFromSceneId))
-            .get()
-        : undefined
-
-      if (source) {
-        const sourcePack = tx
-          .select()
-          .from(projectScenePacks)
-          .where(eq(projectScenePacks.id, source.projectScenePackId))
-          .get()
-        if (sourcePack?.projectId !== data.projectId) {
-          throw new Error('Scene not found')
-        }
-      }
-
-      // New scenes go to the end of the pack
-      const maxSort = tx
-        .select({
-          max: sql<number>`coalesce(max(${projectScenes.sortOrder}), -1)`,
-        })
-        .from(projectScenes)
-        .where(eq(projectScenes.projectScenePackId, pack.id))
-        .get()
-
-      const scene = tx
-        .insert(projectScenes)
-        .values({
-          projectScenePackId: pack.id,
-          name: data.name,
-          placeholders: source?.placeholders ?? '{}',
-          axisValues: source?.axisValues ?? '{}',
-          loras: source?.loras ?? '[]',
-          loraOff: source?.loraOff ?? '[]',
-          style: source?.style ?? null,
-          sortOrder: (maxSort?.max ?? -1) + 1,
-        })
-        .returning()
-        .get()
-
-      if (source) {
-        const overrides = tx
-          .select()
-          .from(characterSceneOverrides)
-          .where(eq(characterSceneOverrides.projectSceneId, source.id))
-          .all()
-        for (const override of overrides) {
-          tx.insert(characterSceneOverrides)
-            .values({
-              projectSceneId: scene.id,
-              characterId: override.characterId,
-              placeholders: override.placeholders,
-              axisValues: override.axisValues,
-              outfitItemIds: override.outfitItemIds,
-              position: override.position,
-              presence: override.presence,
-              replacePrompt: override.replacePrompt,
-              replaceNegative: override.replaceNegative,
-            })
-            .run()
-        }
-      }
-
-      return scene
-    })
-  })
+  .handler(async ({ data }) => sceneWrites.addProjectScene(data))
 
 export const deleteProjectScene = createServerFn({ method: 'POST' })
   .inputValidator((data: { id: number; deleteFiles?: boolean }) => data)
@@ -473,13 +227,7 @@ export const deleteProjectScene = createServerFn({ method: 'POST' })
 
 export const renameProjectScene = createServerFn({ method: 'POST' })
   .inputValidator((data: { id: number; name: string }) => data)
-  .handler(async ({ data }) => {
-    db.update(projectScenes)
-      .set({ name: data.name, updatedAt: new Date().toISOString() })
-      .where(eq(projectScenes.id, data.id))
-      .run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => sceneWrites.renameProjectScene(data))
 
 export const duplicateProjectScene = createServerFn({ method: 'POST' })
   .inputValidator((projectSceneId: number) => projectSceneId)
@@ -564,54 +312,14 @@ export const duplicateProjectScene = createServerFn({ method: 'POST' })
 
 export const bulkDeleteProjectScenes = createServerFn({ method: 'POST' })
   .inputValidator((data: { ids: Array<number>; deleteFiles?: boolean }) => data)
-  .handler(async ({ data: { ids: sceneIds, deleteFiles = false } }) => {
-    if (sceneIds.length === 0) return { success: true, deletedCount: 0 }
-
-    let deletedCount = 0
-    for (const sceneId of sceneIds) {
-      const scene = db
-        .select({ projectScenePackId: projectScenes.projectScenePackId })
-        .from(projectScenes)
-        .where(eq(projectScenes.id, sceneId))
-        .get()
-
-      if (!scene) continue
-
-      // Collect file paths before cascade delete
-      const files = db
-        .select({
-          filePath: generatedImages.filePath,
-          thumbnailPath: generatedImages.thumbnailPath,
-        })
-        .from(generatedImages)
-        .where(eq(generatedImages.projectSceneId, sceneId))
-        .all()
-
-      db.delete(projectScenes).where(eq(projectScenes.id, sceneId)).run()
-      if (deleteFiles) deleteImageFiles(files)
-      deletedCount++
-    }
-
-    return { success: true, deletedCount }
-  })
+  .handler(async ({ data }) => sceneWrites.bulkDeleteProjectScenes(data))
 
 export const bulkUpdatePlaceholders = createServerFn({ method: 'POST' })
   .inputValidator(
     (data: { updates: Array<{ sceneId: number; placeholders: string }> }) =>
       data,
   )
-  .handler(async ({ data }) => {
-    const now = new Date().toISOString()
-    db.transaction((tx) => {
-      for (const update of data.updates) {
-        tx.update(projectScenes)
-          .set({ placeholders: update.placeholders, updatedAt: now })
-          .where(eq(projectScenes.id, update.sceneId))
-          .run()
-      }
-    })
-    return { success: true }
-  })
+  .handler(async ({ data }) => sceneWrites.bulkUpdatePlaceholders(data))
 
 export const getAllCharacterOverrides = createServerFn({ method: 'GET' })
   .inputValidator((projectSceneIds: Array<number>) => projectSceneIds)
@@ -638,38 +346,7 @@ export const setCharacterPresence = createServerFn({ method: 'POST' })
       replaceNegative?: string
     }) => data,
   )
-  .handler(async ({ data }) => {
-    const patch: {
-      presence?: PresenceSetting
-      replacePrompt?: string
-      replaceNegative?: string
-    } = {}
-    if (data.presence !== undefined) {
-      patch.presence = parsePresenceSetting(data.presence)
-    }
-    if (data.replacePrompt !== undefined) {
-      patch.replacePrompt = data.replacePrompt
-    }
-    if (data.replaceNegative !== undefined) {
-      patch.replaceNegative = data.replaceNegative
-    }
-    if (Object.keys(patch).length === 0) return { success: true }
-    db.insert(characterSceneOverrides)
-      .values({
-        projectSceneId: data.sceneId,
-        characterId: data.characterId,
-        ...patch,
-      })
-      .onConflictDoUpdate({
-        target: [
-          characterSceneOverrides.projectSceneId,
-          characterSceneOverrides.characterId,
-        ],
-        set: patch,
-      })
-      .run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => sceneWrites.setCharacterPresence(data))
 
 /**
  * Bulk presence: set Default/On/Off for the listed characters on every scene

@@ -22,14 +22,21 @@ import {
   updateSession,
 } from '../services/agent/store'
 import { setLatestScreen } from '../services/agent/screen-state'
+import {
+  claimClientAction as claimClientActionServer,
+  completeClientAction as completeClientActionReply,
+  noteTabActive,
+} from '../services/agent/client-channel'
 import { publishGlobal } from '../services/agent/events'
 import {
+  approveToolCall,
   cancelQueued,
   compactSession,
   deleteAgentSessionNow,
   editQueued,
   pubSession,
   recoverAgentSessions,
+  rejectToolCall,
   retryTurn,
   sendMessage,
   sendQueuedNow,
@@ -38,14 +45,21 @@ import {
   stopTurn,
 } from '../services/agent/runner'
 import { listModels, testConnection } from '../services/agent/llm-client'
+import { listChanges } from '../services/agent/changes'
+import { undoChange, undoSession } from '../services/agent/undo/engine'
 import { saveAgentAttachment } from '../services/agent/attachments'
 import type {
+  AgentChange,
   AgentSessionRow,
   Attachment,
+  JsonValue,
   ScreenContext,
+  UndoOutcome,
 } from '@/lib/agent/types'
 
 import type { AgentEffort } from '@/lib/agent/options'
+import type { AgentMode } from '@/lib/agent/modes'
+import { isMode } from '@/lib/agent/modes'
 import { imageThumbUrl } from '@/lib/agent/urls'
 import { sessionOptions } from '@/lib/agent/options'
 import {
@@ -78,6 +92,7 @@ export interface AgentSettingsView {
   expandReasoning: boolean
   autoScreen: boolean
   extraInstructions: string
+  defaultMode: AgentMode
 }
 
 export const getAgentSettings = createServerFn({ method: 'GET' }).handler(
@@ -93,6 +108,7 @@ export const getAgentSettings = createServerFn({ method: 'GET' }).handler(
       expandReasoning: c.expandReasoning,
       autoScreen: c.autoScreen,
       extraInstructions: c.extraInstructions,
+      defaultMode: c.defaultMode,
     }
   },
 )
@@ -107,6 +123,7 @@ export interface AgentSettingsInput {
   expandReasoning?: boolean
   autoScreen?: boolean
   extraInstructions?: string
+  defaultMode?: AgentMode
 }
 
 export const saveAgentSettings = createServerFn({ method: 'POST' })
@@ -115,6 +132,9 @@ export const saveAgentSettings = createServerFn({ method: 'POST' })
     const ctx = o.contextTokens
     if (ctx !== undefined && typeof ctx !== 'number') {
       throw new AgentInputError('Invalid contextTokens')
+    }
+    if (o.defaultMode !== undefined && !isMode(o.defaultMode)) {
+      throw new AgentInputError('Invalid defaultMode')
     }
     return {
       baseUrl: optStr(o.baseUrl, 'baseUrl', 2000),
@@ -129,6 +149,7 @@ export const saveAgentSettings = createServerFn({ method: 'POST' })
         'extraInstructions',
         20_000,
       ),
+      defaultMode: o.defaultMode,
     }
   })
   .handler(async ({ data }) => {
@@ -156,6 +177,9 @@ export const saveAgentSettings = createServerFn({ method: 'POST' })
     bool(K.autoScreen, data.autoScreen)
     if (data.extraInstructions !== undefined) {
       writeAgentSetting(K.extraInstructions, data.extraInstructions)
+    }
+    if (data.defaultMode !== undefined) {
+      writeAgentSetting(K.defaultMode, data.defaultMode)
     }
     log.info('saveAgentSettings', 'Agent settings saved', {
       keys: Object.keys(data).map((k) => (k === 'apiKey' ? 'apiKey(***)' : k)),
@@ -215,8 +239,10 @@ export const deleteAgentSession = createServerFn({ method: 'POST' })
   })
 
 /**
- * Per-session model / effort (spec §9). `model: null` = the settings model,
- * `effort: null` = default (not sent). Omitted keys stay unchanged.
+ * Per-session model / effort / mode (spec §9, §4.5). `model: null` = the
+ * settings model, `effort: null` = default (not sent), `mode: null` = the
+ * settings default mode. Omitted keys stay unchanged. A mode change in a
+ * conversation adds a `mode-switch` divider.
  */
 export const setAgentSessionOptions = createServerFn({ method: 'POST' })
   .inputValidator(
@@ -224,6 +250,7 @@ export const setAgentSessionOptions = createServerFn({ method: 'POST' })
       sessionId: number
       model?: string | null
       effort?: AgentEffort | null
+      mode?: AgentMode | null
     }) => {
       const o = obj(d)
       return {
@@ -267,11 +294,66 @@ export const listAgentItems = createServerFn({ method: 'GET' })
 
 /** The app tab reports what it shows (debounced); read by get_current_screen. */
 export const reportScreen = createServerFn({ method: 'POST' })
-  .inputValidator((d: ScreenContext) => vScreen(d))
+  .inputValidator((d: ScreenContext & { tabId?: string }) => {
+    const { tabId, ...rest } = obj(d) as unknown as ScreenContext & {
+      tabId?: unknown
+    }
+    return {
+      screen: vScreen(rest),
+      tabId: optStr(tabId, 'tab id', 80) ?? null,
+    }
+  })
   .handler(async ({ data }) => {
-    setLatestScreen(data)
+    setLatestScreen(data.screen)
+    if (data.tabId) noteTabActive(data.tabId)
     return { ok: true }
   })
+
+const TAB_ID_RE = /^[\w-]{8,80}$/
+
+function tabIdOf(v: unknown): string {
+  if (typeof v !== 'string' || !TAB_ID_RE.test(v))
+    throw new AgentInputError('Bad tab id')
+  return v
+}
+
+/** A tab is about to apply a client action: false = not (or no longer) its to apply. */
+export const claimClientAction = createServerFn({ method: 'POST' })
+  .inputValidator((d: { actionId: string; tabId: string }) => {
+    const o = obj(d)
+    const actionId = optStr(o.actionId, 'action id', 80)
+    if (!actionId) throw new AgentInputError('Missing action id')
+    return { actionId, tabId: tabIdOf(o.tabId) }
+  })
+  .handler(async ({ data }) => ({
+    ok: claimClientActionServer(data.actionId, data.tabId),
+  }))
+
+/** A tab's answer to a client action (Quick Generate / reserve values). */
+export const completeClientAction = createServerFn({ method: 'POST' })
+  .inputValidator(
+    (d: {
+      actionId: string
+      tabId: string
+      ok: boolean
+      before?: JsonValue
+      after?: JsonValue
+      error?: string
+    }) => {
+      const o = obj(d)
+      const actionId = optStr(o.actionId, 'action id', 80)
+      if (!actionId) throw new AgentInputError('Missing action id')
+      return {
+        actionId,
+        tabId: tabIdOf(o.tabId),
+        ok: o.ok === true,
+        before: (o.before ?? null) as JsonValue,
+        after: (o.after ?? null) as JsonValue,
+        error: optStr(o.error, 'error', 2000) ?? undefined,
+      }
+    },
+  )
+  .handler(async ({ data }) => ({ ok: completeClientActionReply(data) }))
 
 // ─── Turns ─────────────────────────────────────────────────────────────────
 
@@ -283,9 +365,10 @@ export const sendAgentMessage = createServerFn({ method: 'POST' })
       text: string
       attachments: Array<Attachment>
       locale?: string
-      /** Model / effort picked before the session existed (applied to a new or still empty session) */
+      /** Model / effort / mode picked before the session existed (applied to a new or still empty session) */
       model?: string | null
       effort?: AgentEffort | null
+      mode?: AgentMode | null
     }) => {
       const o = obj(d)
       return {
@@ -317,6 +400,73 @@ export const sendAgentMessage = createServerFn({ method: 'POST' })
     })
     return { sessionId }
   })
+
+// ─── Approvals (phase 2) ───────────────────────────────────────────────────
+
+/**
+ * Approve an `awaiting` write call or plan card. Idempotent: `ok: false`
+ * when the item is no longer awaiting (already decided) or a turn runs.
+ */
+export const approveAgentTool = createServerFn({ method: 'POST' })
+  .inputValidator((d: { sessionId: number; itemId: number }) => {
+    const o = obj(d)
+    return {
+      sessionId: posInt(o.sessionId, 'session id'),
+      itemId: posInt(o.itemId, 'item id'),
+    }
+  })
+  .handler(async ({ data }) => {
+    recoverAgentSessions()
+    return { ok: approveToolCall(data.sessionId, data.itemId) }
+  })
+
+/** Reject an `awaiting` call / plan (optional reason for the model). Idempotent. */
+export const rejectAgentTool = createServerFn({ method: 'POST' })
+  .inputValidator(
+    (d: { sessionId: number; itemId: number; reason?: string }) => {
+      const o = obj(d)
+      return {
+        sessionId: posInt(o.sessionId, 'session id'),
+        itemId: posInt(o.itemId, 'item id'),
+        reason: optStr(o.reason, 'reason', 4000),
+      }
+    },
+  )
+  .handler(async ({ data }) => {
+    recoverAgentSessions()
+    return {
+      ok: rejectToolCall(data.sessionId, data.itemId, data.reason),
+    }
+  })
+
+// ─── Changes / undo (phase 2) ──────────────────────────────────────────────
+
+/** Change records of a session (undo buttons, `undone` state). */
+export const listAgentChanges = createServerFn({ method: 'GET' })
+  .inputValidator((d: { sessionId: number }) => ({
+    sessionId: posInt(obj(d).sessionId, 'session id'),
+  }))
+  .handler(
+    async ({ data }): Promise<Array<AgentChange>> =>
+      listChanges(data.sessionId),
+  )
+
+/** Undo one change (skipped when the value changed since or the target is in use). */
+export const undoAgentChange = createServerFn({ method: 'POST' })
+  .inputValidator((d: { changeId: number }) => ({
+    changeId: posInt(obj(d).changeId, 'change id'),
+  }))
+  .handler(async ({ data }): Promise<UndoOutcome> => undoChange(data.changeId))
+
+/** Undo every change of a session, newest first. */
+export const undoAgentSession = createServerFn({ method: 'POST' })
+  .inputValidator((d: { sessionId: number }) => ({
+    sessionId: posInt(obj(d).sessionId, 'session id'),
+  }))
+  .handler(
+    async ({ data }): Promise<Array<UndoOutcome>> =>
+      undoSession(data.sessionId),
+  )
 
 export const stopAgentTurn = createServerFn({ method: 'POST' })
   .inputValidator((d: { sessionId: number }) => ({

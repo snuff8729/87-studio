@@ -3,9 +3,14 @@
  * ToolUi variant (kv · table · images · screen · text) plus the error section.
  * Phase 2 approval/plan cards reuse it.
  */
+import { useState } from 'react'
+import { toast } from 'sonner'
+import { HugeiconsIcon } from '@hugeicons/react'
+import { Loading03Icon, Undo02Icon } from '@hugeicons/core-free-icons'
 import { useOpenHref } from './use-open-href'
 import { useTimeline } from './timeline-context'
 import type {
+  AgentChange,
   AgentItemStatus,
   JsonValue,
   ScreenContext,
@@ -13,10 +18,20 @@ import type {
   ToolUi,
 } from '@/lib/agent/types'
 import { imageSentState } from '@/lib/agent/sent-images'
+import { outcomeMessage } from '@/lib/agent/undo'
+import { wordDiff } from '@/lib/agent/word-diff'
+import { undoAgentChange } from '@/server/functions/agent'
+import { Button } from '@/components/ui/button'
 import { useTranslation } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
 const CELL_MAX = 300
+
+/** Client-channel error codes → localized text (`agent.toolError.*`) */
+const TOOL_ERROR_KEY: Record<string, 'noTab' | 'timeout' | 'tabRejected'> = {
+  'no-tab': 'noTab',
+  timeout: 'timeout',
+}
 
 function cellText(v: JsonValue): string {
   if (v === null) return '∅'
@@ -253,7 +268,176 @@ export function screenEntries(
   return out
 }
 
-export function UiView({ ui, itemId }: { ui: ToolUi; itemId: number }) {
+function DiffText({
+  before,
+  after,
+}: {
+  before: string | null
+  after: string | null
+}) {
+  const parts = wordDiff(before ?? '', after ?? '')
+  if (parts.length === 0)
+    return <span className="text-muted-foreground">—</span>
+  return (
+    <span className="font-mono whitespace-pre-wrap break-words select-text">
+      {parts.map((p, i) => (
+        <span
+          key={i}
+          className={cn(
+            p.kind === 'add' && 'rounded-sm bg-emerald-500/15 text-emerald-300',
+            p.kind === 'del' &&
+              'rounded-sm bg-red-500/15 text-red-300 line-through decoration-red-300/60',
+            p.kind === 'same' && 'text-foreground/80',
+          )}
+          data-diff={p.kind}
+        >
+          {p.text}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+/** `plain`: a delete — show what goes, without a struck-through diff. */
+function DiffView({
+  ui,
+  plain,
+}: {
+  ui: Extract<ToolUi, { type: 'diff' }>
+  plain?: boolean
+}) {
+  const { t } = useTranslation()
+  return (
+    <Section>
+      {ui.entries.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          {t('agent.details.empty')}
+        </p>
+      ) : (
+        <dl
+          className="grid grid-cols-[minmax(5rem,max-content)_1fr] gap-x-3 gap-y-1.5 text-xs"
+          data-agent-diff
+        >
+          {ui.entries.map((e, i) => (
+            <div key={i} className="contents">
+              <dt className="truncate text-muted-foreground" title={e.label}>
+                {e.label}
+              </dt>
+              <dd className="min-w-0">
+                {plain ? (
+                  <span className="font-mono whitespace-pre-wrap break-words text-foreground/80 select-text">
+                    {e.before ?? e.after ?? '—'}
+                  </span>
+                ) : (
+                  <DiffText before={e.before} after={e.after} />
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {ui.note && (
+        <p className="mt-1.5 text-xs text-muted-foreground">{ui.note}</p>
+      )}
+    </Section>
+  )
+}
+
+function ChangeLine({ change }: { change: AgentChange }) {
+  const { t } = useTranslation()
+  const { refreshChanges } = useTimeline()
+  const [busy, setBusy] = useState(false)
+  const undone = change.undoneAt !== null
+
+  async function undo() {
+    setBusy(true)
+    try {
+      const o = await undoAgentChange({ data: { changeId: change.id } })
+      const m = outcomeMessage(o)
+      const text = t(`agent.undo.${m.key}`, m.params)
+      if (o.result === 'undone') toast.success(text)
+      else if (o.result === 'error')
+        toast.error(o.reason ? `${text}: ${o.reason}` : text)
+      else toast.info(text)
+    } catch (e) {
+      toast.error(
+        `${t('agent.undo.failed')}: ${e instanceof Error ? e.message : String(e)}`,
+      )
+    } finally {
+      setBusy(false)
+      refreshChanges()
+    }
+  }
+
+  return (
+    <li
+      className="flex min-h-7 items-center gap-2"
+      data-agent-change={change.id}
+      data-undone={undone || undefined}
+    >
+      <span
+        className={cn(
+          'min-w-0 flex-1 truncate',
+          undone && 'text-muted-foreground line-through',
+        )}
+        title={change.targetLabel}
+      >
+        {change.targetLabel || `${change.targetType} ${change.targetId}`}
+      </span>
+      {undone ? (
+        <span className="shrink-0 text-muted-foreground">
+          {t('agent.undo.undone')}
+        </span>
+      ) : !change.undoable ? (
+        <span className="shrink-0 text-muted-foreground">
+          {t('agent.undo.cantUndo')}
+        </span>
+      ) : (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={busy}
+          onClick={undo}
+          data-agent-undo={change.id}
+        >
+          <HugeiconsIcon
+            icon={busy ? Loading03Icon : Undo02Icon}
+            className={cn('size-3', busy && 'animate-spin')}
+          />
+          {t('agent.undo.button')}
+        </Button>
+      )}
+    </li>
+  )
+}
+
+function ChangesSection({ ids }: { ids: Array<number> }) {
+  const { t } = useTranslation()
+  const { changes } = useTimeline()
+  const rows = ids
+    .map((id) => changes.get(id))
+    .filter((c): c is AgentChange => c !== undefined)
+  if (rows.length === 0) return null
+  return (
+    <Section title={t('agent.details.changes')}>
+      <ul className="space-y-0.5 text-xs" data-agent-changes>
+        {rows.map((c) => (
+          <ChangeLine key={c.id} change={c} />
+        ))}
+      </ul>
+    </Section>
+  )
+}
+
+export function UiView({
+  ui,
+  itemId,
+  plainDiff,
+}: {
+  ui: ToolUi
+  itemId: number
+  plainDiff?: boolean
+}) {
   const { t } = useTranslation()
   switch (ui.type) {
     case 'kv':
@@ -284,6 +468,8 @@ export function UiView({ ui, itemId }: { ui: ToolUi; itemId: number }) {
           <Code>{ui.text}</Code>
         </Section>
       )
+    case 'diff':
+      return <DiffView ui={ui} plain={plainDiff} />
   }
 }
 
@@ -291,14 +477,23 @@ export function AgentDetails({
   payload,
   status,
   itemId,
+  hideIrreversible,
 }: {
   itemId: number
   payload: ToolPayload
   status: AgentItemStatus
+  /** The approval card shows the irreversible line itself */
+  hideIrreversible?: boolean
 }) {
   const { t } = useTranslation()
   const error = payload.error ?? (status === 'error' ? '' : undefined)
-  const showInput = !payload.ui || error !== undefined
+  // Write calls still waiting (or rejected) show their preview instead
+  const ui = payload.ui ?? payload.approval?.preview.ui
+  const irreversible =
+    !hideIrreversible && payload.approval?.preview.irreversible
+      ? payload.approval.preview.irreversibleReason
+      : undefined
+  const showInput = !ui || error !== undefined
   const input =
     payload.args === null
       ? payload.argsRaw
@@ -307,7 +502,11 @@ export function AgentDetails({
     <div data-agent-details className="text-xs">
       {error !== undefined && (
         <Section title={t('agent.details.error')} tone="error">
-          <Code>{error || t('agent.row.failed')}</Code>
+          <Code>
+            {(payload.errorCode && TOOL_ERROR_KEY[payload.errorCode]
+              ? t(`agent.toolError.${TOOL_ERROR_KEY[payload.errorCode]}`)
+              : error) || t('agent.row.failed')}
+          </Code>
         </Section>
       )}
       {showInput && input && input !== '{}' && (
@@ -315,7 +514,31 @@ export function AgentDetails({
           <Code>{input}</Code>
         </Section>
       )}
-      {payload.ui && <UiView ui={payload.ui} itemId={itemId} />}
+      {payload.rejected && (
+        <Section>
+          <p className="text-xs text-muted-foreground">
+            {t('agent.row.status.rejected')}
+            {payload.rejected.reason
+              ? ` · ${t('agent.details.rejectedReason', { reason: payload.rejected.reason })}`
+              : ''}
+          </p>
+        </Section>
+      )}
+      {irreversible && !payload.changes?.length && (
+        <Section tone="error">
+          <p className="text-xs text-destructive">{irreversible}</p>
+        </Section>
+      )}
+      {ui && (
+        <UiView
+          ui={ui}
+          itemId={itemId}
+          plainDiff={payload.display?.verb === 'delete'}
+        />
+      )}
+      {payload.changes && payload.changes.length > 0 && (
+        <ChangesSection ids={payload.changes} />
+      )}
     </div>
   )
 }

@@ -12,6 +12,7 @@ import { AGENT_SETTINGS_KEY, useAgentSettings } from './use-agent-settings'
 import type { ReactNode } from 'react'
 import type { AgentSettingsInput } from '@/server/functions/agent'
 import type { TranslationKeys } from '@/lib/i18n'
+import type { AgentMode } from '@/lib/agent/modes'
 import {
   listAgentModels,
   saveAgentSettings,
@@ -30,6 +31,14 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { MODES } from '@/lib/agent/modes'
 import { Textarea } from '@/components/ui/textarea'
 import { useTranslation } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
@@ -316,6 +325,34 @@ export function AgentSettingsCard({ id }: { id: string }) {
                   }}
                   className="w-36"
                 />
+              </Row>
+              <Row
+                label={t('agent.settings.defaultMode')}
+                hint={t('agent.settings.defaultModeHint')}
+                htmlFor="agent-default-mode"
+                inline
+              >
+                <Select
+                  value={s.defaultMode}
+                  onValueChange={(v) =>
+                    void save({ defaultMode: v as AgentMode })
+                  }
+                >
+                  <SelectTrigger
+                    id="agent-default-mode"
+                    data-agent-setting="defaultMode"
+                    className="w-48"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {MODES.map((m) => (
+                      <SelectItem key={m} value={m} data-agent-mode-default={m}>
+                        {t(`agent.mode.${m}.label`)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </Row>
               {(
                 [

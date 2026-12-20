@@ -1,7 +1,7 @@
 /**
- * Composer toolbar controls (spec §9): per-session model picker, effort and
- * the (phase 1: read-only) mode indicator. Before the first message there is
- * no session: picks live in the draft and are applied when it is created.
+ * Composer toolbar controls (spec §9, §4.5): per-session model picker, effort
+ * and mode. Before the first message there is no session: picks live in the
+ * draft and are applied when it is created.
  */
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -9,11 +9,16 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import {
   AiBrain01Icon,
   ArrowDown01Icon,
+  SecurityBlockIcon,
+  SecurityCheckIcon,
   Shield01Icon,
+  ShieldBlockchainIcon,
   Tick02Icon,
 } from '@hugeicons/core-free-icons'
 import type { AgentEffort } from '@/lib/agent/options'
+import type { AgentMode } from '@/lib/agent/modes'
 import { AGENT_EFFORTS } from '@/lib/agent/options'
+import { MODES } from '@/lib/agent/modes'
 import { listAgentModels } from '@/server/functions/agent'
 import {
   Command,
@@ -37,11 +42,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
 import { useTranslation } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
@@ -236,29 +236,88 @@ export function EffortPicker({
   )
 }
 
-/** Phase 1 is read-only: a disabled indicator where the mode picker will go. */
-export function ModeIndicator({ narrow }: { narrow: boolean }) {
+/** Shield tiers (Paseo): plan = shield with dots … auto = shield-off in the warning colour. */
+export const MODE_ICON: Record<AgentMode, typeof Shield01Icon> = {
+  plan: ShieldBlockchainIcon,
+  'confirm-all': Shield01Icon,
+  'confirm-risky': SecurityCheckIcon,
+  auto: SecurityBlockIcon,
+}
+
+/** Warning colour for auto (hard to pick by accident). */
+export const modeTone = (m: AgentMode) => (m === 'auto' ? 'text-amber-400' : '')
+
+export function ModePicker({
+  mode,
+  onChange,
+  narrow,
+  disabled,
+}: {
+  /** Effective mode (own or the settings default) */
+  mode: AgentMode
+  onChange: (mode: AgentMode) => void
+  narrow: boolean
+  disabled?: boolean
+}) {
   const { t } = useTranslation()
+  const label = t(`agent.mode.${mode}.label`)
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span
-          tabIndex={0}
-          aria-disabled
-          aria-label={`${t('agent.toolbar.readOnly')} — ${t('agent.toolbar.readOnlyHint')}`}
-          data-agent-mode="read-only"
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          disabled={disabled}
+          aria-label={t('agent.toolbar.modeLabel', { v: label })}
+          title={`${t('agent.toolbar.modeLabel', { v: label })} · ${t('agent.toolbar.modeShortcut')}`}
+          data-agent-mode={mode}
           className={cn(
             CHIP,
-            'cursor-default opacity-60 hover:bg-transparent hover:text-muted-foreground',
+            modeTone(mode),
+            mode === 'auto' && 'hover:text-amber-300',
           )}
         >
-          <HugeiconsIcon icon={Shield01Icon} className="size-3.5 shrink-0" />
-          {!narrow && <span>{t('agent.toolbar.readOnly')}</span>}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent side="top" data-agent-mode-tooltip>
-        {t('agent.toolbar.readOnlyHint')}
-      </TooltipContent>
-    </Tooltip>
+          <HugeiconsIcon icon={MODE_ICON[mode]} className="size-3.5 shrink-0" />
+          {!narrow && <span className="truncate">{label}</span>}
+          <HugeiconsIcon icon={ArrowDown01Icon} className="size-3 shrink-0" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        side="top"
+        className="w-64"
+        data-agent-mode-menu
+      >
+        <DropdownMenuLabel className="font-normal text-muted-foreground">
+          {t('agent.toolbar.modeHint')}
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuRadioGroup
+          value={mode}
+          onValueChange={(v) => onChange(v as AgentMode)}
+        >
+          {MODES.map((m) => (
+            <DropdownMenuRadioItem
+              key={m}
+              value={m}
+              data-agent-mode-option={m}
+              className="items-start"
+            >
+              <HugeiconsIcon
+                icon={MODE_ICON[m]}
+                className={cn('mt-0.5 size-4 shrink-0', modeTone(m))}
+              />
+              <span className="flex min-w-0 flex-col">
+                <span className={modeTone(m)}>
+                  {t(`agent.mode.${m}.label`)}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {t(`agent.mode.${m}.hint`)}
+                </span>
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

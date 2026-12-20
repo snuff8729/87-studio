@@ -8,7 +8,8 @@
 //   GET  /v1/models                → {data:[{id:'fake-model'},{id:'fake-model-pro'}]}
 //   POST /v1/chat/completions      → streaming (SSE) or non-streaming JSON
 //   POST /__control                → {failNext?: 'auth'|'context'|'network',
-//                                     delayMs?: number, rejectEffort?: boolean}
+//                                     delayMs?: number, rejectEffort?: boolean,
+//                                     vars?: object}
 //                                     (failNext: the next streaming request;
 //                                     delayMs: every response; rejectEffort:
 //                                     while on, any request carrying
@@ -17,7 +18,10 @@
 //   GET  /__requests?since=N       → {requests, bodies} (chat bodies after the
 //                                     Nth request, last 200 kept in memory)
 //
-// Scenarios also include `sql-tag` (a query using prompt_has_tag).
+// Scenarios also include `sql-tag` (a query using prompt_has_tag) and the
+// phase-2 write scenarios `w-*` (update/delete/plan/style/quick/reserve),
+// whose tool arguments come from `vars` (ids read from the DB by the smoke,
+// merged by `POST /__control {vars}`).
 // Scenario: the first `[[s:<name>]]` marker of the turn — the LAST user message
 // that contains a marker — picks the script; the step = number of assistant
 // messages after that user message (one per tool round). Without a marker the
@@ -39,7 +43,11 @@ const arg = (name, def) => {
 const PORT = Number(arg('port', '8299'))
 const LOG = arg('log', path.join(os.tmpdir(), 'fake-llm.jsonl'))
 
-const control = { failNext: null, delayMs: 0, rejectEffort: false }
+const control = { failNext: null, delayMs: 0, rejectEffort: false, vars: {} }
+/** One tool call whose arguments are built from `control.vars`. */
+const call = (name, build) => () => [
+  [name, JSON.stringify(build(control.vars))],
+]
 let requests = 0
 /** [n, body] of recent chat requests (for the smoke to inspect). */
 const recent = []
@@ -114,6 +122,163 @@ const SCENARIOS = {
     })),
   ],
   long: [[{ t: 'A long conversation so far.', usage: 0.85 * 128000 }]],
+
+  // ── phase 2: writes (args from control.vars) ──
+  'w-prompt': [
+    [
+      {
+        tc: call('update_project', (v) => ({
+          projectId: v.pid,
+          generalPrompt: v.prompt,
+        })),
+      },
+    ],
+    [{ t: 'Updated the project prompt.' }],
+  ],
+  'w-delete': [
+    [{ tc: call('delete_scene', (v) => ({ sceneIds: [v.delScene] })) }],
+    [{ t: 'Handled the scene deletion.' }],
+  ],
+  'w-two': [
+    [
+      {
+        tc: () => [
+          [
+            'delete_character',
+            JSON.stringify({ characterId: control.vars.delChar }),
+          ],
+          [
+            'update_character',
+            JSON.stringify({
+              characterId: control.vars.updChar,
+              charPrompt: control.vars.charPrompt,
+            }),
+          ],
+        ],
+      },
+    ],
+    [{ t: 'Deleted one character and updated the other.' }],
+  ],
+  'w-plan': [
+    [
+      {
+        tc: call('propose_plan', () => ({
+          summary: 'Add **Back** and **Side** views to the Blazer.',
+          steps: [
+            {
+              kind: 'library',
+              target: 'Outfit item "Blazer"',
+              description: 'Add a Back fragment and a Side fragment.',
+            },
+          ],
+        })),
+      },
+    ],
+    [
+      {
+        tc: call('add_fragments', () => ({
+          owner: { itemName: 'Blazer' },
+          fragments: [
+            { text: 'blazer, from behind', conditions: { View: ['Back'] } },
+            { text: 'blazer, side view', conditions: { View: ['Side'] } },
+          ],
+        })),
+      },
+    ],
+    [{ t: 'Added the two fragments.' }],
+  ],
+  'w-bad-kind': [
+    [
+      {
+        tc: call('propose_plan', () => ({
+          summary: 'Library only.',
+          steps: [
+            {
+              kind: 'library',
+              target: 'Outfit item "Blazer"',
+              description: 'Tidy the fragments.',
+            },
+          ],
+        })),
+      },
+    ],
+    [
+      {
+        tc: call('update_project', (v) => ({
+          projectId: v.pid,
+          generalPrompt: 'not in the plan',
+        })),
+      },
+    ],
+    [{ t: 'That change was outside the plan.' }],
+  ],
+  'w-style': [
+    [{ tc: call('get_project', (v) => ({ projectId: v.pid })) }],
+    [
+      {
+        tc: call('create_style', (v) => ({
+          name: v.styleName,
+          prompt: v.stylePrompt,
+          negative: v.styleNegative,
+          params: v.styleParams,
+        })),
+      },
+    ],
+    [
+      {
+        tc: () => [
+          [
+            'set_project_style',
+            JSON.stringify({
+              projectId: control.vars.pid,
+              mode: 'single',
+              styles: [control.vars.styleName],
+            }),
+          ],
+          [
+            'update_project',
+            JSON.stringify({
+              projectId: control.vars.pid,
+              generalPrompt: control.vars.promptNoStyle,
+            }),
+          ],
+        ],
+      },
+    ],
+    [{ t: 'Saved the style and switched the project to it.' }],
+  ],
+  'w-quick': [
+    [
+      {
+        tc: () => [
+          [
+            'quick_update',
+            JSON.stringify({ generalPrompt: control.vars.quickPrompt }),
+          ],
+          [
+            'quick_add_character',
+            JSON.stringify({
+              name: control.vars.quickChar,
+              prompt: 'quick agent character',
+            }),
+          ],
+        ],
+      },
+    ],
+    [{ t: 'Updated Quick Generate.' }],
+  ],
+  'w-reserve': [
+    [
+      {
+        tc: call('set_reserve_counts', (v) => ({
+          projectId: v.pid,
+          counts: { [String(v.reserveScene)]: 3 },
+          defaultCount: 2,
+        })),
+      },
+    ],
+    [{ t: 'Set the reserve counts.' }],
+  ],
 }
 
 function textOf(m) {
@@ -239,7 +404,9 @@ const server = http.createServer(async (req, res) => {
   for await (const c of req) body += c
 
   if (url.pathname === '/__control' && req.method === 'POST') {
-    Object.assign(control, JSON.parse(body || '{}'))
+    const patch = JSON.parse(body || '{}')
+    if (patch.vars) patch.vars = { ...control.vars, ...patch.vars }
+    Object.assign(control, patch)
     return json(res, 200, control)
   }
   if (url.pathname === '/__state') return json(res, 200, { requests, control })

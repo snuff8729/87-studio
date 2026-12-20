@@ -23,12 +23,15 @@ import { reportScreenNow, useClientScreen } from './screen-reporter'
 import { AttachmentTray } from './attachment-tray'
 import { SlashMenu } from './slash-menu'
 import { QueuedPanel } from './queued-panel'
+import { useRequestUndoAll } from './undo-all'
 import { ContextRing } from './context-ring'
 import { GalleryPickerDialog } from './gallery-picker-dialog'
-import { EffortPicker, ModeIndicator, ModelPicker } from './composer-toolbar'
+import { EffortPicker, ModePicker, ModelPicker } from './composer-toolbar'
 import type { AgentEffort } from '@/lib/agent/options'
+import type { AgentMode } from '@/lib/agent/modes'
 import type { Attachment } from '@/lib/agent/types'
 import type { SlashCommandName } from '@/lib/agent/slash'
+import { DEFAULT_MODE, nextMode, parseModeArg } from '@/lib/agent/modes'
 import { filterSlash, parseSlash } from '@/lib/agent/slash'
 import { flushAll } from '@/lib/global-flush'
 import {
@@ -160,10 +163,14 @@ export function Composer() {
     activeSessionId != null
       ? (liveSession?.effort ?? null)
       : (draft.effort ?? null)
+  const ownMode =
+    activeSessionId != null ? (liveSession?.mode ?? null) : (draft.mode ?? null)
+  const mode: AgentMode = ownMode ?? settings?.defaultMode ?? DEFAULT_MODE
 
   function setOptions(opts: {
     model?: string | null
     effort?: AgentEffort | null
+    mode?: AgentMode | null
   }) {
     if (activeSessionId == null) {
       setDraft((d) => ({ ...d, ...opts }))
@@ -176,16 +183,46 @@ export function Composer() {
 
   /** A session was just created (upload): give it the picks made so far. */
   function applyDraftOptions(sessionId: number) {
-    if (draft.model === undefined && draft.effort === undefined) return
-    const opts = { model: draft.model, effort: draft.effort }
-    setDraft((d) => ({ ...d, model: undefined, effort: undefined }))
+    if (
+      draft.model === undefined &&
+      draft.effort === undefined &&
+      draft.mode === undefined
+    )
+      return
+    const opts = { model: draft.model, effort: draft.effort, mode: draft.mode }
+    setDraft((d) => ({
+      ...d,
+      model: undefined,
+      effort: undefined,
+      mode: undefined,
+    }))
     void setAgentSessionOptions({ data: { sessionId, ...opts } }).catch(() =>
       toast.error(t('agent.actionFailed')),
     )
   }
 
+  const requestUndoAll = useRequestUndoAll()
+  /** `/undo`: undo every change of this session (confirm dialog). */
+  function onUndoAll() {
+    requestUndoAll(activeSessionId)
+  }
+
   async function runSlash(cmd: SlashCommandName, arg: string) {
     switch (cmd) {
+      case 'mode': {
+        const m = parseModeArg(arg)
+        if (!m) {
+          toast.info(t('agent.slash.modeNeedsArg'))
+          return
+        }
+        setOptions({ mode: m })
+        setText('')
+        return
+      }
+      case 'undo':
+        setText('')
+        onUndoAll()
+        return
       case 'new':
         actions.startNew()
         break
@@ -252,6 +289,7 @@ export function Composer() {
           ...(activeSessionId == null && {
             model: draft.model,
             effort: draft.effort,
+            mode: draft.mode,
           }),
         },
       })
@@ -267,7 +305,7 @@ export function Composer() {
   }
 
   function pickSlash(name: SlashCommandName) {
-    const needsArg = name === 'compact' || name === 'rename'
+    const needsArg = name === 'compact' || name === 'rename' || name === 'mode'
     if (needsArg) {
       setText(`/${name} `)
       textRef.current?.focus()
@@ -304,7 +342,25 @@ export function Composer() {
     (configured || text.trim().startsWith('/'))
 
   return (
-    <div ref={rootRef} className="shrink-0 px-3 pt-1 pb-3" data-agent-composer>
+    <div
+      ref={rootRef}
+      className="shrink-0 px-3 pt-1 pb-3"
+      data-agent-composer
+      onKeyDown={(e) => {
+        // Ctrl/Cmd+Shift+M cycles the mode while the composer has focus
+        if (
+          e.key.toLowerCase() === 'm' &&
+          (e.ctrlKey || e.metaKey) &&
+          e.shiftKey &&
+          !e.altKey &&
+          !e.nativeEvent.isComposing
+        ) {
+          e.preventDefault()
+          e.stopPropagation()
+          if (configured) setOptions({ mode: nextMode(mode) })
+        }
+      }}
+    >
       {liveSession && (
         <QueuedPanel sessionId={liveSession.id} queued={liveSession.queued} />
       )}
@@ -434,7 +490,12 @@ export function Composer() {
             narrow={narrow}
             disabled={!configured}
           />
-          <ModeIndicator narrow={narrow} />
+          <ModePicker
+            mode={mode}
+            onChange={(m) => setOptions({ mode: m })}
+            narrow={narrow}
+            disabled={!configured}
+          />
           {uploading > 0 && (
             <span className="size-3 animate-spin rounded-full border border-muted-foreground/40 border-t-muted-foreground" />
           )}

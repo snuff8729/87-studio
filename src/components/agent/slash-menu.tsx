@@ -13,11 +13,14 @@ const DESC: Record<SlashCommandName, TranslationKeys> = {
   new: 'agent.slash.new',
   rename: 'agent.slash.rename',
   clear: 'agent.slash.clear',
+  mode: 'agent.slash.mode',
+  undo: 'agent.slash.undo',
 }
 
 const ARG: Partial<Record<SlashCommandName, TranslationKeys>> = {
   compact: 'agent.slash.argCompact',
   rename: 'agent.slash.argRename',
+  mode: 'agent.slash.argMode',
 }
 
 export function SlashMenu({

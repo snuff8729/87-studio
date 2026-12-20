@@ -328,3 +328,70 @@ describe('buildLlmMessages', () => {
     })
   })
 })
+
+describe('buildLlmMessages (phase 2)', () => {
+  it('never sends awaiting / waiting calls', () => {
+    seq = 0
+    const items = [
+      user('x'),
+      tool('a', 'get_project', 'read ok', 5),
+      mk(
+        'tool',
+        { callId: 'b', name: 'delete_scene', args: {}, argsRaw: '{}', step: 5 },
+        'awaiting',
+      ),
+      mk(
+        'tool',
+        { callId: 'c', name: 'update_scene', args: {}, argsRaw: '{}', step: 5 },
+        'waiting',
+      ),
+    ]
+    const msgs = buildLlmMessages({ ...base, items, compactedThroughSeq: 0 })
+    const json = JSON.stringify(msgs)
+    expect(json).toContain('"a"')
+    expect(json).not.toContain('"b"')
+    expect(json).not.toContain('"c"')
+    const assistant = msgs.find((m) => m.role === 'assistant')
+    expect(assistant?.tool_calls?.map((c) => c.id)).toEqual(['a'])
+  })
+
+  it('pairs a canceled call with "Canceled."', () => {
+    seq = 0
+    const items = [
+      user('x'),
+      mk(
+        'tool',
+        { callId: 'z', name: 'query', args: {}, argsRaw: '{}', step: 2 },
+        'canceled',
+      ),
+      user('y'),
+    ]
+    const msgs = buildLlmMessages({ ...base, items, compactedThroughSeq: 0 })
+    expect(msgs.find((m) => m.role === 'tool')).toEqual({
+      role: 'tool',
+      tool_call_id: 'z',
+      content: 'Canceled.',
+    })
+  })
+
+  it('sends an undo notice as a user-role note merged with the next message', () => {
+    seq = 0
+    const items = [
+      user('change it'),
+      asst('changed'),
+      mk('notice', {
+        level: 'info',
+        code: 'undo',
+        text: 'Scene "Smile" · expression',
+      }),
+      mk('notice', { level: 'error', code: 'network', text: 'x' }),
+      user('why?'),
+    ]
+    const msgs = buildLlmMessages({ ...base, items, compactedThroughSeq: 0 })
+    expect(msgs.at(-1)).toEqual({
+      role: 'user',
+      content: '[Note] The user undid: Scene "Smile" · expression\n\nwhy?',
+    })
+    expect(JSON.stringify(msgs)).not.toContain('network')
+  })
+})
