@@ -60,7 +60,11 @@ describe('accumulateToolCalls', () => {
   it('merges argument fragments by index', () => {
     const acc = new Map<number, { id: string; name: string; args: string }>()
     accumulateToolCalls(acc, [
-      { index: 0, id: 'c1', function: { name: 'get_project', arguments: '{"pro' } },
+      {
+        index: 0,
+        id: 'c1',
+        function: { name: 'get_project', arguments: '{"pro' },
+      },
     ])
     accumulateToolCalls(acc, [
       { index: 0, function: { arguments: 'jectId":' } },
@@ -84,7 +88,10 @@ describe('classifyLlmError', () => {
     expect(classifyLlmError(403, '')).toBe('auth')
     expect(classifyLlmError(404, 'model not found')).toBe('not-found')
     expect(
-      classifyLlmError(400, "This model's maximum context length is 8192 tokens"),
+      classifyLlmError(
+        400,
+        "This model's maximum context length is 8192 tokens",
+      ),
     ).toBe('context')
     expect(classifyLlmError(413, 'prompt is too long')).toBe('context')
     expect(classifyLlmError(400, 'model does not support tools')).toBe(

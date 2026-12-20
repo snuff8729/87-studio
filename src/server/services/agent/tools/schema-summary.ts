@@ -15,7 +15,8 @@ const JSON_NOTES: Record<string, string> = {
     'placeholders: JSON {slotName: text} values for @{slot:name} in the general prompt (project_scenes) or the character prompt (character_scene_overrides)',
   conditions:
     'conditions: JSON {axisId: [allowedValueId]} (library_axes / library_axis_values); {} = always',
-  loras: 'loras: JSON [{name, strength, triggers:[text]}] (ComfyUI engine only)',
+  loras:
+    'loras: JSON [{name, strength, triggers:[text]}] (ComfyUI engine only)',
   metadata:
     'metadata (generated_images): JSON {prompts:{generalPrompt, negativePrompt, characterPrompts:[{name, prompt, negative}]}, parameters:{…, seed}, style?, wildcards?, loras?}',
   resolved_prompts:
@@ -47,7 +48,10 @@ export function buildSchemaSummary(): string {
     })
     lines.push(`${cfg.name}(${cols.join(', ')})`)
   }
-  return [...lines, '', 'JSON columns:', ...[...notes].map((n) => `- ${n}`)].join(
-    '\n',
-  )
+  return [
+    ...lines,
+    '',
+    'JSON columns:',
+    ...[...notes].map((n) => `- ${n}`),
+  ].join('\n')
 }

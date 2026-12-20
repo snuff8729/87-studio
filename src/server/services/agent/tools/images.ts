@@ -8,16 +8,14 @@ import { db } from '../../../db'
 import { generatedImages } from '../../../db/schema'
 import { readFileSync } from '../../../data-fs'
 import { AGENT_ATTACHMENT_DIR } from '../store'
+import type { ImageRef } from '@/lib/agent/history'
+import { imageKey } from '@/lib/agent/history'
 
-export type ImageRef = { imageId: number } | { uploadPath: string }
+export type { ImageRef }
 
 export const LLM_IMAGE_SIDE = 768
 const CACHE_MAX = 32
 const cache = new Map<string, string>()
-
-export function imageRefKey(ref: ImageRef): string {
-  return 'imageId' in ref ? `img:${ref.imageId}` : `up:${ref.uploadPath}`
-}
 
 function sourcePath(ref: ImageRef): string {
   if ('imageId' in ref) {
@@ -37,7 +35,7 @@ function sourcePath(ref: ImageRef): string {
 }
 
 export async function loadImageDataUrl(ref: ImageRef): Promise<string> {
-  const key = imageRefKey(ref)
+  const key = imageKey(ref)
   const hit = cache.get(key)
   if (hit) {
     cache.delete(key)

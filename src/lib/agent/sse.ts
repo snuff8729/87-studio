@@ -123,7 +123,10 @@ export interface ToolCallDelta {
   function?: { name?: string; arguments?: string }
 }
 
-export type ToolCallAcc = Map<number, { id: string; name: string; args: string }>
+export type ToolCallAcc = Map<
+  number,
+  { id: string; name: string; args: string }
+>
 
 /** Merges streamed `delta.tool_calls` fragments by index. */
 export function accumulateToolCalls(

@@ -20,7 +20,26 @@ import {
   updateSession,
 } from '../services/agent/store'
 import { setLatestScreen } from '../services/agent/screen-state'
-import type { AgentSessionRow, ScreenContext } from '@/lib/agent/types'
+import { publishGlobal } from '../services/agent/events'
+import {
+  cancelQueued,
+  compactSession,
+  editQueued,
+  pubSession,
+  recoverAgentSessions,
+  retryTurn,
+  sendMessage,
+  sendQueuedNow,
+  setSessionLocale,
+  stopTurn,
+  whenIdle,
+} from '../services/agent/runner'
+import { listModels, testConnection } from '../services/agent/llm-client'
+import type {
+  AgentSessionRow,
+  Attachment,
+  ScreenContext,
+} from '@/lib/agent/types'
 
 const log = createLogger('fn.agent')
 
@@ -106,9 +125,10 @@ export const saveAgentSettings = createServerFn({ method: 'POST' })
 
 export const listAgentSessions = createServerFn({ method: 'GET' })
   .inputValidator((d: { archived?: boolean } | undefined) => d ?? {})
-  .handler(async ({ data }): Promise<Array<AgentSessionRow>> =>
-    listSessions({ archived: !!data.archived }),
-  )
+  .handler(async ({ data }): Promise<Array<AgentSessionRow>> => {
+    recoverAgentSessions()
+    return listSessions({ archived: !!data.archived })
+  })
 
 export const createAgentSession = createServerFn({ method: 'POST' }).handler(
   async (): Promise<AgentSessionRow> => {
@@ -139,8 +159,10 @@ export const archiveAgentSession = createServerFn({ method: 'POST' })
 export const deleteAgentSession = createServerFn({ method: 'POST' })
   .inputValidator((d: { id: number }) => d)
   .handler(async ({ data }) => {
+    stopTurn(data.id)
+    await whenIdle(data.id)
     deleteSession(data.id)
-    publishSessionChange(data.id)
+    publishGlobal({ type: 'session', sessionId: data.id })
     return { success: true }
   })
 
@@ -154,10 +176,13 @@ export const markAgentSessionSeen = createServerFn({ method: 'POST' })
 
 export const listAgentItems = createServerFn({ method: 'GET' })
   .inputValidator((d: { sessionId: number; after?: number }) => d)
-  .handler(async ({ data }) => ({
-    items: listItems(data.sessionId, data.after ?? 0),
-    session: getSession(data.sessionId),
-  }))
+  .handler(async ({ data }) => {
+    recoverAgentSessions()
+    return {
+      items: listItems(data.sessionId, data.after ?? 0),
+      session: getSession(data.sessionId),
+    }
+  })
 
 // ─── Current screen ────────────────────────────────────────────────────────
 
@@ -169,6 +194,125 @@ export const reportScreen = createServerFn({ method: 'POST' })
     return { ok: true }
   })
 
-function publishSessionChange(_id: number) {
-  // wired to the event bus in the runner task
+// ─── Turns ─────────────────────────────────────────────────────────────────
+
+/** Send a message (creates a session when `sessionId` is null). Queued while a turn runs. */
+export const sendAgentMessage = createServerFn({ method: 'POST' })
+  .inputValidator(
+    (d: {
+      sessionId: number | null
+      text: string
+      attachments: Array<Attachment>
+      locale?: string
+    }) => d,
+  )
+  .handler(async ({ data }) => {
+    recoverAgentSessions()
+    let sessionId = data.sessionId
+    if (sessionId == null || !getSession(sessionId)) {
+      sessionId = createSession().id
+      publishSessionChange(sessionId)
+    }
+    if (data.locale) setSessionLocale(sessionId, data.locale)
+    await sendMessage(sessionId, {
+      text: data.text,
+      attachments: data.attachments ?? [],
+    })
+    return { sessionId }
+  })
+
+export const stopAgentTurn = createServerFn({ method: 'POST' })
+  .inputValidator((d: { sessionId: number }) => d)
+  .handler(async ({ data }) => {
+    stopTurn(data.sessionId)
+    return { ok: true }
+  })
+
+export const retryAgentTurn = createServerFn({ method: 'POST' })
+  .inputValidator(
+    (d: { sessionId: number; userSeq: number; locale?: string }) => d,
+  )
+  .handler(async ({ data }) => {
+    if (data.locale) setSessionLocale(data.sessionId, data.locale)
+    retryTurn(data.sessionId, data.userSeq)
+    return { ok: true }
+  })
+
+/** `/compact [instruction]`; `ok: false` while a turn runs or nothing to compact. */
+export const compactAgentSession = createServerFn({ method: 'POST' })
+  .inputValidator((d: { sessionId: number; instruction?: string }) => d)
+  .handler(async ({ data }) => {
+    const ok = await compactSession(
+      data.sessionId,
+      data.instruction?.trim() || undefined,
+    )
+    return { ok }
+  })
+
+export const editAgentQueued = createServerFn({ method: 'POST' })
+  .inputValidator((d: { sessionId: number; id: string; text: string }) => d)
+  .handler(async ({ data }) => {
+    editQueued(data.sessionId, data.id, data.text)
+    return { ok: true }
+  })
+
+export const cancelAgentQueued = createServerFn({ method: 'POST' })
+  .inputValidator((d: { sessionId: number; id: string }) => d)
+  .handler(async ({ data }) => {
+    cancelQueued(data.sessionId, data.id)
+    return { ok: true }
+  })
+
+export const sendAgentQueuedNow = createServerFn({ method: 'POST' })
+  .inputValidator((d: { sessionId: number; id: string }) => d)
+  .handler(async ({ data }) => {
+    sendQueuedNow(data.sessionId, data.id)
+    return { ok: true }
+  })
+
+// ─── Connection ────────────────────────────────────────────────────────────
+
+export interface AgentConnectionOverride {
+  baseUrl?: string
+  /** undefined = saved key */
+  apiKey?: string
+  model?: string
+}
+
+function connectionConfig(o: AgentConnectionOverride | undefined) {
+  const c = getAgentConfig()
+  return {
+    baseUrl: o?.baseUrl?.trim() || c.baseUrl,
+    apiKey: o?.apiKey !== undefined ? o.apiKey.trim() : c.apiKey,
+    model: o?.model?.trim() || c.model,
+  }
+}
+
+/** One request with a `ping` tool → reachable / tool calls supported / error kind. */
+export const testAgentConnection = createServerFn({ method: 'POST' })
+  .inputValidator((d: AgentConnectionOverride | undefined) => d ?? {})
+  .handler(async ({ data }) => {
+    const cfg = connectionConfig(data)
+    if (!cfg.baseUrl || !cfg.model) {
+      return {
+        ok: false,
+        toolCalls: false,
+        error: 'not-configured' as const,
+        message: '',
+      }
+    }
+    return testConnection(cfg)
+  })
+
+/** Model ids from `GET {baseUrl}/models` ([] when unsupported). */
+export const listAgentModels = createServerFn({ method: 'POST' })
+  .inputValidator((d: AgentConnectionOverride | undefined) => d ?? {})
+  .handler(async ({ data }) => {
+    const cfg = connectionConfig(data)
+    if (!cfg.baseUrl) return []
+    return listModels(cfg)
+  })
+
+function publishSessionChange(id: number) {
+  pubSession(id)
 }

@@ -71,7 +71,9 @@ export function createSession(): AgentSessionRow {
   return toSessionRow(row)
 }
 
-export function listSessions(opts: { archived: boolean }): Array<AgentSessionRow> {
+export function listSessions(opts: {
+  archived: boolean
+}): Array<AgentSessionRow> {
   return db
     .select()
     .from(agentSessions)
@@ -86,7 +88,11 @@ export function listSessions(opts: { archived: boolean }): Array<AgentSessionRow
 }
 
 export function getSession(id: number): AgentSessionRow | null {
-  const r = db.select().from(agentSessions).where(eq(agentSessions.id, id)).get()
+  const r = db
+    .select()
+    .from(agentSessions)
+    .where(eq(agentSessions.id, id))
+    .get()
   return r ? toSessionRow(r) : null
 }
 
@@ -181,7 +187,9 @@ export function listItems(sessionId: number, afterSeq = 0): Array<AgentItem> {
   return db
     .select()
     .from(agentItems)
-    .where(and(eq(agentItems.sessionId, sessionId), gt(agentItems.seq, afterSeq)))
+    .where(
+      and(eq(agentItems.sessionId, sessionId), gt(agentItems.seq, afterSeq)),
+    )
     .orderBy(asc(agentItems.seq))
     .all()
     .map(toItem)
@@ -193,7 +201,10 @@ export function listRunningItems(sessionId: number): Array<AgentItem> {
     .select()
     .from(agentItems)
     .where(
-      and(eq(agentItems.sessionId, sessionId), eq(agentItems.status, 'running')),
+      and(
+        eq(agentItems.sessionId, sessionId),
+        eq(agentItems.status, 'running'),
+      ),
     )
     .all()
     .map(toItem)

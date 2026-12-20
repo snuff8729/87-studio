@@ -28,7 +28,12 @@ beforeAll(() => {
 afterAll(() => {
   // A terminated (timed-out) worker may release the file a moment later on Windows
   try {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    rmSync(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    })
   } catch {
     // leave the temp dir
   }
@@ -76,7 +81,9 @@ describe('checkSqlShape', () => {
 
 describe('runReadOnlyQuery', () => {
   it('returns rows', async () => {
-    const r = await run('select id, name from projects where id between 2 and 4')
+    const r = await run(
+      'select id, name from projects where id between 2 and 4',
+    )
     expect(r.columns).toEqual(['id', 'name'])
     expect(r.rows).toEqual([
       [2, 'p1'],
@@ -107,9 +114,9 @@ describe('runReadOnlyQuery', () => {
         "select p.name from projects p join settings s on s.key = 'agent_api_key'",
       ),
     ).toBe('forbidden')
-    expect(await reason("select count(*) from settings where key like 'a%'")).toBe(
-      'forbidden',
-    )
+    expect(
+      await reason("select count(*) from settings where key like 'a%'"),
+    ).toBe('forbidden')
   })
 
   it('rejects non-select shapes', async () => {

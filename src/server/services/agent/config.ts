@@ -69,7 +69,9 @@ export function getAgentConfig(): AgentConfig {
     apiKey: (get(AGENT_SETTING_KEYS.apiKey) ?? '').trim(),
     model: (get(AGENT_SETTING_KEYS.model) ?? '').trim(),
     contextTokens:
-      Number.isFinite(ctx) && ctx >= 1000 ? Math.round(ctx) : DEFAULT_CONTEXT_TOKENS,
+      Number.isFinite(ctx) && ctx >= 1000
+        ? Math.round(ctx)
+        : DEFAULT_CONTEXT_TOKENS,
     vision: flag(get(AGENT_SETTING_KEYS.vision), true),
     expandReasoning: flag(get(AGENT_SETTING_KEYS.expandReasoning), false),
     autoScreen: flag(get(AGENT_SETTING_KEYS.autoScreen), true),

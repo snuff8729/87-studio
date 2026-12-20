@@ -32,9 +32,9 @@ describe('screenFromLocation', () => {
   })
 
   it('parses library, bundles, styles and image overlays', () => {
-    expect(screenFromLocation('/characters', { tab: 'outfits', id: 5 })).toEqual(
-      { route: '/characters', libraryTab: 'outfits', libraryId: 5 },
-    )
+    expect(
+      screenFromLocation('/characters', { tab: 'outfits', id: 5 }),
+    ).toEqual({ route: '/characters', libraryTab: 'outfits', libraryId: 5 })
     expect(screenFromLocation('/bundles', { bundle: 'hair' })).toEqual({
       route: '/bundles',
       bundle: 'hair',
@@ -57,7 +57,12 @@ describe('screenLabel', () => {
 
   it('builds a label from ids', () => {
     expect(
-      screenLabel({ route: '/workspace/3', title: '', projectId: 3, sceneId: 12 }),
+      screenLabel({
+        route: '/workspace/3',
+        title: '',
+        projectId: 3,
+        sceneId: 12,
+      }),
     ).toBe('Workspace · Project 3 · Scene 12')
   })
 })

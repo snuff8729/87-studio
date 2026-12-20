@@ -34,7 +34,9 @@ export const queryTool: AgentTool = {
   },
   run: async (args) => {
     const sql =
-      args && typeof args === 'object' && typeof (args as { sql?: unknown }).sql === 'string'
+      args &&
+      typeof args === 'object' &&
+      typeof (args as { sql?: unknown }).sql === 'string'
         ? (args as { sql: string }).sql
         : ''
     if (!sql.trim()) throw new ToolError('"sql" is required')
@@ -44,9 +46,18 @@ export const queryTool: AgentTool = {
         llmText: JSON.stringify({
           columns: r.columns,
           rows: r.rows,
-          ...(r.truncated && { truncated: true, note: 'More rows exist; narrow the query' }),
+          ...(r.truncated && {
+            truncated: true,
+            note: 'More rows exist; narrow the query',
+          }),
         }),
-        ui: { type: 'table', sql, columns: r.columns, rows: r.rows, truncated: r.truncated },
+        ui: {
+          type: 'table',
+          sql,
+          columns: r.columns,
+          rows: r.rows,
+          truncated: r.truncated,
+        },
       }
     } catch (e) {
       if (e instanceof SqlToolError) {

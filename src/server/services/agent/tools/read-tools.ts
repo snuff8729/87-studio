@@ -48,7 +48,11 @@ function argsObj(args: unknown): Obj {
 }
 
 function intArg(args: unknown, key: string, required: true): number
-function intArg(args: unknown, key: string, required?: false): number | undefined
+function intArg(
+  args: unknown,
+  key: string,
+  required?: false,
+): number | undefined
 function intArg(args: unknown, key: string, required = false) {
   const v = argsObj(args)[key]
   const n = typeof v === 'string' ? Number(v) : v
@@ -176,7 +180,9 @@ function axisOut(a: LibraryAxis, lib: LibraryData) {
 }
 
 function areaNames(ids: Array<number>, lib: LibraryData): Array<string> {
-  return ids.map((id) => lib.areas.find((a) => a.id === id)?.name ?? `area#${id}`)
+  return ids.map(
+    (id) => lib.areas.find((a) => a.id === id)?.name ?? `area#${id}`,
+  )
 }
 
 function styleNames(ids: Array<number>): Array<{ id: number; name: string }> {
@@ -212,7 +218,8 @@ function outfitOut(
 ): Array<{ item: string; id: number; vars?: Record<string, string> }> {
   return parseOutfitEntries(raw).map((e) => ({
     id: e.id,
-    item: lib.items.find((i) => i.id === e.id)?.name ?? `(missing item #${e.id})`,
+    item:
+      lib.items.find((i) => i.id === e.id)?.name ?? `(missing item #${e.id})`,
     ...(e.vars && Object.keys(e.vars).length > 0 && { vars: e.vars }),
   }))
 }
@@ -225,7 +232,9 @@ function promptsOut(p: ResolvedPrompts) {
       name: c.name,
       prompt: c.prompt,
       negative: c.negative,
-      ...(c.hiddenItems?.length && { hiddenItemIds: c.hiddenItems.map((h) => h.itemId) }),
+      ...(c.hiddenItems?.length && {
+        hiddenItemIds: c.hiddenItems.map((h) => h.itemId),
+      }),
       ...(c.emptyItemIds?.length && { emptyItemIds: c.emptyItemIds }),
     })),
   }
@@ -241,7 +250,10 @@ const getCurrentScreen: AgentTool = {
   parameters: schema({}),
   run: async (_args, ctx) => {
     const data = ctx.screen ?? { none: true }
-    return { llmText: JSON.stringify(data), ui: { type: 'screen', screen: ctx.screen } }
+    return {
+      llmText: JSON.stringify(data),
+      ui: { type: 'screen', screen: ctx.screen },
+    }
   },
 }
 
@@ -358,7 +370,9 @@ const getProject: AgentTool = {
         parameters: data.parameters,
         style: data.style,
         characters: data.characters.map((c) => c.name).join(', '),
-        packs: data.packs.map((pk) => `${pk.name} (${pk.scenes.length})`).join(', '),
+        packs: data.packs
+          .map((pk) => `${pk.name} (${pk.scenes.length})`)
+          .join(', '),
       }),
     )
   },
@@ -425,7 +439,8 @@ const getScene: AgentTool = {
         return {
           characterId: c.id,
           name: c.name,
-          presence: o?.presence ?? `default (${c.appearance === 'all' ? 'on' : 'off'})`,
+          presence:
+            o?.presence ?? `default (${c.appearance === 'all' ? 'on' : 'off'})`,
           ...(o?.presence === 'replace' && {
             replacePrompt: o.replacePrompt ?? '',
             replaceNegative: o.replaceNegative ?? '',
@@ -580,7 +595,8 @@ const getLibraryCharacter: AgentTool = {
   run: async (args) => {
     const id = intArg(args, 'id', true)
     const owner = libraryOwnerProject(libraryCharacters, id)
-    if (owner === undefined) throw new ToolError(`library character ${id} not found`)
+    if (owner === undefined)
+      throw new ToolError(`library character ${id} not found`)
     const lib = libraryFor(owner)
     const c = lib.characters.find((x) => x.id === id)
     if (!c) throw new ToolError(`library character ${id} not found`)
@@ -652,7 +668,9 @@ const getOutfitItem: AgentTool = {
       data,
       kv({
         name: data.name,
-        conditions: Object.keys(data.conditions).length ? data.conditions : undefined,
+        conditions: Object.keys(data.conditions).length
+          ? data.conditions
+          : undefined,
         areas: data.areas.join(', '),
         coverRules: data.coverRules.length ? data.coverRules : undefined,
         variables: data.variables.length ? data.variables : undefined,
@@ -667,10 +685,9 @@ const getBundle: AgentTool = {
   grade: 'read',
   description:
     'Read a prompt bundle by name (the name used in @{bundle:name}): kind (text = fixed snippet, wildcard = one option per line), content, wildcard mode and description.',
-  parameters: schema(
-    { name: { type: 'string', description: 'Bundle name' } },
-    ['name'],
-  ),
+  parameters: schema({ name: { type: 'string', description: 'Bundle name' } }, [
+    'name',
+  ]),
   run: async (args) => {
     const name = strArg(args, 'name')
     if (!name) throw new ToolError('"name" is required')
@@ -832,7 +849,10 @@ const searchTags: AgentTool = {
   parameters: schema(
     {
       query: { type: 'string' },
-      limit: { type: 'integer', description: 'Max results (default 20, max 50)' },
+      limit: {
+        type: 'integer',
+        description: 'Max results (default 20, max 50)',
+      },
     },
     ['query'],
   ),
@@ -840,7 +860,10 @@ const searchTags: AgentTool = {
     const query = strArg(args, 'query')
     if (!query) throw new ToolError('"query" is required')
     if (!getDanbooruDb()) {
-      return result({ tagData: false }, { type: 'text', text: 'tag data not installed' })
+      return result(
+        { tagData: false },
+        { type: 'text', text: 'tag data not installed' },
+      )
     }
     const limit = Math.min(Math.max(intArg(args, 'limit') ?? 20, 1), 50)
     const rows = searchTagsFor(query, 'all', limit)
@@ -861,7 +884,7 @@ const viewImages: AgentTool = {
   name: 'view_images',
   grade: 'read',
   description:
-    'Look at generated gallery images (max 8 per call). Give image ids, or filters: projectId, sceneId (project scene), favorites, latest (newest n, default 4). Returns each image\'s metadata (scene, seed, prompts, key parameters, rating, favorite) and, when the model has vision, the pictures themselves in a following message.',
+    "Look at generated gallery images (max 8 per call). Give image ids, or filters: projectId, sceneId (project scene), favorites, latest (newest n, default 4). Returns each image's metadata (scene, seed, prompts, key parameters, rating, favorite) and, when the model has vision, the pictures themselves in a following message.",
   parameters: schema({
     ids: { type: 'array', items: { type: 'integer' }, maxItems: MAX_VIEW },
     projectId: { type: 'integer' },
@@ -881,8 +904,10 @@ const viewImages: AgentTool = {
     if (ids.length) conds.push(inArray(generatedImages.id, ids))
     const projectId = intArg(args, 'projectId')
     const sceneId = intArg(args, 'sceneId')
-    if (projectId !== undefined) conds.push(eq(generatedImages.projectId, projectId))
-    if (sceneId !== undefined) conds.push(eq(generatedImages.projectSceneId, sceneId))
+    if (projectId !== undefined)
+      conds.push(eq(generatedImages.projectId, projectId))
+    if (sceneId !== undefined)
+      conds.push(eq(generatedImages.projectSceneId, sceneId))
     if (a.favorites === true) conds.push(eq(generatedImages.isFavorite, 1))
     const limit = ids.length
       ? MAX_VIEW
@@ -893,13 +918,19 @@ const viewImages: AgentTool = {
         sceneName: projectScenes.name,
       })
       .from(generatedImages)
-      .leftJoin(projectScenes, eq(generatedImages.projectSceneId, projectScenes.id))
+      .leftJoin(
+        projectScenes,
+        eq(generatedImages.projectSceneId, projectScenes.id),
+      )
       .where(conds.length ? and(...conds) : undefined)
       .orderBy(desc(generatedImages.id))
       .limit(limit)
       .all()
     if (rows.length === 0) {
-      return result({ images: [], note: 'no matching images' }, { type: 'text', text: 'no images' })
+      return result(
+        { images: [], note: 'no matching images' },
+        { type: 'text', text: 'no images' },
+      )
     }
     const summaries = rows.map(({ img, sceneName }) => {
       const meta = parseJsonObj(img.metadata)
@@ -921,7 +952,10 @@ const viewImages: AgentTool = {
         ...(chars.length > 0 && { characters: chars }),
         params: {
           model: params.model,
-          size: params.width && params.height ? `${params.width}x${params.height}` : undefined,
+          size:
+            params.width && params.height
+              ? `${params.width}x${params.height}`
+              : undefined,
           steps: params.steps,
           cfg: params.scale,
           sampler: params.sampler,
@@ -935,7 +969,9 @@ const viewImages: AgentTool = {
         thumb: thumbUrl(img.thumbnailPath, img.filePath),
       }
     })
-    const llm = summaries.map(({ thumb: _t, width: _w, height: _h, ...rest }) => rest)
+    const llm = summaries.map(
+      ({ thumb: _t, width: _w, height: _h, ...rest }) => rest,
+    )
     return {
       llmText: JSON.stringify({
         images: llm,
@@ -975,4 +1011,3 @@ export const READ_TOOLS: Array<AgentTool> = [
   viewImages,
   queryTool,
 ]
-

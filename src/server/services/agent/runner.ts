@@ -1,0 +1,803 @@
+/**
+ * Studio Agent runner: one in-memory turn loop per session (spec §6.1).
+ * Every timeline entry is an `agent_items` row, published to the session's
+ * stream as it changes. Turns survive closing the window; a server restart
+ * marks running sessions `interrupted` (`recoverAgentSessions`).
+ */
+import { randomUUID } from 'node:crypto'
+import { createLogger } from '../logger'
+import { getAgentConfig, isAgentConfigured } from './config'
+import { publish, publishGlobal } from './events'
+import {
+  completeChat as realCompleteChat,
+  streamChat as realStreamChat,
+} from './llm-client'
+import { getLatestScreen } from './screen-state'
+import {
+  appendItem,
+  getSession,
+  listItems,
+  listRunningItems,
+  listSessions,
+  updateItem,
+  updateSession,
+} from './store'
+import { buildSystemPrompt } from './system-prompt'
+import { loadImageDataUrl } from './tools/images'
+import {
+  findTool,
+  getTools,
+  toOpenAiTools,
+  truncateForLlm,
+} from './tools/registry'
+import type { AgentConfig } from './config'
+import type { LlmEvent } from './llm-client'
+import type { ChatMessage } from '@/lib/agent/openai-types'
+import type {
+  AgentItem,
+  AgentItemPayload,
+  AgentSessionRow,
+  Attachment,
+  JsonValue,
+  NoticePayload,
+  QueuedMessage,
+  ScreenContext,
+  ToolPayload,
+} from '@/lib/agent/types'
+import {
+  MAX_HISTORY_IMAGES,
+  buildLlmMessages,
+  collectImageRefs,
+  imageKey,
+} from '@/lib/agent/history'
+import {
+  IMAGE_TOKENS,
+  estimateTokens,
+  shouldAutoCompact,
+} from '@/lib/agent/context'
+import { LlmError } from '@/lib/agent/sse'
+
+const log = createLogger('agent.runner')
+
+export const MAX_TOOL_ROUNDS = 40
+const FLUSH_MS = 250
+const KEEP_USER_TURNS = 2
+/** Cap for older tool results after a failed compaction (context fallback) */
+const TRIMMED_TOOL_RESULT = 2000
+
+// ─── injectable LLM (tests) ────────────────────────────────────────────────
+
+export interface LlmImpl {
+  streamChat: (opts: {
+    config: Pick<AgentConfig, 'baseUrl' | 'apiKey' | 'model'>
+    messages: Array<ChatMessage>
+    tools: ReturnType<typeof toOpenAiTools>
+    signal?: AbortSignal
+  }) => AsyncGenerator<LlmEvent>
+  completeChat: (opts: {
+    config: Pick<AgentConfig, 'baseUrl' | 'apiKey' | 'model'>
+    messages: Array<ChatMessage>
+    maxTokens?: number
+    signal?: AbortSignal
+  }) => Promise<string>
+}
+
+const realLlm: LlmImpl = {
+  streamChat: realStreamChat,
+  completeChat: realCompleteChat,
+}
+
+// ─── in-memory state (globalThis: survives Vite dev re-imports) ────────────
+
+interface RunState {
+  abort: AbortController
+  /** Resolves when the turn (and the queue chain it starts) has settled */
+  done: Promise<void>
+  /** Message to send right after this turn instead of the queue head */
+  next?: QueuedMessage
+}
+
+interface RunnerGlobals {
+  runs: Map<number, RunState>
+  locales: Map<number, string>
+  /** Sessions whose older tool results are trimmed (failed compaction) */
+  trimmed: Set<number>
+  recovered: boolean
+  llm: LlmImpl
+}
+
+const g = globalThis as { __studioAgentRunner?: RunnerGlobals }
+const state: RunnerGlobals = (g.__studioAgentRunner ??= {
+  runs: new Map(),
+  locales: new Map(),
+  trimmed: new Set(),
+  recovered: false,
+  llm: realLlm,
+})
+
+export function __setLlmForTests(fake: LlmImpl | null): void {
+  state.llm = fake ?? realLlm
+}
+
+export function isRunning(sessionId: number): boolean {
+  return state.runs.has(sessionId)
+}
+
+/** Resolves once the session has no running turn (tests, deletes). */
+export async function whenIdle(sessionId: number): Promise<void> {
+  for (;;) {
+    const run = state.runs.get(sessionId)
+    if (!run) return
+    await run.done
+  }
+}
+
+// ─── publishing helpers ────────────────────────────────────────────────────
+
+function pubItem(item: AgentItem): AgentItem {
+  publish(item.sessionId, { type: 'item', item })
+  return item
+}
+
+export function pubSession(sessionId: number): AgentSessionRow | null {
+  const session = getSession(sessionId)
+  if (session) publish(sessionId, { type: 'session', session })
+  publishGlobal({ type: 'session', sessionId })
+  return session
+}
+
+function add(
+  sessionId: number,
+  kind: AgentItem['kind'],
+  payload: AgentItemPayload,
+  status: AgentItem['status'] = 'done',
+): AgentItem {
+  return pubItem(appendItem(sessionId, kind, payload, status))
+}
+
+function patch(
+  id: number,
+  p: { payload?: AgentItemPayload; status?: AgentItem['status'] },
+): AgentItem {
+  return pubItem(updateItem(id, p))
+}
+
+function setSession(
+  sessionId: number,
+  p: Parameters<typeof updateSession>[1],
+): void {
+  updateSession(sessionId, p)
+  pubSession(sessionId)
+}
+
+function notice(sessionId: number, n: NoticePayload): AgentItem {
+  return add(sessionId, 'notice', n)
+}
+
+class NotConfiguredError extends Error {
+  constructor() {
+    super('The agent LLM connection is not configured')
+    this.name = 'NotConfiguredError'
+  }
+}
+
+function isAbortError(e: unknown): boolean {
+  return (
+    e instanceof Error && (e.name === 'AbortError' || e.message === 'aborted')
+  )
+}
+
+// ─── public API ────────────────────────────────────────────────────────────
+
+export interface OutgoingMessage {
+  text: string
+  attachments: Array<Attachment>
+}
+
+export function setSessionLocale(sessionId: number, locale: string): void {
+  if (locale) state.locales.set(sessionId, locale)
+}
+
+/** Send a user message; queued when a turn is running. */
+export async function sendMessage(
+  sessionId: number,
+  msg: OutgoingMessage,
+): Promise<void> {
+  const session = getSession(sessionId)
+  if (!session) throw new Error(`agent session ${sessionId} not found`)
+  const clean: OutgoingMessage = {
+    text: String(msg.text ?? ''),
+    attachments: Array.isArray(msg.attachments) ? msg.attachments : [],
+  }
+  if (isRunning(sessionId)) {
+    const queued: Array<QueuedMessage> = [
+      ...session.queued,
+      { id: randomUUID(), ...clean },
+    ]
+    setSession(sessionId, { queued })
+    return
+  }
+  startTurn(sessionId, clean)
+}
+
+function startTurn(sessionId: number, msg: OutgoingMessage): void {
+  const user = add(sessionId, 'user', {
+    text: msg.text,
+    attachments: msg.attachments,
+  })
+  runTurn(sessionId, user.seq)
+}
+
+export function stopTurn(sessionId: number): void {
+  state.runs.get(sessionId)?.abort.abort()
+}
+
+/** Re-run the turn of an existing user message (after an error). */
+export function retryTurn(sessionId: number, userSeq: number): void {
+  if (isRunning(sessionId)) return
+  const user = listItems(sessionId, userSeq - 1).find(
+    (i) => i.seq === userSeq && i.kind === 'user',
+  )
+  if (!user) throw new Error(`user message ${userSeq} not found`)
+  runTurn(sessionId, userSeq)
+}
+
+export function editQueued(sessionId: number, id: string, text: string): void {
+  const s = getSession(sessionId)
+  if (!s) return
+  setSession(sessionId, {
+    queued: s.queued.map((q) => (q.id === id ? { ...q, text } : q)),
+  })
+}
+
+export function cancelQueued(sessionId: number, id: string): void {
+  const s = getSession(sessionId)
+  if (!s) return
+  setSession(sessionId, { queued: s.queued.filter((q) => q.id !== id) })
+}
+
+/** Stop the running turn and send this queued message right away. */
+export function sendQueuedNow(sessionId: number, id: string): void {
+  const s = getSession(sessionId)
+  const msg = s?.queued.find((q) => q.id === id)
+  if (!s || !msg) return
+  setSession(sessionId, { queued: s.queued.filter((q) => q.id !== id) })
+  const run = state.runs.get(sessionId)
+  if (run) {
+    run.next = msg
+    run.abort.abort()
+  } else {
+    startTurn(sessionId, msg)
+  }
+}
+
+/** Server start: running sessions → interrupted (no auto-resume). */
+export function recoverAgentSessions(): void {
+  if (state.recovered) return
+  state.recovered = true
+  for (const archived of [false, true]) {
+    for (const s of listSessions({ archived })) {
+      if (s.status !== 'running' || isRunning(s.id)) continue
+      for (const it of listRunningItems(s.id)) {
+        updateItem(it.id, { status: 'canceled' })
+      }
+      const lastUser = [...listItems(s.id)]
+        .reverse()
+        .find((i) => i.kind === 'user')
+      appendItem(s.id, 'divider', { kind: 'interrupted' })
+      appendItem(s.id, 'notice', {
+        level: 'warning',
+        code: 'interrupted',
+        text: '',
+        ...(lastUser && { retryUserSeq: lastUser.seq }),
+      })
+      updateSession(s.id, { status: 'interrupted' })
+      log.info('recover', 'Agent session interrupted by restart', { id: s.id })
+    }
+  }
+}
+
+// ─── turn loop ─────────────────────────────────────────────────────────────
+
+function runTurn(sessionId: number, userSeq: number): void {
+  const abort = new AbortController()
+  let resolveDone!: () => void
+  const run: RunState = {
+    abort,
+    done: new Promise<void>((r) => (resolveDone = r)),
+  }
+  state.runs.set(sessionId, run)
+  setSession(sessionId, { status: 'running' })
+
+  void (async () => {
+    let outcome: 'done' | 'stopped' | 'error' = 'done'
+    try {
+      outcome = await loop(sessionId, userSeq, abort.signal)
+    } catch (e) {
+      if (abort.signal.aborted || isAbortError(e)) {
+        outcome = 'stopped'
+      } else {
+        outcome = 'error'
+        const cfg = getAgentConfig()
+        if (e instanceof NotConfiguredError) {
+          notice(sessionId, {
+            level: 'error',
+            code: 'not-configured',
+            text: '',
+            retryUserSeq: userSeq,
+          })
+        } else if (e instanceof LlmError) {
+          notice(sessionId, {
+            level: 'error',
+            code: e.kind,
+            text:
+              e.kind === 'network'
+                ? `${cfg.baseUrl} — ${e.message}`
+                : e.message,
+            retryUserSeq: userSeq,
+          })
+        } else {
+          const message = e instanceof Error ? e.message : String(e)
+          log.error('turn', 'Agent turn failed', { sessionId, error: message })
+          notice(sessionId, {
+            level: 'error',
+            code: 'other',
+            text: message,
+            retryUserSeq: userSeq,
+          })
+        }
+      }
+    }
+    // Anything still running (stop / error mid-stream) → canceled
+    for (const it of listRunningItems(sessionId)) {
+      patch(it.id, { status: 'canceled' })
+    }
+    const session = getSession(sessionId)
+    state.runs.delete(sessionId)
+    if (!session) {
+      resolveDone()
+      return
+    }
+    setSession(sessionId, { status: outcome === 'error' ? 'error' : 'idle' })
+
+    if (outcome === 'done' && !session.title) {
+      void generateTitle(sessionId)
+    }
+
+    // Next message: "send now" override, else the queue head (not after errors)
+    let next = run.next
+    if (!next && outcome !== 'error') {
+      const fresh = getSession(sessionId)
+      if (fresh && fresh.queued.length > 0) {
+        next = fresh.queued[0]
+        setSession(sessionId, { queued: fresh.queued.slice(1) })
+      }
+    }
+    resolveDone()
+    if (next)
+      startTurn(sessionId, { text: next.text, attachments: next.attachments })
+  })()
+    .catch((e: unknown) => {
+      // e.g. the session was deleted mid-turn
+      log.warn('turn', 'Agent turn ended abnormally', {
+        sessionId,
+        error: e instanceof Error ? e.message : String(e),
+      })
+    })
+    .finally(() => {
+      if (state.runs.get(sessionId) === run) state.runs.delete(sessionId)
+      resolveDone()
+    })
+}
+
+interface Built {
+  messages: Array<ChatMessage>
+  estimate: number
+}
+
+async function buildMessages(
+  sessionId: number,
+  cfg: AgentConfig,
+): Promise<Built> {
+  const session = getSession(sessionId)
+  if (!session) throw new Error('session deleted')
+  const items = listItems(sessionId)
+  const locale = state.locales.get(sessionId) ?? 'en'
+  const system = buildSystemPrompt({ locale, extra: cfg.extraInstructions })
+  const images = new Map<string, string>()
+  if (cfg.vision) {
+    const refs = collectImageRefs(items, session.compactedThroughSeq).slice(
+      0,
+      MAX_HISTORY_IMAGES,
+    )
+    for (const ref of refs) {
+      try {
+        images.set(imageKey(ref), await loadImageDataUrl(ref))
+      } catch (e) {
+        log.warn('image', 'Could not load image for the LLM', {
+          ref,
+          error: e instanceof Error ? e.message : String(e),
+        })
+      }
+    }
+  }
+  const messages = buildLlmMessages({
+    system,
+    summary: session.summary,
+    items,
+    compactedThroughSeq: session.compactedThroughSeq,
+    images,
+    vision: cfg.vision,
+    ...(state.trimmed.has(sessionId) && { toolResultCap: TRIMMED_TOOL_RESULT }),
+  })
+  return { messages, estimate: estimateMessages(messages) }
+}
+
+/** Tokens of a request: chars / 3 for text, IMAGE_TOKENS per picture. */
+function estimateMessages(messages: Array<ChatMessage>): number {
+  let tokens = 0
+  for (const m of messages) {
+    if (typeof m.content === 'string') tokens += estimateTokens(m.content)
+    else if (Array.isArray(m.content)) {
+      for (const p of m.content) {
+        tokens += p.type === 'text' ? estimateTokens(p.text) : IMAGE_TOKENS
+      }
+    }
+    if (m.role === 'assistant' && m.tool_calls) {
+      tokens += estimateTokens(JSON.stringify(m.tool_calls))
+    }
+  }
+  return tokens
+}
+
+function screenForTurn(
+  sessionId: number,
+  userSeq: number,
+): ScreenContext | null {
+  const latest = getLatestScreen()
+  if (latest) return latest
+  const user = listItems(sessionId, userSeq - 1).find((i) => i.seq === userSeq)
+  if (user?.kind !== 'user') return null
+  const s = user.payload.attachments.find((a) => a.type === 'screen')
+  return s && s.type === 'screen' ? s.screen : null
+}
+
+async function loop(
+  sessionId: number,
+  userSeq: number,
+  signal: AbortSignal,
+): Promise<'done' | 'stopped'> {
+  const cfg = getAgentConfig()
+  if (!isAgentConfigured(cfg)) throw new NotConfiguredError()
+  const tools = getTools()
+  const openAiTools = toOpenAiTools(tools)
+  let autoCompacted = false
+  let contextRetried = false
+
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    if (signal.aborted) return 'stopped'
+    let built = await buildMessages(sessionId, cfg)
+    const used = Math.max(
+      getSession(sessionId)?.contextTokens ?? 0,
+      built.estimate,
+    )
+    if (!autoCompacted && shouldAutoCompact(used, cfg.contextTokens)) {
+      autoCompacted = true
+      if (await compact(sessionId, 'auto', undefined, signal)) {
+        built = await buildMessages(sessionId, cfg)
+      }
+    }
+    if (signal.aborted) return 'stopped'
+
+    let calls: Array<{ id: string; name: string; argsRaw: string }>
+    try {
+      calls = await streamRound(
+        sessionId,
+        cfg,
+        built.messages,
+        openAiTools,
+        signal,
+      )
+    } catch (e) {
+      if (e instanceof LlmError && e.kind === 'context' && !contextRetried) {
+        contextRetried = true
+        const ok = await compact(sessionId, 'auto', undefined, signal)
+        if (!ok) state.trimmed.add(sessionId)
+        round--
+        continue
+      }
+      throw e
+    }
+    if (calls.length === 0) return 'done'
+
+    const step = Date.now()
+    const screen = screenForTurn(sessionId, userSeq)
+    for (const call of calls) {
+      if (signal.aborted) return 'stopped'
+      await runToolCall(sessionId, call, step, { screen, vision: cfg.vision })
+    }
+  }
+  notice(sessionId, {
+    level: 'warning',
+    code: 'max-rounds',
+    text: String(MAX_TOOL_ROUNDS),
+  })
+  return 'done'
+}
+
+/** One LLM call; streams text/reasoning items. Returns the tool calls. */
+async function streamRound(
+  sessionId: number,
+  cfg: AgentConfig,
+  messages: Array<ChatMessage>,
+  tools: ReturnType<typeof toOpenAiTools>,
+  signal: AbortSignal,
+): Promise<Array<{ id: string; name: string; argsRaw: string }>> {
+  const live: Record<
+    'reasoning' | 'assistant',
+    { id: number; text: string; flushed: number; dirty: boolean } | null
+  > = {
+    reasoning: null,
+    assistant: null,
+  }
+  let pendingText = ''
+  let calls: Array<{ id: string; name: string; argsRaw: string }> = []
+
+  const flush = (kind: 'reasoning' | 'assistant', force = false) => {
+    const cur = live[kind]
+    if (!cur || !cur.dirty) return
+    const now = Date.now()
+    if (!force && now - cur.flushed < FLUSH_MS) return
+    cur.flushed = now
+    cur.dirty = false
+    patch(cur.id, { payload: { text: cur.text } })
+  }
+  const feed = (kind: 'reasoning' | 'assistant', delta: string) => {
+    let cur = live[kind]
+    if (!cur) {
+      const item = add(sessionId, kind, { text: '' }, 'running')
+      cur = live[kind] = { id: item.id, text: '', flushed: 0, dirty: false }
+    }
+    cur.text += delta
+    cur.dirty = true
+    flush(kind)
+  }
+
+  const finish = (status: AgentItem['status']) => {
+    for (const kind of ['reasoning', 'assistant'] as const) {
+      const cur = live[kind]
+      if (!cur) continue
+      patch(cur.id, {
+        payload: { text: kind === 'assistant' ? cur.text.trimEnd() : cur.text },
+        status,
+      })
+    }
+  }
+
+  try {
+    for await (const ev of state.llm.streamChat({
+      config: cfg,
+      messages,
+      tools,
+      signal,
+    })) {
+      if (ev.type === 'reasoning') feed('reasoning', ev.delta)
+      else if (ev.type === 'text') {
+        // Don't open an assistant row for leading whitespace only
+        if (!live.assistant) {
+          pendingText += ev.delta
+          if (!pendingText.trim()) continue
+          feed('assistant', pendingText.trimStart())
+          pendingText = ''
+        } else {
+          feed('assistant', ev.delta)
+        }
+      } else if (ev.type === 'tool_calls') calls = ev.calls
+      else if (ev.type === 'usage') {
+        setSession(sessionId, {
+          contextTokens: ev.promptTokens + ev.completionTokens,
+        })
+      }
+    }
+  } catch (e) {
+    finish(signal.aborted || isAbortError(e) ? 'canceled' : 'error')
+    throw e
+  }
+  if (signal.aborted) {
+    finish('canceled')
+    throw Object.assign(new Error('aborted'), { name: 'AbortError' })
+  }
+  finish('done')
+  return calls
+}
+
+async function runToolCall(
+  sessionId: number,
+  call: { id: string; name: string; argsRaw: string },
+  step: number,
+  ctx: { screen: ScreenContext | null; vision: boolean },
+): Promise<void> {
+  let args: JsonValue = null
+  let parseError: string | null = null
+  try {
+    args = (call.argsRaw.trim() ? JSON.parse(call.argsRaw) : {}) as JsonValue
+  } catch (e) {
+    parseError = `Invalid JSON arguments: ${e instanceof Error ? e.message : String(e)}`
+  }
+  const base: ToolPayload = {
+    callId: call.id,
+    name: call.name,
+    args,
+    argsRaw: call.argsRaw,
+    step,
+  }
+  const item = add(sessionId, 'tool', base, 'running')
+  const fail = (message: string) => {
+    patch(item.id, {
+      payload: { ...base, error: message, result: `Error: ${message}` },
+      status: 'error',
+    })
+  }
+  if (parseError) return fail(parseError)
+  const tool = findTool(call.name)
+  if (!tool) {
+    return fail(
+      `Unknown tool "${call.name}". Available tools: ${getTools()
+        .map((t) => t.name)
+        .join(', ')}`,
+    )
+  }
+  try {
+    const out = await tool.run(args, { sessionId, ...ctx })
+    patch(item.id, {
+      payload: {
+        ...base,
+        ui: out.ui,
+        result: truncateForLlm(out.llmText),
+        ...(out.images?.length && { images: out.images }),
+      },
+      status: 'done',
+    })
+  } catch (e) {
+    fail(e instanceof Error ? e.message : String(e))
+  }
+}
+
+// ─── compaction ────────────────────────────────────────────────────────────
+
+function transcript(items: Array<AgentItem>): string {
+  const lines: Array<string> = []
+  for (const it of items) {
+    if (it.kind === 'user') {
+      lines.push(`USER: ${it.payload.text}`)
+    } else if (it.kind === 'assistant' && it.payload.text.trim()) {
+      lines.push(`ASSISTANT: ${it.payload.text}`)
+    } else if (it.kind === 'tool') {
+      const r =
+        it.payload.result ??
+        (it.payload.error ? `Error: ${it.payload.error}` : '')
+      lines.push(
+        `TOOL ${it.payload.name}(${it.payload.argsRaw}) → ${r.length > 1500 ? r.slice(0, 1500) + '…' : r}`,
+      )
+    }
+  }
+  return lines.join('\n')
+}
+
+/** Manual `/compact [instruction]`. */
+export async function compactSession(
+  sessionId: number,
+  instruction?: string,
+): Promise<boolean> {
+  if (isRunning(sessionId)) return false
+  return compact(sessionId, 'manual', instruction)
+}
+
+async function compact(
+  sessionId: number,
+  mode: 'auto' | 'manual',
+  instruction?: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const session = getSession(sessionId)
+  if (!session) return false
+  const cfg = getAgentConfig()
+  const items = listItems(sessionId)
+  const live = items.filter((i) => i.seq > session.compactedThroughSeq)
+  const users = live.filter((i) => i.kind === 'user')
+  // Keep the last 2 user turns verbatim (fewer when that leaves nothing)
+  let cut = 0
+  for (let keep = KEEP_USER_TURNS; keep >= 1 && cut === 0; keep--) {
+    if (users.length > keep) cut = users[users.length - keep].seq - 1
+  }
+  if (cut === 0 && mode === 'manual' && live.length > 0) {
+    cut = live[live.length - 1].seq
+  }
+  if (cut <= session.compactedThroughSeq) return false
+
+  const divider = add(sessionId, 'divider', { kind: 'compacting' }, 'running')
+  try {
+    const old = items.filter(
+      (i) => i.seq > session.compactedThroughSeq && i.seq <= cut,
+    )
+    const prompt = [
+      'Summarize the conversation below between a user and the 87 Studio data assistant so the assistant can continue without it.',
+      "Include: the user's goals, decisions made, what was read or found (ids, names, key values), open questions and what remains to do. Be concise but keep every id and name needed to continue.",
+      session.summary ? `\nEarlier summary:\n${session.summary}` : '',
+      instruction
+        ? `\nThe user asked to keep in particular: ${instruction}`
+        : '',
+      `\nConversation:\n${transcript(old)}`,
+    ].join('\n')
+    const summary = await state.llm.completeChat({
+      config: cfg,
+      messages: [{ role: 'user', content: prompt }],
+      maxTokens: 2000,
+      signal,
+    })
+    if (!summary.trim()) throw new Error('empty summary')
+    updateSession(sessionId, {
+      summary: summary.trim(),
+      compactedThroughSeq: cut,
+    })
+    state.trimmed.delete(sessionId)
+    const built = await buildMessages(sessionId, cfg)
+    updateSession(sessionId, { contextTokens: built.estimate })
+    pubSession(sessionId)
+    patch(divider.id, {
+      payload: { kind: mode === 'auto' ? 'compact-auto' : 'compact-manual' },
+      status: 'done',
+    })
+    return true
+  } catch (e) {
+    if (signal?.aborted) {
+      patch(divider.id, { status: 'canceled' })
+      throw e
+    }
+    const message = e instanceof Error ? e.message : String(e)
+    log.warn('compact', 'Compaction failed', { sessionId, error: message })
+    patch(divider.id, { status: 'error' })
+    notice(sessionId, {
+      level: 'warning',
+      code: 'compact-failed',
+      text: message,
+    })
+    state.trimmed.add(sessionId)
+    return false
+  }
+}
+
+// ─── title ─────────────────────────────────────────────────────────────────
+
+async function generateTitle(sessionId: number): Promise<void> {
+  const first = listItems(sessionId).find((i) => i.kind === 'user')
+  if (first?.kind !== 'user') return
+  const text = first.payload.text.trim()
+  const fallback = text.replace(/\s+/g, ' ').slice(0, 30) || 'Session'
+  let title = ''
+  try {
+    const locale = state.locales.get(sessionId) ?? 'en'
+    const lang = locale === 'ko' ? 'Korean' : 'English'
+    title = await state.llm.completeChat({
+      config: getAgentConfig(),
+      messages: [
+        {
+          role: 'user',
+          content: `Write a short title (at most 40 characters, in ${lang}) for a conversation that starts with the message below. Reply with the title only, no quotes.\n\n${text.slice(0, 2000)}`,
+        },
+      ],
+      maxTokens: 60,
+    })
+  } catch {
+    title = ''
+  }
+  title =
+    title
+      .replace(/^["'「『\s]+|["'」』\s]+$/g, '')
+      .split('\n')[0]
+      ?.trim() ?? ''
+  if (!title) title = fallback
+  const s = getSession(sessionId)
+  if (!s || s.title) return
+  setSession(sessionId, { title: title.slice(0, 40) })
+}

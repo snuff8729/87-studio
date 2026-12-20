@@ -235,12 +235,20 @@ export function runReadOnlyQuery(
         ),
       )
     }, timeoutMs)
-    worker.on('message', (m: SqlResult & { error?: SqlErrorReason; message?: string }) => {
-      finish(() => {
-        if (m.error) reject(new SqlToolError(m.error, m.message ?? m.error))
-        else resolve({ columns: m.columns, rows: m.rows, truncated: m.truncated })
-      })
-    })
+    worker.on(
+      'message',
+      (m: SqlResult & { error?: SqlErrorReason; message?: string }) => {
+        finish(() => {
+          if (m.error) reject(new SqlToolError(m.error, m.message ?? m.error))
+          else
+            resolve({
+              columns: m.columns,
+              rows: m.rows,
+              truncated: m.truncated,
+            })
+        })
+      },
+    )
     worker.on('error', (e) => {
       finish(() => reject(new SqlToolError('sql', e.message)))
     })
