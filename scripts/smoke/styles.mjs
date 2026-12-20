@@ -505,6 +505,17 @@ check(
     json(sNew?.params)?.steps != null,
   `styles: prompt / negative / steps autosaved (${sNew?.prompt} | ${sNew?.negative} | ${sNew?.params})`,
 )
+// A → B → A without a reload: the edit is shown, not a stale cached copy
+await page.locator(`[data-style-item="${S.water.id}"]`).click()
+await page.locator(`[data-style-detail="${S.water.id}"]`).waitFor({ timeout: 8000 })
+await page.locator(`[data-style-item="${created?.id}"]`).click()
+await page.locator(`[data-style-detail="${created?.id}"]`).waitFor({ timeout: 8000 })
+await sleep(500)
+check(
+  /pastel, flat shading/.test(await page.locator('[data-style-prompt] .cm-content').innerText()) &&
+    (await page.locator('[data-style-name]').inputValue()) === 'sm-new',
+  'styles: A → B → A shows the edited values',
+)
 await page.reload({ waitUntil: 'networkidle' })
 await page.locator(`[data-style-detail="${created?.id}"]`).waitFor({ timeout: 10000 })
 check(
@@ -689,6 +700,28 @@ check(
   JSON.stringify(linkedStyles(multi[1]?.id)) === JSON.stringify([S.oil.id]),
   'several: image_styles = the picked style',
 )
+// a project without a style: scene "One" / "Several" without a pick keeps
+// following the project (nothing stored)
+{
+  const P0 = 1
+  const s0 = scenesOf(P0)[0]
+  check(projStyle(P0) == null, 'project 1 has no style (seed)')
+  await open(`/workspace/${P0}?scene=${s0.id}`)
+  const r0 = page.locator('[data-scene-style]')
+  await r0.waitFor({ timeout: 10000 })
+  await r0.locator('[data-scene-style-change]').click()
+  const p0 = page.locator('[data-scene-style-popover]')
+  await p0.waitFor({ timeout: 5000 })
+  await p0.locator('[data-segment="single"]').click()
+  await p0.locator('[data-segment="multi"]').click()
+  await sleep(1500) // past the debounced save
+  check(
+    q1('select style s from project_scenes where id = ?', s0.id).s == null &&
+      (await r0.getAttribute('data-scene-style')) === 'follow',
+    'scene row: "One" / "Several" without a pick keeps following the project (style NULL)',
+  )
+  await page.keyboard.press('Escape')
+}
 // scene 3 "this scene only" = ink
 const s3 = p1Scenes[2]
 await open(`/workspace/${P1}?scene=${s3.id}`)
@@ -924,6 +957,39 @@ check(
   (await page.locator('[data-style-image]').count()) >= 1,
   'image detail → /styles detail with "Images with this style"',
 )
+// overlay from /styles walks only that style's images (detailStyle)
+{
+  const waterIds = new Set(
+    q('select image_id i from image_styles where style_id = ?', S.water.id).map((r) => r.i),
+  )
+  await open(`/styles?style=${S.water.id}`)
+  await page.locator('[data-style-image]').first().click()
+  const param = (k) => new URL(page.url()).searchParams.get(k)
+  await until(() => param('imageDetail'), 6000, 'overlay opened')
+  const seen = new Set([Number(param('imageDetail'))])
+  // walk both ways until the ends (no next / prev = the URL stops changing)
+  for (const key of ['ArrowRight', 'ArrowLeft']) {
+    for (let i = 0; i < waterIds.size + 2; i++) {
+      await sleep(1200) // the overlay binds the arrow keys once its data loads
+      const before = param('imageDetail')
+      await page.keyboard.press(key)
+      let moved = false
+      for (let t = 0; t < 10 && !moved; t++) {
+        await sleep(250)
+        moved = param('imageDetail') !== before
+      }
+      if (!moved) break
+      seen.add(Number(param('imageDetail')))
+    }
+  }
+  check(
+    param('detailStyle') === String(S.water.id) &&
+      seen.size === waterIds.size &&
+      [...seen].every((id) => waterIds.has(id)),
+    `overlay from /styles: detailStyle walk stays in the style (${seen.size}/${waterIds.size})`,
+  )
+  await page.keyboard.press('Escape')
+}
 
 // ── 8. Quick: old local state converted once ──
 const QUICK_KEY = '87studio-quick-generate'
