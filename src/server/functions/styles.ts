@@ -4,16 +4,9 @@
  * Quick `parameters.style` and `project_scenes.style` (`@/lib/styles`).
  */
 import { createServerFn } from '@tanstack/react-start'
-import { asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
+import { asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '../db'
-import {
-  generatedImages,
-  imageStyles,
-  projectScenes,
-  projects,
-  styles,
-} from '../db/schema'
-import { existsSync, unlinkSync } from '../data-fs'
+import { generatedImages, imageStyles, styles } from '../db/schema'
 import { createLogger } from '../services/logger'
 import { writePreviewImage } from '../services/preview-image'
 import {
@@ -22,49 +15,15 @@ import {
   readStyleMigrationRecord,
   readStyleMigrationSummary,
 } from '../services/style-migration-runner'
+import * as styleWrites from '../services/writes/styles'
+import { cleanName, styleUsage, toRow } from '../services/writes/styles'
 import type { StyleParams } from '@/lib/style-bundles'
 import type { LoraEntry } from '@/lib/loras'
-import {
-  formatStyleSummary,
-  parseStyleParams,
-  sanitizeStyleParams,
-} from '@/lib/style-bundles'
-import { parseLoras, sanitizeLoras } from '@/lib/loras'
-import {
-  parseSceneStyle,
-  removeStyleId,
-  sanitizeStyleChoice,
-} from '@/lib/styles'
+import type { StyleDbRow } from '../services/writes/styles'
+import { formatStyleSummary, sanitizeStyleParams } from '@/lib/style-bundles'
+import { sanitizeLoras } from '@/lib/loras'
 
 const log = createLogger('fn.styles')
-
-export interface StyleRow {
-  id: number
-  name: string
-  prompt: string
-  negative: string
-  params: StyleParams
-  loras: Array<LoraEntry>
-  thumbnailImageId: number | null
-  previewPath: string | null
-  updatedAt: string | null
-}
-
-type StyleDbRow = typeof styles.$inferSelect
-
-function toRow(r: StyleDbRow): StyleRow {
-  return {
-    id: r.id,
-    name: r.name,
-    prompt: r.prompt,
-    negative: r.negative,
-    params: parseStyleParams(r.params),
-    loras: parseLoras(r.loras),
-    thumbnailImageId: r.thumbnailImageId,
-    previewPath: r.previewPath,
-    updatedAt: r.updatedAt,
-  }
-}
 
 /** Thumbnail URL: chosen image → uploaded preview → null (icon). */
 function thumbUrl(r: StyleDbRow, thumbnailPath: string | null): string | null {
@@ -87,52 +46,6 @@ function thumbnailPathOf(imageId: number | null): string | null {
       .where(eq(generatedImages.id, imageId))
       .get()?.thumbnailPath ?? null
   )
-}
-
-function parseParameters(json: string | null): Record<string, unknown> {
-  try {
-    const v = JSON.parse(json || '{}') as unknown
-    return v && typeof v === 'object' && !Array.isArray(v)
-      ? (v as Record<string, unknown>)
-      : {}
-  } catch {
-    return {}
-  }
-}
-
-function cleanName(name: string): string {
-  const n = name.trim()
-  if (!n) throw new Error('EMPTY_STYLE_NAME')
-  return n
-}
-
-function assertFreeName(name: string, exceptId?: number) {
-  const dup = db
-    .select({ id: styles.id })
-    .from(styles)
-    .where(eq(styles.name, name))
-    .get()
-  if (dup && dup.id !== exceptId) throw new Error('DUPLICATE_STYLE_NAME')
-}
-
-/** Projects / scenes whose choice includes the style. */
-function styleUsage(id: number) {
-  const projectIds = db
-    .select({ id: projects.id, parameters: projects.parameters })
-    .from(projects)
-    .all()
-    .filter((p) =>
-      sanitizeStyleChoice(parseParameters(p.parameters).style).ids.includes(id),
-    )
-    .map((p) => p.id)
-  const sceneIds = db
-    .select({ id: projectScenes.id, style: projectScenes.style })
-    .from(projectScenes)
-    .where(isNotNull(projectScenes.style))
-    .all()
-    .filter((s) => parseSceneStyle(s.style)?.ids.includes(id))
-    .map((s) => s.id)
-  return { projectIds, sceneIds }
 }
 
 export const listStyles = createServerFn({ method: 'GET' }).handler(
@@ -231,23 +144,7 @@ export const createStyle = createServerFn({ method: 'POST' })
       loras?: Array<LoraEntry>
     }) => data,
   )
-  .handler(async ({ data }) => {
-    const name = cleanName(data.name)
-    assertFreeName(name)
-    const r = db
-      .insert(styles)
-      .values({
-        name,
-        prompt: data.prompt ?? '',
-        negative: data.negative ?? '',
-        params: JSON.stringify(sanitizeStyleParams(data.params ?? {})),
-        loras: JSON.stringify(sanitizeLoras(data.loras ?? [])),
-      })
-      .returning()
-      .get()
-    log.info('create', 'Style created', { styleId: r.id, name })
-    return toRow(r)
-  })
+  .handler(async ({ data }) => styleWrites.createStyle(data))
 
 export const updateStyle = createServerFn({ method: 'POST' })
   .inputValidator(
@@ -262,25 +159,7 @@ export const updateStyle = createServerFn({ method: 'POST' })
       thumbnailImageId?: number | null
     }) => data,
   )
-  .handler(async ({ data }) => {
-    const set: Partial<typeof styles.$inferInsert> = {
-      updatedAt: new Date().toISOString(),
-    }
-    if (data.name !== undefined) {
-      set.name = cleanName(data.name)
-      assertFreeName(set.name, data.id)
-    }
-    if (data.prompt !== undefined) set.prompt = data.prompt
-    if (data.negative !== undefined) set.negative = data.negative
-    if (data.params !== undefined)
-      set.params = JSON.stringify(sanitizeStyleParams(data.params))
-    if (data.loras !== undefined)
-      set.loras = JSON.stringify(sanitizeLoras(data.loras))
-    if (data.thumbnailImageId !== undefined)
-      set.thumbnailImageId = data.thumbnailImageId
-    db.update(styles).set(set).where(eq(styles.id, data.id)).run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => styleWrites.updateStyle(data))
 
 export const duplicateStyle = createServerFn({ method: 'POST' })
   .inputValidator((data: { id: number }) => data)
@@ -319,67 +198,7 @@ export const duplicateStyle = createServerFn({ method: 'POST' })
  */
 export const deleteStyle = createServerFn({ method: 'POST' })
   .inputValidator((data: { id: number }) => data)
-  .handler(async ({ data }) => {
-    const row = db.select().from(styles).where(eq(styles.id, data.id)).get()
-    if (!row) return { success: true, projects: 0, scenes: 0 }
-    const { projectIds, sceneIds } = styleUsage(data.id)
-    const now = new Date().toISOString()
-    db.transaction((tx) => {
-      for (const pid of projectIds) {
-        const p = tx
-          .select({ parameters: projects.parameters })
-          .from(projects)
-          .where(eq(projects.id, pid))
-          .get()
-        const params = parseParameters(p?.parameters ?? '{}')
-        const next = removeStyleId(sanitizeStyleChoice(params.style), data.id)
-        tx.update(projects)
-          .set({
-            parameters: JSON.stringify({ ...params, style: next }),
-            updatedAt: now,
-          })
-          .where(eq(projects.id, pid))
-          .run()
-      }
-      for (const sid of sceneIds) {
-        const s = tx
-          .select({ style: projectScenes.style })
-          .from(projectScenes)
-          .where(eq(projectScenes.id, sid))
-          .get()
-        const cur = parseSceneStyle(s?.style)
-        if (!cur) continue
-        tx.update(projectScenes)
-          .set({
-            style: JSON.stringify(removeStyleId(cur, data.id)),
-            updatedAt: now,
-          })
-          .where(eq(projectScenes.id, sid))
-          .run()
-      }
-      tx.delete(styles).where(eq(styles.id, data.id)).run()
-    })
-    if (row.previewPath && existsSync(row.previewPath)) {
-      try {
-        unlinkSync(row.previewPath)
-      } catch (error) {
-        log.warn('delete', 'Failed to delete style preview', {
-          styleId: data.id,
-          error: error instanceof Error ? error.message : String(error),
-        })
-      }
-    }
-    log.info('delete', 'Style deleted', {
-      styleId: data.id,
-      projects: projectIds.length,
-      scenes: sceneIds.length,
-    })
-    return {
-      success: true,
-      projects: projectIds.length,
-      scenes: sceneIds.length,
-    }
-  })
+  .handler(async ({ data }) => styleWrites.deleteStyle(data))
 
 /**
  * "Save as style": create a style from an image's prompt / settings.

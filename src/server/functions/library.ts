@@ -4,7 +4,6 @@ import { db } from '../db'
 import {
   characterSceneOverrides,
   characters,
-  fragments,
   generatedImages,
   imageAxisValues,
   imageBundles,
@@ -21,13 +20,13 @@ import {
   cleanAreas,
   cleanConditions,
   copyOwnerContents,
-  fragmentOut,
   loadLibraryData,
   remapAxisValues,
   remapOutfitEntries,
-  renameItemVariable,
 } from '../services/parts'
 import { createLogger } from '../services/logger'
+import * as libraryWrites from '../services/writes/library'
+import { nextSort, now } from '../services/writes/library'
 import type {
   Condition,
   CoverRule,
@@ -40,28 +39,11 @@ import {
   parseAxisValues,
   parseCoverRules,
   parseOutfitEntries,
-  parseVariables,
   stringifyOutfitEntries,
 } from '@/lib/character-parts'
 import { nextCopyName } from '@/lib/scene-templates'
-import { sanitizeLoras } from '@/lib/loras'
 
 const log = createLogger('fn.library')
-
-function nextSort(
-  table:
-    | 'library_characters'
-    | 'outfit_items'
-    | 'outfit_presets'
-    | 'library_areas',
-): number {
-  const row = db.get<{ n: number }>(
-    sql.raw(`select coalesce(max(sort_order), -1) + 1 as n from ${table}`),
-  )
-  return row?.n ?? 0
-}
-
-const now = () => new Date().toISOString()
 
 const outfitEntryIdsOf = (raw: string | null) =>
   parseOutfitEntries(raw).map((e) => e.id)
@@ -290,20 +272,7 @@ export const createLibraryCharacter = createServerFn({ method: 'POST' })
   .inputValidator(
     (data: { name: string; description?: string; projectId?: number }) => data,
   )
-  .handler(async ({ data }) => {
-    const row = db
-      .insert(libraryCharacters)
-      .values({
-        name: data.name,
-        description: data.description ?? null,
-        projectId: data.projectId ?? null,
-        sortOrder: nextSort('library_characters'),
-      })
-      .returning()
-      .get()
-    log.info('createCharacter', 'Library character created', { id: row.id })
-    return row
-  })
+  .handler(async ({ data }) => libraryWrites.createLibraryCharacter(data))
 
 export const updateLibraryCharacter = createServerFn({ method: 'POST' })
   .inputValidator(
@@ -316,37 +285,11 @@ export const updateLibraryCharacter = createServerFn({ method: 'POST' })
       loras?: Array<LoraEntry>
     }) => data,
   )
-  .handler(async ({ data }) => {
-    const { id, loras, ...updates } = data
-    db.update(libraryCharacters)
-      .set({
-        ...updates,
-        ...(loras !== undefined
-          ? { loras: JSON.stringify(sanitizeLoras(loras)) }
-          : {}),
-        updatedAt: now(),
-      })
-      .where(eq(libraryCharacters.id, id))
-      .run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => libraryWrites.updateLibraryCharacter(data))
 
 export const deleteLibraryCharacter = createServerFn({ method: 'POST' })
   .inputValidator((id: number) => id)
-  .handler(async ({ data: id }) => {
-    db.transaction((tx) => {
-      tx.delete(imageLibraryLinks)
-        .where(
-          and(
-            eq(imageLibraryLinks.kind, 'character'),
-            eq(imageLibraryLinks.refId, id),
-          ),
-        )
-        .run()
-      tx.delete(libraryCharacters).where(eq(libraryCharacters.id, id)).run()
-    })
-    return { success: true }
-  })
+  .handler(async ({ data: id }) => libraryWrites.deleteLibraryCharacter(id))
 
 export const duplicateLibraryCharacter = createServerFn({ method: 'POST' })
   .inputValidator((id: number) => id)
@@ -394,22 +337,7 @@ export const createOutfitItem = createServerFn({ method: 'POST' })
       variables?: Array<ItemVariable>
     }) => data,
   )
-  .handler(async ({ data }) => {
-    return db
-      .insert(outfitItems)
-      .values({
-        name: data.name,
-        description: data.description ?? null,
-        projectId: data.projectId ?? null,
-        conditions: JSON.stringify(data.conditions ?? {}),
-        areaIds: JSON.stringify(data.areaIds ?? []),
-        coverRules: JSON.stringify(data.coverRules ?? []),
-        variables: JSON.stringify(parseVariables(data.variables ?? [])),
-        sortOrder: nextSort('outfit_items'),
-      })
-      .returning()
-      .get()
-  })
+  .handler(async ({ data }) => libraryWrites.createOutfitItem(data))
 
 export const updateOutfitItem = createServerFn({ method: 'POST' })
   .inputValidator(
@@ -426,52 +354,11 @@ export const updateOutfitItem = createServerFn({ method: 'POST' })
       renames?: Array<{ from: string; to: string }>
     }) => data,
   )
-  .handler(async ({ data }) => {
-    const { id, conditions, areaIds, coverRules, variables, renames, ...rest } =
-      data
-    db.transaction((tx) => {
-      for (const r of renames ?? []) {
-        if (r.from !== r.to) renameItemVariable(tx, id, r.from, r.to)
-      }
-      tx.update(outfitItems)
-        .set({
-          ...rest,
-          ...(variables !== undefined
-            ? { variables: JSON.stringify(parseVariables(variables)) }
-            : {}),
-          ...(conditions !== undefined
-            ? { conditions: JSON.stringify(conditions) }
-            : {}),
-          ...(areaIds !== undefined
-            ? { areaIds: JSON.stringify(areaIds) }
-            : {}),
-          ...(coverRules !== undefined
-            ? { coverRules: JSON.stringify(parseCoverRules(coverRules)) }
-            : {}),
-          updatedAt: now(),
-        })
-        .where(eq(outfitItems.id, id))
-        .run()
-    })
-    return { success: true }
-  })
+  .handler(async ({ data }) => libraryWrites.updateOutfitItem(data))
 
 export const deleteOutfitItem = createServerFn({ method: 'POST' })
   .inputValidator((id: number) => id)
-  .handler(async ({ data: id }) => {
-    db.transaction((tx) => {
-      tx.delete(imageLibraryLinks)
-        .where(
-          and(
-            eq(imageLibraryLinks.kind, 'item'),
-            eq(imageLibraryLinks.refId, id),
-          ),
-        )
-        .run()
-      tx.delete(outfitItems).where(eq(outfitItems.id, id)).run()
-    })
-    return { success: true }
-  })
+  .handler(async ({ data: id }) => libraryWrites.deleteOutfitItem(id))
 
 export const duplicateOutfitItem = createServerFn({ method: 'POST' })
   .inputValidator((id: number) => id)
@@ -536,37 +423,7 @@ export const createFragment = createServerFn({ method: 'POST' })
       areaIds?: Array<number>
     }) => data,
   )
-  .handler(async ({ data }) => {
-    if ((data.characterId == null) === (data.itemId == null)) {
-      throw new Error('Exactly one of characterId / itemId is required')
-    }
-    const owner =
-      data.characterId != null
-        ? eq(fragments.characterId, data.characterId)
-        : eq(fragments.itemId, data.itemId as number)
-    const maxSort = db
-      .select({
-        max: sql<number>`coalesce(max(${fragments.sortOrder}), -1)`,
-      })
-      .from(fragments)
-      .where(owner)
-      .get()
-    const row = db
-      .insert(fragments)
-      .values({
-        characterId: data.characterId ?? null,
-        itemId: data.itemId ?? null,
-        text: data.text ?? '',
-        conditions: JSON.stringify(data.conditions ?? {}),
-        areaIds: JSON.stringify(
-          data.itemId != null ? (data.areaIds ?? []) : [],
-        ),
-        sortOrder: (maxSort?.max ?? -1) + 1,
-      })
-      .returning()
-      .get()
-    return fragmentOut(row)
-  })
+  .handler(async ({ data }) => libraryWrites.createFragment(data))
 
 export const updateFragment = createServerFn({ method: 'POST' })
   .inputValidator(
@@ -577,43 +434,15 @@ export const updateFragment = createServerFn({ method: 'POST' })
       areaIds?: Array<number>
     }) => data,
   )
-  .handler(async ({ data }) => {
-    db.update(fragments)
-      .set({
-        ...(data.text !== undefined ? { text: data.text } : {}),
-        ...(data.areaIds !== undefined
-          ? { areaIds: JSON.stringify([...new Set(data.areaIds)]) }
-          : {}),
-        ...(data.conditions !== undefined
-          ? { conditions: JSON.stringify(data.conditions) }
-          : {}),
-        updatedAt: now(),
-      })
-      .where(eq(fragments.id, data.id))
-      .run()
-    return { success: true }
-  })
+  .handler(async ({ data }) => libraryWrites.updateFragment(data))
 
 export const deleteFragment = createServerFn({ method: 'POST' })
   .inputValidator((id: number) => id)
-  .handler(async ({ data: id }) => {
-    db.delete(fragments).where(eq(fragments.id, id)).run()
-    return { success: true }
-  })
+  .handler(async ({ data: id }) => libraryWrites.deleteFragment(id))
 
 export const reorderFragments = createServerFn({ method: 'POST' })
   .inputValidator((data: { ids: Array<number> }) => data)
-  .handler(async ({ data }) => {
-    db.transaction((tx) => {
-      data.ids.forEach((id, i) => {
-        tx.update(fragments)
-          .set({ sortOrder: i })
-          .where(eq(fragments.id, id))
-          .run()
-      })
-    })
-    return { success: true }
-  })
+  .handler(async ({ data }) => libraryWrites.reorderFragments(data))
 
 // ─── Axes ───────────────────────────────────────────────────────────────────
 
@@ -701,25 +530,7 @@ export const reorderAxes = createServerFn({ method: 'POST' })
 
 export const createAxisValue = createServerFn({ method: 'POST' })
   .inputValidator((data: { axisId: number; name: string }) => data)
-  .handler(async ({ data }) => {
-    const maxSort = db
-      .select({
-        max: sql<number>`coalesce(max(${libraryAxisValues.sortOrder}), -1)`,
-      })
-      .from(libraryAxisValues)
-      .where(eq(libraryAxisValues.axisId, data.axisId))
-      .get()
-    const row = db
-      .insert(libraryAxisValues)
-      .values({
-        axisId: data.axisId,
-        name: data.name,
-        sortOrder: (maxSort?.max ?? -1) + 1,
-      })
-      .returning()
-      .get()
-    return { id: row.id, name: row.name }
-  })
+  .handler(async ({ data }) => libraryWrites.createAxisValue(data))
 
 export const renameAxisValue = createServerFn({ method: 'POST' })
   .inputValidator((data: { id: number; name: string }) => data)
@@ -733,19 +544,7 @@ export const renameAxisValue = createServerFn({ method: 'POST' })
 
 export const deleteAxisValue = createServerFn({ method: 'POST' })
   .inputValidator((id: number) => id)
-  .handler(async ({ data: id }) => {
-    db.transaction((tx) => {
-      const v = tx
-        .select()
-        .from(libraryAxisValues)
-        .where(eq(libraryAxisValues.id, id))
-        .get()
-      if (!v) return
-      cleanConditions(tx, v.axisId, id)
-      tx.delete(libraryAxisValues).where(eq(libraryAxisValues.id, id)).run()
-    })
-    return { success: true }
-  })
+  .handler(async ({ data: id }) => libraryWrites.deleteAxisValue(id))
 
 export const reorderAxisValues = createServerFn({ method: 'POST' })
   .inputValidator((data: { ids: Array<number> }) => data)

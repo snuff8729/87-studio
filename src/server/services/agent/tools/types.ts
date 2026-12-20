@@ -9,6 +9,8 @@ export interface ToolCtx {
   vision: boolean
   /** The `agent_items` row of this call (write tools) */
   itemId?: number
+  /** App UI language of the session (labels / reasons of write tools) */
+  locale?: string
 }
 
 export interface ToolOutput {

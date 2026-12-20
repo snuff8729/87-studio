@@ -18,6 +18,7 @@ import {
   completeChat as realCompleteChat,
   streamChat as realStreamChat,
 } from './llm-client'
+import { lastLocale, noteLocale } from './locale'
 import { getLatestScreen } from './screen-state'
 import {
   appendItem,
@@ -52,7 +53,10 @@ import { recordChanges } from './changes'
 import { broadcastChanged } from './client-channel'
 import type { ChangeRecordInput, WriteTool } from './tools/write-types'
 import type { AgentMode } from '@/lib/agent/modes'
-import type { AgentItem, AgentItemPayload, AgentSessionRow,
+import type {
+  AgentItem,
+  AgentItemPayload,
+  AgentSessionRow,
   Attachment,
   ChangedTarget,
   JsonValue,
@@ -61,12 +65,18 @@ import type { AgentItem, AgentItemPayload, AgentSessionRow,
   PlanStatus,
   QueuedMessage,
   ScreenContext,
-  ToolPayload } from '@/lib/agent/types'
+  ToolPayload,
+} from '@/lib/agent/types'
 import type { AgentConfig } from './config'
 import type { LlmEvent } from './llm-client'
 import type { ChatMessage } from '@/lib/agent/openai-types'
 import type { AgentEffort, SessionOptionsInput } from '@/lib/agent/options'
-import { effectiveMode, modeSwitchDivider, needsApproval, toolsExposed  } from '@/lib/agent/modes'
+import {
+  effectiveMode,
+  modeSwitchDivider,
+  needsApproval,
+  toolsExposed,
+} from '@/lib/agent/modes'
 import {
   MAX_HISTORY_IMAGES,
   buildLlmMessages,
@@ -284,7 +294,9 @@ export interface OutgoingMessage {
 }
 
 export function setSessionLocale(sessionId: number, locale: string): void {
-  if (locale) state.locales.set(sessionId, locale)
+  if (!locale) return
+  state.locales.set(sessionId, locale)
+  noteLocale(locale)
 }
 
 /** Send a user message; queued when a turn is running. */
@@ -528,6 +540,7 @@ function toolCtx(sessionId: number, userSeq: number, itemId?: number) {
     sessionId,
     screen: screenForTurn(sessionId, userSeq),
     vision: getAgentConfig().vision,
+    locale: state.locales.get(sessionId) ?? lastLocale(),
     ...(itemId !== undefined && { itemId }),
   }
 }

@@ -34,10 +34,15 @@ export function deepEqual(a: Json, b: Json): boolean {
   return false
 }
 
-/** `current` equals `after` on the keys `after` has (objects), else fully. */
+/**
+ * `current` equals `after` on the keys `after` has (objects), else fully.
+ * A key missing from `current` counts as null (null = absent in snapshots).
+ */
 export function matchesAfter(current: Json, after: Json): boolean {
   if (isObj(after) && isObj(current)) {
-    return Object.keys(after).every((k) => deepEqual(current[k], after[k]))
+    return Object.keys(after).every((k) =>
+      deepEqual(current[k] ?? null, after[k] ?? null),
+    )
   }
   return deepEqual(current, after)
 }
