@@ -230,9 +230,26 @@ async function turn(text, msg, pg = page) {
 }
 
 // ══════════════════════ 0. preflight + settings ══════════════════════
-await open('/')
-if (!(await page.locator('[data-testid="mock-badge"]').count()))
-  refuse('no MOCK badge — start the server with NAI_MOCK=1')
+// A cold dev server compiles on first request: wait (≤ 60 s) until the app
+// is hydrated and the MOCK badge is shown before refusing.
+{
+  const end = Date.now() + 60_000
+  let ready = false
+  while (!ready && Date.now() < end) {
+    try {
+      await open('/')
+      ready = await page
+        .locator('[data-testid="mock-badge"]')
+        .waitFor({ timeout: 10_000 })
+        .then(() => true)
+        .catch(() => false)
+    } catch {
+      await sleep(1000)
+    }
+  }
+  if (!ready)
+    refuse('no MOCK badge after 60 s — start the server with NAI_MOCK=1')
+}
 
 if (ONLY !== 'mobile') {
   await open('/settings#settings-agent')

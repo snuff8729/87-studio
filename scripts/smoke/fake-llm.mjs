@@ -14,6 +14,7 @@
 //   GET  /__requests?since=N       → {requests, bodies} (chat bodies after the
 //                                     Nth request, last 200 kept in memory)
 //
+// Scenarios also include `sql-tag` (a query using prompt_has_tag).
 // Scenario: the first `[[s:<name>]]` marker of the turn — the LAST user message
 // that contains a marker — picks the script; the step = number of assistant
 // messages after that user message (one per tool round). Without a marker the
@@ -87,6 +88,21 @@ const SCENARIOS = {
       },
     ],
     [{ t: 'Listed the first projects.' }],
+  ],
+  'sql-tag': [
+    [
+      {
+        tc: [
+          [
+            'query',
+            JSON.stringify({
+              sql: "select count(*) as n from generated_images where prompt_has_tag(metadata, '1girl') = 1",
+            }),
+          ],
+        ],
+      },
+    ],
+    [{ t: 'Counted the 1girl images.' }],
   ],
   slow: [
     Array.from({ length: 10 }, (_, i) => ({
