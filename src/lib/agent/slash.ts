@@ -1,6 +1,12 @@
 /** Composer slash commands (handled by the app, never sent to the LLM). */
 
-export type SlashCommandName = 'compact' | 'new' | 'rename' | 'clear'
+export type SlashCommandName =
+  | 'compact'
+  | 'new'
+  | 'rename'
+  | 'clear'
+  | 'mode'
+  | 'undo'
 
 export const SLASH_COMMANDS: Array<{
   name: SlashCommandName
@@ -10,6 +16,8 @@ export const SLASH_COMMANDS: Array<{
   { name: 'new' },
   { name: 'rename', argHint: 'name' },
   { name: 'clear' },
+  { name: 'mode', argHint: 'plan|confirm-all|confirm-risky|auto' },
+  { name: 'undo' },
 ]
 
 const NAMES = new Set<string>(SLASH_COMMANDS.map((c) => c.name))

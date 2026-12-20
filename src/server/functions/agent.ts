@@ -46,6 +46,8 @@ import type {
 } from '@/lib/agent/types'
 
 import type { AgentEffort } from '@/lib/agent/options'
+import type { AgentMode } from '@/lib/agent/modes'
+import { isMode } from '@/lib/agent/modes'
 import { imageThumbUrl } from '@/lib/agent/urls'
 import { sessionOptions } from '@/lib/agent/options'
 import {
@@ -78,6 +80,7 @@ export interface AgentSettingsView {
   expandReasoning: boolean
   autoScreen: boolean
   extraInstructions: string
+  defaultMode: AgentMode
 }
 
 export const getAgentSettings = createServerFn({ method: 'GET' }).handler(
@@ -93,6 +96,7 @@ export const getAgentSettings = createServerFn({ method: 'GET' }).handler(
       expandReasoning: c.expandReasoning,
       autoScreen: c.autoScreen,
       extraInstructions: c.extraInstructions,
+      defaultMode: c.defaultMode,
     }
   },
 )
@@ -107,6 +111,7 @@ export interface AgentSettingsInput {
   expandReasoning?: boolean
   autoScreen?: boolean
   extraInstructions?: string
+  defaultMode?: AgentMode
 }
 
 export const saveAgentSettings = createServerFn({ method: 'POST' })
@@ -115,6 +120,9 @@ export const saveAgentSettings = createServerFn({ method: 'POST' })
     const ctx = o.contextTokens
     if (ctx !== undefined && typeof ctx !== 'number') {
       throw new AgentInputError('Invalid contextTokens')
+    }
+    if (o.defaultMode !== undefined && !isMode(o.defaultMode)) {
+      throw new AgentInputError('Invalid defaultMode')
     }
     return {
       baseUrl: optStr(o.baseUrl, 'baseUrl', 2000),
@@ -129,6 +137,7 @@ export const saveAgentSettings = createServerFn({ method: 'POST' })
         'extraInstructions',
         20_000,
       ),
+      defaultMode: o.defaultMode,
     }
   })
   .handler(async ({ data }) => {
@@ -156,6 +165,9 @@ export const saveAgentSettings = createServerFn({ method: 'POST' })
     bool(K.autoScreen, data.autoScreen)
     if (data.extraInstructions !== undefined) {
       writeAgentSetting(K.extraInstructions, data.extraInstructions)
+    }
+    if (data.defaultMode !== undefined) {
+      writeAgentSetting(K.defaultMode, data.defaultMode)
     }
     log.info('saveAgentSettings', 'Agent settings saved', {
       keys: Object.keys(data).map((k) => (k === 'apiKey' ? 'apiKey(***)' : k)),
@@ -215,8 +227,10 @@ export const deleteAgentSession = createServerFn({ method: 'POST' })
   })
 
 /**
- * Per-session model / effort (spec §9). `model: null` = the settings model,
- * `effort: null` = default (not sent). Omitted keys stay unchanged.
+ * Per-session model / effort / mode (spec §9, §4.5). `model: null` = the
+ * settings model, `effort: null` = default (not sent), `mode: null` = the
+ * settings default mode. Omitted keys stay unchanged. A mode change in a
+ * conversation adds a `mode-switch` divider.
  */
 export const setAgentSessionOptions = createServerFn({ method: 'POST' })
   .inputValidator(
@@ -224,6 +238,7 @@ export const setAgentSessionOptions = createServerFn({ method: 'POST' })
       sessionId: number
       model?: string | null
       effort?: AgentEffort | null
+      mode?: AgentMode | null
     }) => {
       const o = obj(d)
       return {
@@ -283,9 +298,10 @@ export const sendAgentMessage = createServerFn({ method: 'POST' })
       text: string
       attachments: Array<Attachment>
       locale?: string
-      /** Model / effort picked before the session existed (applied to a new or still empty session) */
+      /** Model / effort / mode picked before the session existed (applied to a new or still empty session) */
       model?: string | null
       effort?: AgentEffort | null
+      mode?: AgentMode | null
     }) => {
       const o = obj(d)
       return {

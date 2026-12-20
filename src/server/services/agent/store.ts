@@ -1,7 +1,18 @@
 /** Studio Agent persistence: `agent_sessions` / `agent_items` (sync, drizzle). */
 import { existsSync, rmSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
-import { and, asc, desc, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  sql,
+} from 'drizzle-orm'
 import { db } from '../../db'
 import { agentItems, agentSessions } from '../../db/schema'
 import { dataPath } from '../../data-dir'
@@ -15,7 +26,9 @@ import type {
   QueuedMessage,
 } from '@/lib/agent/types'
 import type { AgentEffort } from '@/lib/agent/options'
+import type { AgentMode } from '@/lib/agent/modes'
 import { parseEffort } from '@/lib/agent/options'
+import { parseMode } from '@/lib/agent/modes'
 
 export const AGENT_ATTACHMENT_DIR = 'data/agent-attachments'
 
@@ -36,7 +49,15 @@ export function nowText(): string {
   return new Date().toISOString().replace('T', ' ').slice(0, 23)
 }
 
-export function toSessionRow(r: SessionDbRow): AgentSessionRow {
+/** Session columns + the number of items waiting for the user's decision. */
+const sessionSelect = {
+  ...getTableColumns(agentSessions),
+  pendingApprovals: sql<number>`(SELECT COUNT(*) FROM agent_items ai WHERE ai.session_id = ${agentSessions.id} AND ai.status = 'awaiting')`,
+}
+
+export function toSessionRow(
+  r: SessionDbRow & { pendingApprovals?: number | null },
+): AgentSessionRow {
   return {
     id: r.id,
     title: r.title,
@@ -47,6 +68,8 @@ export function toSessionRow(r: SessionDbRow): AgentSessionRow {
     contextTokens: r.contextTokens,
     model: r.model?.trim() || null,
     effort: parseEffort(r.effort),
+    mode: parseMode(r.mode),
+    pendingApprovals: Number(r.pendingApprovals ?? 0),
     lastSeenAt: r.lastSeenAt,
     lastActivityAt: r.lastActivityAt,
     archivedAt: r.archivedAt,
@@ -81,7 +104,7 @@ export function listSessions(opts: {
   archived: boolean
 }): Array<AgentSessionRow> {
   return db
-    .select()
+    .select(sessionSelect)
     .from(agentSessions)
     .where(
       opts.archived
@@ -95,7 +118,7 @@ export function listSessions(opts: {
 
 export function getSession(id: number): AgentSessionRow | null {
   const r = db
-    .select()
+    .select(sessionSelect)
     .from(agentSessions)
     .where(eq(agentSessions.id, id))
     .get()
@@ -111,6 +134,7 @@ export interface SessionPatch {
   contextTokens?: number
   model?: string | null
   effort?: AgentEffort | null
+  mode?: AgentMode | null
   lastSeenAt?: string | null
   lastActivityAt?: string | null
   archivedAt?: string | null
@@ -210,6 +234,25 @@ export function listItems(sessionId: number, afterSeq = 0): Array<AgentItem> {
     .from(agentItems)
     .where(
       and(eq(agentItems.sessionId, sessionId), gt(agentItems.seq, afterSeq)),
+    )
+    .orderBy(asc(agentItems.seq))
+    .all()
+    .map(toItem)
+}
+
+/** Items with one of these statuses, in seq order. */
+export function listItemsByStatus(
+  sessionId: number,
+  statuses: Array<AgentItemStatus>,
+): Array<AgentItem> {
+  return db
+    .select()
+    .from(agentItems)
+    .where(
+      and(
+        eq(agentItems.sessionId, sessionId),
+        inArray(agentItems.status, statuses),
+      ),
     )
     .orderBy(asc(agentItems.seq))
     .all()

@@ -4,6 +4,8 @@
  * validation for `setAgentSessionOptions`.
  */
 import { AgentInputError } from './validate'
+import { isMode } from './modes'
+import type { AgentMode } from './modes'
 
 export const AGENT_EFFORTS = ['low', 'medium', 'high'] as const
 export type AgentEffort = (typeof AGENT_EFFORTS)[number]
@@ -71,9 +73,11 @@ export interface SessionOptionsInput {
   model?: string | null
   /** undefined = unchanged, null = default (omit) */
   effort?: AgentEffort | null
+  /** undefined = unchanged, null = follow the settings default mode */
+  mode?: AgentMode | null
 }
 
-/** Validates `{model?, effort?}` (model ≤ 500 chars; '' = null). */
+/** Validates `{model?, effort?, mode?}` (model ≤ 500 chars; '' = null). */
 export function sessionOptions(
   o: Record<string, unknown>,
 ): SessionOptionsInput {
@@ -88,6 +92,11 @@ export function sessionOptions(
     if (o.effort === null) out.effort = null
     else if (isEffort(o.effort)) out.effort = o.effort
     else throw new AgentInputError('Invalid effort')
+  }
+  if (o.mode !== undefined) {
+    if (o.mode === null) out.mode = null
+    else if (isMode(o.mode)) out.mode = o.mode
+    else throw new AgentInputError('Invalid mode')
   }
   return out
 }

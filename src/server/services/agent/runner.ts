@@ -45,7 +45,8 @@ import type {
   ScreenContext,
   ToolPayload,
 } from '@/lib/agent/types'
-import type { AgentEffort } from '@/lib/agent/options'
+import type { AgentEffort, SessionOptionsInput } from '@/lib/agent/options'
+import { modeSwitchDivider } from '@/lib/agent/modes'
 import {
   MAX_HISTORY_IMAGES,
   buildLlmMessages,
@@ -146,22 +147,33 @@ function sessionConfig(sessionId: number): AgentConfig {
  */
 export function setSessionOptions(
   sessionId: number,
-  opts: { model?: string | null; effort?: AgentEffort | null },
+  opts: SessionOptionsInput,
 ): AgentSessionRow | null {
   const before = getSession(sessionId)
   if (!before) return null
-  const patch: { model?: string | null; effort?: AgentEffort | null } = {}
+  const patch: SessionOptionsInput = {}
   if (opts.model !== undefined) patch.model = opts.model
   if (opts.effort !== undefined) patch.effort = opts.effort
+  if (opts.mode !== undefined) patch.mode = opts.mode
   if (Object.keys(patch).length === 0) return before
+  const hasConversation = listItems(sessionId).some((i) => i.kind === 'user')
   if (opts.model !== undefined) {
     const sw = modelSwitchDivider({
       before: before.model,
       after: opts.model,
       settingsModel: getAgentConfig().model,
-      hasConversation: listItems(sessionId).some((i) => i.kind === 'user'),
+      hasConversation,
     })
     if (sw) add(sessionId, 'divider', { kind: 'model-switch', ...sw })
+  }
+  if (opts.mode !== undefined) {
+    const sw = modeSwitchDivider({
+      before: before.mode,
+      after: opts.mode,
+      settingsMode: getAgentConfig().defaultMode,
+      hasConversation,
+    })
+    if (sw) add(sessionId, 'divider', { kind: 'mode-switch', ...sw })
   }
   updateSession(sessionId, patch)
   return pubSession(sessionId)

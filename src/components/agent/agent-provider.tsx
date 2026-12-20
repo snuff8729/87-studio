@@ -21,6 +21,7 @@ import { useAgentStream } from './use-agent-stream'
 import type { AgentItem, AgentSessionRow, Attachment } from '@/lib/agent/types'
 import type { TimelineMode } from '@/lib/agent/timeline'
 import type { AgentEffort } from '@/lib/agent/options'
+import type { AgentMode } from '@/lib/agent/modes'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { markAgentSessionSeen } from '@/server/functions/agent'
 
@@ -34,9 +35,10 @@ export interface AgentDraft {
   attachments: Array<Attachment>
   /** Current-screen chip: auto = follow the setting, on = added via 📎, off = removed (✕) */
   screen: 'auto' | 'on' | 'off'
-  /** Model / effort picked before a session exists (undefined = not picked) */
+  /** Model / effort / mode picked before a session exists (undefined = not picked) */
   model?: string | null
   effort?: AgentEffort | null
+  mode?: AgentMode | null
 }
 
 const EMPTY_DRAFT: AgentDraft = { text: '', attachments: [], screen: 'auto' }

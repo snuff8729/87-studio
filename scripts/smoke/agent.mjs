@@ -14,8 +14,9 @@
 // window re-portaled into a dialog) is hit-tested to be painted ON TOP of it.
 // Toolbar (13): model picked from the list / typed (request model, divider),
 // effort → reasoning_effort, rejected effort retried without it + one
-// warning (fake-llm rejectEffort), back to the settings model, read-only mode
-// tooltip, and the toolbar row at 390. The DB is cross-checked read-only.
+// warning (fake-llm rejectEffort), back to the settings model, the mode picker
+// (default confirm-risky; menu painted on top), and the toolbar row at 390.
+// The DB is cross-checked read-only.
 //
 // REFUSES to run unless the server shows the MOCK badge (NAI_MOCK=1) and the
 // fake LLM answers on FAKE_LLM (it never sends anything to a real model).
@@ -933,10 +934,19 @@ if (ONLY !== 'mobile') {
       (await effortBtn.getAttribute('data-agent-effort')) === 'default',
       '13 effort starts at default',
     )
-    // mode: read-only indicator + tooltip
-    await tb('[data-agent-mode="read-only"]').hover()
-    await paintedOnTop('[data-agent-mode-tooltip]', 'Z mode tooltip')
-    await page.mouse.move(5, 5)
+    // mode picker: default confirm-risky, menu with the 4 modes on top
+    const modeBtn = tb('[data-agent-mode]')
+    check(
+      (await modeBtn.getAttribute('data-agent-mode')) === 'confirm-risky',
+      '13 mode starts at confirm-risky',
+    )
+    await modeBtn.click()
+    await paintedOnTop('[data-agent-mode-option="auto"]', 'Z mode menu')
+    check(
+      (await page.locator('[data-agent-mode-option]').count()) === 4,
+      '13 mode menu lists 4 modes',
+    )
+    await page.keyboard.press('Escape')
     await sleep(200)
     await shot('toolbar')
 

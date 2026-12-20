@@ -23,6 +23,7 @@ const DIVIDER_KEY: Record<DividerPayload['kind'], TranslationKeys> = {
   compacting: 'agent.divider.compacting',
   interrupted: 'agent.divider.interrupted',
   'model-switch': 'agent.divider.modelSwitch',
+  'mode-switch': 'agent.divider.modeSwitch',
 }
 
 export function DividerRow({
@@ -33,7 +34,8 @@ export function DividerRow({
   const { t } = useTranslation()
   const kind = item.payload.kind
   const busy = kind === 'compacting' && item.status === 'running'
-  const isCompact = kind !== 'interrupted' && kind !== 'model-switch'
+  const isCompact =
+    kind !== 'interrupted' && kind !== 'model-switch' && kind !== 'mode-switch'
   return (
     <div
       data-agent-divider={kind}
@@ -52,7 +54,12 @@ export function DividerRow({
               from: item.payload.from,
               to: item.payload.to,
             })
-          : t(DIVIDER_KEY[kind])}
+          : item.payload.kind === 'mode-switch'
+            ? t(DIVIDER_KEY[kind], {
+                from: t(`agent.mode.${item.payload.from}.label`),
+                to: t(`agent.mode.${item.payload.to}.label`),
+              })
+            : t(DIVIDER_KEY[kind])}
       </span>
       <span className="h-px flex-1 bg-border" />
     </div>
@@ -71,6 +78,9 @@ const NOTICE_KEY: Record<string, TranslationKeys> = {
   'max-rounds': 'agent.notice.maxRounds',
   'compact-failed': 'agent.notice.compactFailed',
   'effort-unsupported': 'agent.notice.effortUnsupported',
+  undo: 'agent.notice.undo',
+  rejected: 'agent.notice.rejected',
+  'no-tab': 'agent.notice.noTab',
 }
 
 /** Sentence for a notice code; the raw server text stays as a detail line. */
