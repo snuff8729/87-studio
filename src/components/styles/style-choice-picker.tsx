@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Add01Icon,
@@ -38,11 +39,6 @@ import {
 } from '@/components/ui/tooltip'
 import { useTranslation } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
-
-/** /styles detail URL (the route is `/styles?style=<id>`). */
-export function styleDetailHref(id: number) {
-  return `/styles?style=${id}`
-}
 
 /** Style thumbnail (chosen image → uploaded preview) or an icon tile. */
 export function StyleThumb({
@@ -161,12 +157,13 @@ export function StyleChoicePicker({
           data-style-empty
         >
           {t('styleChoice.empty')}{' '}
-          <a
-            href="/styles"
+          <Link
+            to="/styles"
+            search={{ style: undefined, imageDetail: undefined }}
             className="text-primary underline-offset-4 hover:underline"
           >
             {t('styleChoice.openStyles')}
-          </a>
+          </Link>
         </p>
       )}
 
@@ -211,9 +208,13 @@ export function StyleChoicePicker({
                   asChild
                   aria-label={t('styleChoice.open')}
                 >
-                  <a href={styleDetailHref(ids[0])} data-style-open>
+                  <Link
+                    to="/styles"
+                    search={{ style: ids[0], imageDetail: undefined }}
+                    data-style-open
+                  >
                     <HugeiconsIcon icon={ArrowUpRight01Icon} />
-                  </a>
+                  </Link>
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{t('styleChoice.open')}</TooltipContent>
