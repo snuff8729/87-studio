@@ -125,6 +125,9 @@ function VarInput({
   onCommit: (value: string) => void
 }) {
   const [draft, setDraft] = useState(value)
+  // shortcuts are blocked only while typing here (Enter commits); a visible
+  // input alone must not block Generate / the scene palette
+  const [focused, setFocused] = useState(false)
   useEffect(() => setDraft(value), [value])
   const commit = () => {
     const next = draft.trim()
@@ -138,9 +141,13 @@ function VarInput({
         placeholder={placeholder}
         aria-label={name}
         data-outfit-var={name}
-        data-block-shortcuts
+        data-block-shortcuts={focused || undefined}
+        onFocus={() => setFocused(true)}
         onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
+        onBlur={() => {
+          setFocused(false)
+          commit()
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             e.preventDefault()
