@@ -24,6 +24,8 @@ import {
 import { Slider } from '@/components/ui/slider'
 import { PromptTagDialog } from '@/components/gallery/prompt-tag-dialog'
 import { LoraFilterDialog } from '@/components/gallery/lora-filter-dialog'
+import { StyleFilterDialog } from '@/components/gallery/style-filter-dialog'
+import { useStyleMap } from '@/components/styles/use-styles'
 import { WIN_RATE_PRESETS } from '@/lib/win-rate'
 import { useTranslation } from '@/lib/i18n'
 import { loraDisplayName } from '@/lib/loras'
@@ -65,6 +67,7 @@ export function activeFilterCount(f: GalleryFilters) {
     f.outfitItem,
     f.outfitPreset,
     f.lora,
+    f.style,
   ].filter(Boolean).length
 }
 
@@ -134,6 +137,11 @@ export function GalleryToolbar({
   const { t } = useTranslation()
   const [promptTagOpen, setPromptTagOpen] = useState(false)
   const [loraOpen, setLoraOpen] = useState(false)
+  const [styleOpen, setStyleOpen] = useState(false)
+  const styleMap = useStyleMap()
+  const styleName = filters.style
+    ? (styleMap.get(filters.style)?.name ?? `#${filters.style}`)
+    : undefined
   const projectName = projects.find((p) => p.id === filters.project)?.name
   const sceneName = scenes.find((s) => s.id === filters.projectSceneId)?.name
   const tagName = tags.find((x) => x.id === filters.tag)?.name
@@ -223,6 +231,13 @@ export function GalleryToolbar({
           kind="lora"
           label={t('loras.galleryChip', { name: loraDisplayName(filters.lora) })}
           onRemove={() => onChange({ lora: undefined })}
+        />
+      )}
+      {filters.style && (
+        <Chip
+          kind="style"
+          label={t('styles.filter.chip', { name: styleName ?? '' })}
+          onRemove={() => onChange({ style: undefined })}
         />
       )}
       {filters.promptTag && (
@@ -436,6 +451,14 @@ export function GalleryToolbar({
             {filters.lora && <HugeiconsIcon icon={Tick02Icon} />}
           </DropdownMenuItem>
 
+          <DropdownMenuItem
+            data-filter-option="style"
+            onSelect={() => setStyleOpen(true)}
+          >
+            {t('styles.filter.menu')}
+            {filters.style && <HugeiconsIcon icon={Tick02Icon} />}
+          </DropdownMenuItem>
+
           {globalAxes
             .filter((a) => a.values.length > 0)
             .map((axis) => {
@@ -506,6 +529,14 @@ export function GalleryToolbar({
           onOpenChange={setLoraOpen}
           current={filters.lora}
           onApply={(name) => onChange({ lora: name })}
+        />
+      )}
+      {styleOpen && (
+        <StyleFilterDialog
+          open
+          onOpenChange={setStyleOpen}
+          current={filters.style}
+          onApply={(id) => onChange({ style: id })}
         />
       )}
 

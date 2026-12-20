@@ -8,7 +8,7 @@ import {
   Copy01Icon,
   ImageUploadIcon,
   MagicWand01Icon,
-  PackageAddIcon,
+  PaintBrush02Icon,
   Upload01Icon,
 } from '@hugeicons/core-free-icons'
 import type { ReactNode } from 'react'
@@ -36,7 +36,7 @@ import {
 import { ImportReferenceWarning } from '@/components/quick-generate/import-metadata-dialog'
 import { buildImport } from '@/lib/nai-import'
 import { draftFromNaiMetadata } from '@/lib/save-as-bundle'
-import { SaveAsBundleDialog } from '@/components/common/save-as-bundle-dialog'
+import { SaveAsStyleDialog } from '@/components/common/save-as-style-dialog'
 import { useTranslation } from '@/lib/i18n'
 import {
   AppliedLorasList,
@@ -246,16 +246,16 @@ function InspectPage() {
                   </HeaderButton>
                   <HeaderButton
                     variant="outline"
-                    aria-label={t('bundles.saveAsBundle')}
-                    data-save-as-bundle-open
+                    aria-label={t('styles.save.open')}
+                    data-save-as-style="open"
                     onClick={() => setShowBundleDialog(true)}
                   >
                     <HugeiconsIcon
-                      icon={PackageAddIcon}
+                      icon={PaintBrush02Icon}
                       className="size-4 sm:mr-1.5"
                     />
                     <span className="hidden sm:inline">
-                      {t('bundles.saveAsBundle')}
+                      {t('styles.save.open')}
                     </span>
                   </HeaderButton>
                   <HeaderButton
@@ -374,7 +374,7 @@ function InspectPage() {
             onOpenChange={setShowQuickDialog}
           />
           {imageUrl && (
-            <SaveAsBundleDialog
+            <SaveAsStyleDialog
               open={showBundleDialog}
               onOpenChange={setShowBundleDialog}
               source={draftFromNaiMetadata(metadata)}

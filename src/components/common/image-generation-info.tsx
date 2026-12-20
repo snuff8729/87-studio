@@ -204,6 +204,7 @@ export function ImageGenerationInfo({
 
   return (
     <div className="mb-4" data-detail-nai>
+      <ImageStyleLine meta={meta} />
       {comfy && <ComfyEngineInfo meta={meta} />}
       <button
         onClick={toggle}
@@ -247,6 +248,43 @@ export function ImageGenerationInfo({
             </>
           )}
         </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * "Style: name" of the image (`metadata.style`). New images link to the
+ * style (`{id, name}`); older ones only carry the style bundle name
+ * (`{bundle}`), shown as plain text.
+ */
+function ImageStyleLine({ meta }: { meta: any }) {
+  const { t } = useTranslation()
+  const s = meta?.style
+  if (!s || typeof s !== 'object') return null
+  const id = typeof s.id === 'number' ? s.id : null
+  const name =
+    typeof s.name === 'string'
+      ? s.name
+      : typeof s.bundle === 'string'
+        ? s.bundle
+        : ''
+  if (!name) return null
+  return (
+    <div className="mb-3 flex min-w-0 items-center gap-1.5 text-sm" data-image-style={id ?? name}>
+      <span className="shrink-0 text-muted-foreground">
+        {t('styles.info.label')}:
+      </span>
+      {id !== null ? (
+        <Link
+          to="/styles"
+          search={{ style: id, imageDetail: undefined }}
+          className="min-w-0 truncate font-medium hover:text-primary hover:underline"
+        >
+          {name}
+        </Link>
+      ) : (
+        <span className="min-w-0 truncate font-medium">{name}</span>
       )}
     </div>
   )

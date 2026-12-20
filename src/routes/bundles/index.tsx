@@ -4,7 +4,6 @@ import { toast } from 'sonner'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Add01Icon,
-  ArrowDown01Icon,
   Cancel01Icon,
   Copy01Icon,
   Delete02Icon,
@@ -14,9 +13,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { useQueryClient } from '@tanstack/react-query'
 import type { BundleKind, WildcardMode } from '@/lib/wildcard'
-import type { StyleParams } from '@/lib/style-bundles'
 import type { EditorBundle } from '@/components/prompt-editor/bundle-completion'
-import type { LoraEntry } from '@/lib/loras'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -46,9 +43,6 @@ import { Segmented } from '@/components/common/segmented'
 import {
   usePageHeader,
 } from '@/components/layout/breadcrumb-context'
-import { StyleSettingsForm } from '@/components/bundles/style-settings-form'
-import { LoraListEditor } from '@/components/loras/lora-list-editor'
-import { cn } from '@/lib/utils'
 import {
   normalizeKind,
   normalizeMode,
@@ -173,9 +167,6 @@ function BundlesPage() {
     content: string
     kind: string
     wildcardMode: string
-    negative: string
-    styleParams: StyleParams
-    loras: Array<LoraEntry>
     thumbnailImageId: number | null
     imageCount: number
   } | null>(null)
@@ -185,17 +176,8 @@ function BundlesPage() {
   const [editContent, setEditContent] = useState('')
   const [editKind, setEditKind] = useState<BundleKind>('text')
   const [editMode, setEditMode] = useState<WildcardMode>('random')
-  const [editNegative, setEditNegative] = useState('')
-  const [editStyle, setEditStyle] = useState<StyleParams>({})
-  const [editLoras, setEditLoras] = useState<Array<LoraEntry>>([])
-  const [lorasOpen, setLorasOpen] = useState(false)
-  const [negativeOpen, setNegativeOpen] = useState(false)
-  const [tagTarget, setTagTarget] = useState<'content' | 'negative' | null>(
-    null,
-  )
-  const [expandTarget, setExpandTarget] = useState<
-    'content' | 'negative' | null
-  >(null)
+  const [tagGalleryOpen, setTagGalleryOpen] = useState(false)
+  const [expandOpen, setExpandOpen] = useState(false)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
   // Latest edits of the open bundle, saved as a whole (debounced / on switch)
   const draftRef = useRef<BundleDraft | null>(null)
@@ -234,22 +216,14 @@ function BundlesPage() {
     setEditName(d.name)
     setEditDescription(d.description ?? '')
     setEditContent(d.content)
-    setEditKind(normalizeKind(d.kind))
+    setEditKind(textOrWildcard(d.kind))
     setEditMode(normalizeMode(d.wildcardMode))
-    setEditNegative(d.negative)
-    setEditStyle(d.styleParams)
-    setEditLoras(d.loras)
-    setLorasOpen(d.loras.length > 0)
-    setNegativeOpen(!!d.negative)
     draftRef.current = {
       name: d.name,
       description: d.description ?? '',
       content: d.content,
-      kind: normalizeKind(d.kind),
+      kind: textOrWildcard(d.kind),
       wildcardMode: normalizeMode(d.wildcardMode),
-      negative: d.negative,
-      styleParams: d.styleParams,
-      loras: d.loras,
     }
     const bundleInList = tagSource.find((b) => b.id === d.id)
     setEditTags(bundleInList?.tags?.map((t: { name: string }) => t.name) ?? [])
@@ -410,22 +384,6 @@ function BundlesPage() {
     scheduleSave({ content })
   }
 
-  function handleNegativeChange(negative: string) {
-    setEditNegative(negative)
-    scheduleSave({ negative })
-  }
-
-  function handleStyleChange(styleParams: StyleParams) {
-    setEditStyle(styleParams)
-    scheduleSave({ styleParams })
-  }
-
-  function handleLorasChange(loras: Array<LoraEntry>) {
-    setEditLoras(loras)
-    scheduleSave({ loras })
-  }
-
-  // Switching the type keeps negative / settings (hidden outside Style)
   function handleKindChange(kind: BundleKind) {
     setEditKind(kind)
     scheduleSave({ kind })
@@ -714,14 +672,6 @@ function BundlesPage() {
                           })}
                         </span>
                       )}
-                      {bundle.kind === 'style' && (
-                        <span
-                          data-style-badge
-                          className="shrink-0 rounded border border-primary/40 bg-primary/10 px-1 text-[10px] text-primary"
-                        >
-                          {t('bundles.styleBadge')}
-                        </span>
-                      )}
                       {bundle.imageCount > 0 && (
                         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                           {bundle.imageCount}
@@ -907,15 +857,12 @@ function BundlesPage() {
                 options={[
                   { value: 'text', label: t('bundles.kindText') },
                   { value: 'wildcard', label: t('bundles.kindWildcard') },
-                  { value: 'style', label: t('bundles.kindStyle') },
                 ]}
               />
               <p className="min-w-[14rem] flex-1 text-xs text-muted-foreground">
                 {editKind === 'wildcard'
                   ? t('bundles.wildcardDesc')
-                  : editKind === 'style'
-                    ? t('bundles.styleDesc')
-                    : t('bundles.textDesc')}
+                  : t('bundles.textDesc')}
               </p>
             </div>
             {editKind === 'wildcard' && (
@@ -952,8 +899,8 @@ function BundlesPage() {
             <PromptEditorHeader
               label={t('bundles.bundleContent')}
               uppercase
-              onExpand={() => setExpandTarget('content')}
-              onOpenTagGallery={() => setTagTarget('content')}
+              onExpand={() => setExpandOpen(true)}
+              onOpenTagGallery={() => setTagGalleryOpen(true)}
             />
             <LazyPromptEditor
               value={editContent}
@@ -967,93 +914,6 @@ function BundlesPage() {
               bundleNames={bundleNamesForEditor}
             />
           </div>
-
-          {editKind === 'style' && (
-            <>
-              {/* Negative (collapsible, like the character negative) */}
-              <div className="space-y-1.5" data-style-negative>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setNegativeOpen((o) => !o)}
-                    aria-expanded={negativeOpen}
-                    aria-label={t('bundles.negative')}
-                    className="text-muted-foreground hover:text-foreground"
-                  >
-                    <HugeiconsIcon
-                      icon={ArrowDown01Icon}
-                      className={cn(
-                        'size-4 transition-transform',
-                        !negativeOpen && '-rotate-90',
-                      )}
-                    />
-                  </button>
-                  {negativeOpen ? (
-                    <div className="min-w-0 flex-1">
-                      <PromptEditorHeader
-                        label={t('bundles.negative')}
-                        uppercase
-                        onExpand={() => setExpandTarget('negative')}
-                        onOpenTagGallery={() => setTagTarget('negative')}
-                      />
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setNegativeOpen(true)}
-                      className="flex items-center gap-1.5 text-sm uppercase tracking-wider text-muted-foreground hover:text-foreground"
-                    >
-                      {t('bundles.negative')}
-                      {!editNegative && (
-                        <span className="normal-case tracking-normal text-muted-foreground/60">
-                          {t('bundles.emptyHint')}
-                        </span>
-                      )}
-                    </button>
-                  )}
-                </div>
-                {negativeOpen && (
-                  <LazyPromptEditor
-                    value={editNegative}
-                    onChange={handleNegativeChange}
-                    placeholder={t('bundles.negativePlaceholder')}
-                    minHeight="120px"
-                    bundleNames={bundleNamesForEditor}
-                  />
-                )}
-              </div>
-
-              {/* Generation settings */}
-              <div className="space-y-2">
-                <Label className="text-sm text-muted-foreground uppercase tracking-wider">
-                  {t('bundles.styleSettings')}
-                </Label>
-                <p className="text-xs text-muted-foreground">
-                  {t('bundles.styleSettingsDesc')}
-                </p>
-                <StyleSettingsForm
-                  value={editStyle}
-                  onChange={handleStyleChange}
-                />
-              </div>
-
-              {/* LoRAs (ComfyUI) */}
-              <LoraListEditor
-                value={editLoras}
-                onChange={handleLorasChange}
-                section="style"
-                collapsible={{
-                  open: lorasOpen,
-                  onToggle: () => setLorasOpen((o) => !o),
-                }}
-                hint={
-                  <p className="text-xs text-muted-foreground">
-                    {t('loras.styleHint')}
-                  </p>
-                }
-              />
-            </>
-          )}
 
           <Separator />
 
@@ -1207,33 +1067,19 @@ function BundlesPage() {
         backLabel={t('nav.bundles')}
       />
       <ExpandedEditorDialog
-        open={expandTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setExpandTarget(null)
-        }}
-        title={
-          expandTarget === 'negative'
-            ? t('bundles.negative')
-            : t('bundles.bundleContent')
-        }
-        value={expandTarget === 'negative' ? editNegative : editContent}
-        onChange={
-          expandTarget === 'negative'
-            ? handleNegativeChange
-            : handleContentChange
-        }
+        open={expandOpen}
+        onOpenChange={setExpandOpen}
+        title={t('bundles.bundleContent')}
+        value={editContent}
+        onChange={handleContentChange}
         bundleNames={bundleNamesForEditor}
       />
       <TagGalleryDialog
-        open={tagTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setTagTarget(null)
-        }}
+        open={tagGalleryOpen}
+        onOpenChange={setTagGalleryOpen}
         onInsertTag={(tag) => {
-          const current = tagTarget === 'negative' ? editNegative : editContent
-          const next = current ? current.trimEnd() + ', ' + tag : tag
-          if (tagTarget === 'negative') handleNegativeChange(next)
-          else handleContentChange(next)
+          const next = editContent ? editContent.trimEnd() + ', ' + tag : tag
+          handleContentChange(next)
         }}
       />
     </>
@@ -1246,12 +1092,14 @@ interface BundleDraft {
   content: string
   kind: BundleKind
   wildcardMode: WildcardMode
-  negative: string
-  styleParams: StyleParams
-  loras: Array<LoraEntry>
 }
 
-/** Append an existing text / style bundle as a new option line (`@{bundle:name}`) */
+/** Bundles are text or wildcard (styles live in /styles) */
+function textOrWildcard(kind: unknown): BundleKind {
+  return normalizeKind(kind) === 'wildcard' ? 'wildcard' : 'text'
+}
+
+/** Append an existing text bundle as a new option line (`@{bundle:name}`) */
 function AddBundleLinePopover({
   bundles,
   selfName,

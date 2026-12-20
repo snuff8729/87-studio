@@ -3,7 +3,6 @@ import { useNavigate } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import type { BundleDraftSource } from '@/lib/save-as-bundle'
-import type { BundleKind } from '@/lib/wildcard'
 import {
   Dialog,
   DialogContent,
@@ -16,12 +15,14 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { Segmented } from '@/components/common/segmented'
+import { Switch } from '@/components/ui/switch'
 import { ExpandedEditorDialog } from '@/components/prompt-editor/expanded-editor-dialog'
 import { PromptEditorHeader } from '@/components/prompt-editor/prompt-editor-header'
 import { TagGalleryDialog } from '@/components/tag-gallery/tag-gallery-dialog'
 import { appendTag } from '@/components/tag-gallery/use-tag-gallery'
 import { createBundleFromImage } from '@/server/functions/bundles'
+import { createStyleFromImage } from '@/server/functions/styles'
+import { STYLES_KEY, useStyles } from '@/components/styles/use-styles'
 import { useBundleNames } from '@/lib/use-bundles'
 import { useTranslation } from '@/lib/i18n'
 import { formatStrength } from '@/components/loras/use-loras'
@@ -60,8 +61,8 @@ function LazyPromptEditor(props: {
   )
 }
 
-/** Where the bundle's image comes from */
-export type BundleImageSource =
+/** Where the style's image comes from */
+export type StyleImageSource =
   /** A gallery image: becomes the thumbnail + linked image */
   | { type: 'gallery'; imageId: number }
   /** An uploaded file (not in the DB): resolves to base64 for the preview */
@@ -85,7 +86,11 @@ function valueText(
   }
 }
 
-export function SaveAsBundleDialog({
+/**
+ * "Save as style": a style (prompt + negative + settings + LoRAs) from an
+ * image; a switch saves a text bundle (prompt only) instead.
+ */
+export function SaveAsStyleDialog({
   open,
   onOpenChange,
   source,
@@ -94,12 +99,12 @@ export function SaveAsBundleDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
   source: BundleDraftSource
-  image: BundleImageSource
+  image: StyleImageSource
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {open && (
-        <SaveAsBundleBody
+        <SaveAsStyleBody
           source={source}
           image={image}
           onClose={() => onOpenChange(false)}
@@ -109,25 +114,26 @@ export function SaveAsBundleDialog({
   )
 }
 
-function SaveAsBundleBody({
+function SaveAsStyleBody({
   source,
   image,
   onClose,
 }: {
   source: BundleDraftSource
-  image: BundleImageSource
+  image: StyleImageSource
   onClose: () => void
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const existing = useBundleNames()
+  const bundleNames = useBundleNames()
+  const { data: styleList } = useStyles()
   const available = useMemo(
     () => availableStyleSettings(source.params),
     [source.params],
   )
 
-  const [kind, setKind] = useState<BundleKind>('style')
+  const [asText, setAsText] = useState(false)
   const [name, setName] = useState('')
   const [prompt, setPrompt] = useState(source.prompt)
   const [negative, setNegative] = useState(source.negative)
@@ -148,58 +154,77 @@ function SaveAsBundleBody({
     serverDuplicate ||
     isDuplicateBundleName(
       trimmed,
-      existing.map((b) => b.name),
+      asText
+        ? bundleNames.map((b) => b.name)
+        : (styleList ?? []).map((s) => s.name),
     )
   const nameError = duplicate
-    ? t('bundles.saveNameDuplicate')
+    ? asText
+      ? t('styles.save.nameDuplicateBundle')
+      : t('styles.save.nameDuplicate')
     : touched && !trimmed
-      ? t('bundles.saveNameRequired')
+      ? t('styles.save.nameRequired')
       : null
-  const isStyle = kind === 'style'
+  const isStyle = !asText
 
   async function handleSave() {
     setTouched(true)
     if (!trimmed || duplicate) return
     setSaving(true)
     try {
-      const result = await createBundleFromImage({
-        data: {
-          kind,
-          name: trimmed,
-          content: prompt,
-          negative: isStyle ? negative : undefined,
-          styleParams: isStyle
-            ? pickStyleParams(source.params, [...checked])
-            : undefined,
-          ...(isStyle &&
-            sourceLoras.length > 0 && {
+      const imagePart =
+        image.type === 'gallery'
+          ? { imageId: image.imageId }
+          : { imageData: await image.getBase64() }
+      if (asText) {
+        const result = await createBundleFromImage({
+          data: { kind: 'text', name: trimmed, content: prompt, ...imagePart },
+        })
+        void queryClient.invalidateQueries({ queryKey: ['bundleNames'] })
+        toast.success(t('styles.save.createdBundle', { name: result.name }), {
+          action: {
+            label: t('styles.save.openBundle'),
+            onClick: () =>
+              navigate({
+                to: '/bundles',
+                search: { bundle: result.name, imageDetail: undefined },
+              }),
+          },
+        })
+      } else {
+        const result = await createStyleFromImage({
+          data: {
+            name: trimmed,
+            prompt,
+            negative,
+            params: pickStyleParams(source.params, [...checked]),
+            ...(sourceLoras.length > 0 && {
               loras: sourceLoras.filter((l) => loraChecked.has(l.name)),
             }),
-          ...(image.type === 'gallery'
-            ? { imageId: image.imageId }
-            : { imageData: await image.getBase64() }),
-        },
-      })
-      void queryClient.invalidateQueries({ queryKey: ['bundleNames'] })
-      toast.success(t('bundles.saveCreated', { name: result.name }), {
-        action: {
-          label: t('bundles.saveOpen'),
-          onClick: () =>
-            navigate({
-              to: '/bundles',
-              search: { bundle: result.name, imageDetail: undefined },
-            }),
-        },
-      })
+            ...imagePart,
+          },
+        })
+        void queryClient.invalidateQueries({ queryKey: STYLES_KEY })
+        toast.success(t('styles.save.created', { name: result.name }), {
+          action: {
+            label: t('styles.save.openStyle'),
+            onClick: () =>
+              navigate({
+                to: '/styles',
+                search: { style: result.id, imageDetail: undefined },
+              }),
+          },
+        })
+      }
       onClose()
     } catch (error) {
       if (
         error instanceof Error &&
-        error.message.includes('DUPLICATE_BUNDLE_NAME')
+        /DUPLICATE_(BUNDLE|STYLE)_NAME/.test(error.message)
       ) {
         setServerDuplicate(true)
       } else {
-        toast.error(t('bundles.saveFailed'))
+        toast.error(t('styles.save.failed'))
       }
     } finally {
       setSaving(false)
@@ -210,7 +235,7 @@ function SaveAsBundleBody({
     <>
       <DialogContent
         ref={setContentEl}
-        data-save-as-bundle
+        data-save-as-style="dialog"
         className="flex max-h-[90vh] flex-col gap-0 p-0 sm:max-w-xl"
         onOpenAutoFocus={(e) => {
           e.preventDefault()
@@ -218,36 +243,32 @@ function SaveAsBundleBody({
         }}
       >
         <DialogHeader className="px-4 pt-4 pb-3 pr-10">
-          <DialogTitle>{t('bundles.saveAsBundle')}</DialogTitle>
+          <DialogTitle>
+            {asText ? t('styles.save.titleText') : t('styles.save.title')}
+          </DialogTitle>
           <DialogDescription>
-            {t('bundles.saveAsBundleDesc')}
-            {image.type === 'gallery' && ` ${t('bundles.saveImageHint')}`}
+            {asText ? t('styles.save.descText') : t('styles.save.desc')}
+            {image.type === 'gallery' && ` ${t('styles.save.imageHint')}`}
           </DialogDescription>
         </DialogHeader>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-4">
-          <Segmented
-            label={t('bundles.kind')}
-            value={kind}
-            onChange={setKind}
-            options={[
-              { value: 'text', label: t('bundles.kindText') },
-              { value: 'style', label: t('bundles.kindStyle') },
-            ]}
-          />
-
           <div className="space-y-1.5">
             <label
               htmlFor="save-bundle-name"
               className="text-sm uppercase tracking-wider text-muted-foreground"
             >
-              {t('bundles.saveName')}
+              {t('styles.save.name')}
             </label>
             <Input
               id="save-bundle-name"
               data-save-name
               value={name}
-              placeholder={t('bundles.saveNamePlaceholder')}
+              placeholder={
+                asText
+                  ? t('styles.save.namePlaceholderText')
+                  : t('styles.save.namePlaceholder')
+              }
               aria-invalid={!!nameError}
               onChange={(e) => {
                 setName(e.target.value)
@@ -270,7 +291,7 @@ function SaveAsBundleBody({
 
           <div className="space-y-1.5">
             <PromptEditorHeader
-              label={t('bundles.bundleContent')}
+              label={t('styles.save.prompt')}
               uppercase
               onExpand={() => setExpand('prompt')}
               onOpenTagGallery={() => setTagTarget('prompt')}
@@ -278,7 +299,7 @@ function SaveAsBundleBody({
             <LazyPromptEditor
               value={prompt}
               onChange={setPrompt}
-              placeholder={t('bundles.contentPlaceholder')}
+              placeholder={t('styles.detail.promptPlaceholder')}
               minHeight="140px"
             />
           </div>
@@ -287,7 +308,7 @@ function SaveAsBundleBody({
             <>
               <div className="space-y-1.5" data-save-negative>
                 <PromptEditorHeader
-                  label={t('bundles.negative')}
+                  label={t('styles.save.negative')}
                   uppercase
                   onExpand={() => setExpand('negative')}
                   onOpenTagGallery={() => setTagTarget('negative')}
@@ -295,18 +316,18 @@ function SaveAsBundleBody({
                 <LazyPromptEditor
                   value={negative}
                   onChange={setNegative}
-                  placeholder={t('bundles.negativePlaceholder')}
+                  placeholder={t('styles.detail.negativePlaceholder')}
                   minHeight="90px"
                 />
               </div>
 
               <div className="space-y-1" data-save-settings>
                 <span className="text-sm uppercase tracking-wider text-muted-foreground">
-                  {t('bundles.styleSettings')}
+                  {t('styles.save.settings')}
                 </span>
                 {available.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    {t('bundles.saveSettingsNone')}
+                    {t('styles.save.settingsNone')}
                   </p>
                 ) : (
                   <div>
@@ -385,6 +406,26 @@ function SaveAsBundleBody({
           )}
         </div>
 
+        <label
+          className="flex cursor-pointer items-center gap-2.5 border-t px-4 py-2.5"
+          data-save-as-text
+        >
+          <Switch
+            checked={asText}
+            onCheckedChange={(v) => {
+              setAsText(v)
+              setServerDuplicate(false)
+            }}
+            aria-label={t('styles.save.asText')}
+          />
+          <span className="min-w-0">
+            <span className="block text-sm">{t('styles.save.asText')}</span>
+            <span className="block text-xs text-muted-foreground">
+              {t('styles.save.asTextHint')}
+            </span>
+          </span>
+        </label>
+
         <DialogFooter className="border-t px-4 py-3">
           <Button variant="outline" onClick={onClose} disabled={saving}>
             {t('common.cancel')}
@@ -416,7 +457,7 @@ function SaveAsBundleBody({
           if (!o) setExpand(null)
         }}
         title={
-          expand === 'negative' ? t('bundles.negative') : t('bundles.bundleContent')
+          expand === 'negative' ? t('styles.save.negative') : t('styles.save.prompt')
         }
         value={expand === 'negative' ? negative : prompt}
         onChange={expand === 'negative' ? setNegative : setPrompt}

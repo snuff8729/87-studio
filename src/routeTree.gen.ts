@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as GalleryRouteRouteImport } from './routes/gallery/route'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as TagsIndexRouteImport } from './routes/tags/index'
+import { Route as StylesIndexRouteImport } from './routes/styles/index'
 import { Route as SettingsIndexRouteImport } from './routes/settings/index'
 import { Route as QueueIndexRouteImport } from './routes/queue/index'
 import { Route as MetadataIndexRouteImport } from './routes/metadata/index'
@@ -38,6 +39,11 @@ const IndexRoute = IndexRouteImport.update({
 const TagsIndexRoute = TagsIndexRouteImport.update({
   id: '/tags/',
   path: '/tags/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StylesIndexRoute = StylesIndexRouteImport.update({
+  id: '/styles/',
+  path: '/styles/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsIndexRoute = SettingsIndexRouteImport.update({
@@ -115,6 +121,7 @@ export interface FileRoutesByFullPath {
   '/metadata/': typeof MetadataIndexRoute
   '/queue/': typeof QueueIndexRoute
   '/settings/': typeof SettingsIndexRoute
+  '/styles/': typeof StylesIndexRoute
   '/tags/': typeof TagsIndexRoute
   '/workspace/$projectId/': typeof WorkspaceProjectIdIndexRoute
   '/workspace/$projectId/scenes/$sceneId': typeof WorkspaceProjectIdScenesSceneIdRoute
@@ -130,6 +137,7 @@ export interface FileRoutesByTo {
   '/metadata': typeof MetadataIndexRoute
   '/queue': typeof QueueIndexRoute
   '/settings': typeof SettingsIndexRoute
+  '/styles': typeof StylesIndexRoute
   '/tags': typeof TagsIndexRoute
   '/workspace/$projectId': typeof WorkspaceProjectIdIndexRoute
   '/workspace/$projectId/scenes/$sceneId': typeof WorkspaceProjectIdScenesSceneIdRoute
@@ -148,6 +156,7 @@ export interface FileRoutesById {
   '/metadata/': typeof MetadataIndexRoute
   '/queue/': typeof QueueIndexRoute
   '/settings/': typeof SettingsIndexRoute
+  '/styles/': typeof StylesIndexRoute
   '/tags/': typeof TagsIndexRoute
   '/workspace/$projectId/': typeof WorkspaceProjectIdIndexRoute
   '/workspace/$projectId/scenes/$sceneId': typeof WorkspaceProjectIdScenesSceneIdRoute
@@ -167,6 +176,7 @@ export interface FileRouteTypes {
     | '/metadata/'
     | '/queue/'
     | '/settings/'
+    | '/styles/'
     | '/tags/'
     | '/workspace/$projectId/'
     | '/workspace/$projectId/scenes/$sceneId'
@@ -182,6 +192,7 @@ export interface FileRouteTypes {
     | '/metadata'
     | '/queue'
     | '/settings'
+    | '/styles'
     | '/tags'
     | '/workspace/$projectId'
     | '/workspace/$projectId/scenes/$sceneId'
@@ -199,6 +210,7 @@ export interface FileRouteTypes {
     | '/metadata/'
     | '/queue/'
     | '/settings/'
+    | '/styles/'
     | '/tags/'
     | '/workspace/$projectId/'
     | '/workspace/$projectId/scenes/$sceneId'
@@ -215,6 +227,7 @@ export interface RootRouteChildren {
   MetadataIndexRoute: typeof MetadataIndexRoute
   QueueIndexRoute: typeof QueueIndexRoute
   SettingsIndexRoute: typeof SettingsIndexRoute
+  StylesIndexRoute: typeof StylesIndexRoute
   TagsIndexRoute: typeof TagsIndexRoute
 }
 
@@ -239,6 +252,13 @@ declare module '@tanstack/react-router' {
       path: '/tags'
       fullPath: '/tags/'
       preLoaderRoute: typeof TagsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/styles/': {
+      id: '/styles/'
+      path: '/styles'
+      fullPath: '/styles/'
+      preLoaderRoute: typeof StylesIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/': {
@@ -369,6 +389,7 @@ const rootRouteChildren: RootRouteChildren = {
   MetadataIndexRoute: MetadataIndexRoute,
   QueueIndexRoute: QueueIndexRoute,
   SettingsIndexRoute: SettingsIndexRoute,
+  StylesIndexRoute: StylesIndexRoute,
   TagsIndexRoute: TagsIndexRoute,
 }
 export const routeTree = rootRouteImport
