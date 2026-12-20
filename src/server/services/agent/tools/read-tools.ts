@@ -24,6 +24,7 @@ import {
   synthesizePrompts,
 } from '../../prompt'
 import { getDanbooruDb, searchTagsFor } from '../../tag-index'
+import { queryTool } from './query-tool'
 import { ToolError } from './types'
 import type { LibraryAxis, LibraryData } from '../../parts'
 import type { ResolvedPrompts } from '../../prompt'
@@ -972,5 +973,6 @@ export const READ_TOOLS: Array<AgentTool> = [
   previewQuick,
   searchTags,
   viewImages,
+  queryTool,
 ]
 
