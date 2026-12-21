@@ -10,7 +10,14 @@
  * `objectInfo === null` = ComfyUI offline: only file checks run.
  */
 import { fingerprintGraph } from './comfy-fingerprint'
-import { INPUT_CLASS, INPUT_PINS, LORA_CLASS, OUTPUT_CLASS } from './comfy-types'
+import {
+  INPUT_CLASS,
+  INPUT_PINS,
+  LORA_CLASS,
+  OUTPUT_CLASS,
+  REF_CLASS,
+} from './comfy-types'
+import { inspectApiRefNode } from './comfy-refs'
 import type {
   ApiPrompt,
   ComfyControl,
@@ -152,8 +159,9 @@ function nodeIssues(
       missing.push({ code: 'missingNode', nodeId, nodeType: node.class_type })
       continue
     }
-    // 87 Studio overwrites the input node's values on every run
-    if (node.class_type === INPUT_CLASS) continue
+    // 87 Studio overwrites the input/reference nodes' values on every run
+    if (node.class_type === INPUT_CLASS || node.class_type === REF_CLASS)
+      continue
     const specs = { ...info.input?.optional, ...info.input?.required }
     for (const [input, value] of Object.entries(node.inputs)) {
       if (Array.isArray(value)) continue // link
@@ -200,6 +208,8 @@ export function checkWorkflow(
     uncontrolledSeeds: 0,
     connectedPins: [],
     hasLoraNode: false,
+    hasRefNode: false,
+    refBackendHint: 'unknown' as const,
     ...rest,
   })
 
@@ -221,29 +231,41 @@ export function checkWorkflow(
   let inputs: number
   let outputs: number
   let hasLoraNode: boolean
+  let hasRefNode: boolean
+  let refBackendHint: WorkflowCheck['refBackendHint'] = 'unknown'
+  let refDefaultAdapter: string | undefined
   if (parsed && fresh) {
     const nodes = Object.values(parsed.api)
     inputs = nodes.filter((n) => n.class_type === INPUT_CLASS).length
     outputs = outputNodeIds(parsed.api).length
     hasLoraNode = nodes.some((n) => n.class_type === LORA_CLASS)
+    const refInfo = inspectApiRefNode(parsed.api)
+    hasRefNode = refInfo.hasRefNode
+    refBackendHint = refInfo.backendHint
+    refDefaultAdapter = refInfo.defaultAdapter
   } else {
     const types = graphNodeTypes(file)
     inputs = types.filter((t) => t === INPUT_CLASS).length
     outputs = types.filter((t) => t === OUTPUT_CLASS).length
     hasLoraNode = types.includes(LORA_CLASS)
+    hasRefNode = types.includes(REF_CLASS)
+  }
+  const refMeta = {
+    hasLoraNode,
+    hasRefNode,
+    refBackendHint,
+    ...(refDefaultAdapter ? { refDefaultAdapter } : {}),
   }
   const no87 = no87Issues(inputs, outputs)
-  if (no87.length) return result('no87', no87, { hasLoraNode })
+  if (no87.length) return result('no87', no87, refMeta)
 
-  if (!parsed)
-    return result('needsSave', [{ code: 'notSaved' }], { hasLoraNode })
-  if (!fresh)
-    return result('needsSave', [{ code: 'staleSave' }], { hasLoraNode })
+  if (!parsed) return result('needsSave', [{ code: 'notSaved' }], refMeta)
+  if (!fresh) return result('needsSave', [{ code: 'staleSave' }], refMeta)
 
   const inputNodeId = findInputNode(parsed.api)
   const rest = {
     extra: parsed,
-    hasLoraNode,
+    ...refMeta,
     uncontrolledSeeds: countUncontrolledSeeds(parsed, inputNodeId),
     connectedPins: inputNodeId ? connectedPins(parsed.api, inputNodeId) : [],
   }

@@ -312,6 +312,66 @@
   "category": "87 Studio",
   "output_node": false
  },
+ "Studio87Reference": {
+  "input": {
+   "required": {
+    "model": [
+     "MODEL"
+    ],
+    "vae": [
+     "VAE"
+    ],
+    "adapter": [
+     [
+      "auto",
+      "snapref_v3.safetensors",
+      "moss:snapref_moss_v1_pre1.safetensors"
+     ],
+     {
+      "default": "auto"
+     }
+    ],
+    "references": [
+     "STRING",
+     {
+      "multiline": true,
+      "default": ""
+     }
+    ]
+   },
+   "optional": {
+    "clip": [
+     "CLIP"
+    ]
+   }
+  },
+  "input_order": {
+   "required": [
+    "model",
+    "vae",
+    "adapter",
+    "references"
+   ],
+   "optional": [
+    "clip"
+   ]
+  },
+  "output": [
+   "MODEL"
+  ],
+  "output_is_list": [
+   false
+  ],
+  "output_name": [
+   "MODEL"
+  ],
+  "name": "Studio87Reference",
+  "display_name": "87 Studio Reference",
+  "description": "Applies optional SnapRef (Anima / MOSS-Image) references sent by 87 Studio; passes through when empty.",
+  "python_module": "custom_nodes.ComfyUI-87studio",
+  "category": "87 Studio",
+  "output_node": false
+ },
  "CheckpointLoaderSimple": {
   "input": {
    "required": {

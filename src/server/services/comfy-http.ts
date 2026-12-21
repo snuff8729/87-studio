@@ -37,12 +37,46 @@ export const MSG = {
     'ComfyUI 대기열에서 이 작업이 사라졌어요 (ComfyUI에서 지운 것 같아요)',
   interrupted: 'ComfyUI에서 실행이 중단됐어요',
   loraMissing: (name: string) => `로라 '${name}'를 ComfyUI에서 찾을 수 없어요`,
+  snapRefNotInstalled: 'ComfyUI에 SnapRef(Anima) 커스텀 노드가 설치되어 있지 않아요',
+  snapRefMossNotInstalled:
+    'ComfyUI에 SnapRef Moss 커스텀 노드가 설치되어 있지 않아요',
+  snapRefNeedsClip:
+    'Anima SnapRef를 쓰려면 87 Studio Reference 노드에 CLIP을 연결해 주세요',
+  snapRefAdapterMissing: 'SnapRef 어댑터 파일을 ComfyUI에서 찾을 수 없어요',
+  snapRefAdapterMismatch:
+    '선택한 SnapRef 어댑터가 워크플로의 모델 계열과 맞지 않아요',
+  snapRefUnsupportedModel:
+    '이 워크플로의 모델은 SnapRef를 지원하지 않아요 (Anima 또는 MOSS-Image 필요)',
+  snapRefImageMissing:
+    'ComfyUI에 업로드된 참조 이미지를 찾을 수 없어요 (다시 시도해 주세요)',
 }
 
 /** 87 LoRA node `LoRA not found: <name>` → readable text (else null). */
 export function loraMissingText(exceptionMessage: string): string | null {
   const m = /LoRA not found: (.+)/.exec(exceptionMessage)
   return m ? MSG.loraMissing(loraDisplayName(m[1].trim())) : null
+}
+
+/** 87 Reference node errors → readable Korean text (else null). */
+export function snapRefErrorText(exceptionMessage: string): string | null {
+  if (exceptionMessage.includes('SnapRef Moss node not installed'))
+    return MSG.snapRefMossNotInstalled
+  if (exceptionMessage.includes('SnapRef node not installed'))
+    return MSG.snapRefNotInstalled
+  if (exceptionMessage.includes('SnapRef Anima requires CLIP'))
+    return MSG.snapRefNeedsClip
+  if (
+    exceptionMessage.includes('SnapRef adapter not found') ||
+    exceptionMessage.includes('SnapRef Moss adapter not found')
+  )
+    return MSG.snapRefAdapterMissing
+  if (exceptionMessage.includes('SnapRef adapter mismatch'))
+    return MSG.snapRefAdapterMismatch
+  if (exceptionMessage.includes('SnapRef unsupported model'))
+    return MSG.snapRefUnsupportedModel
+  if (exceptionMessage.includes('SnapRef reference image not found'))
+    return MSG.snapRefImageMissing
+  return null
 }
 
 /** Stable client id for /prompt (one per 87 Studio server). */
@@ -112,6 +146,71 @@ export async function objectInfoAt(url: string): Promise<ObjectInfo | null> {
     return await json<ObjectInfo>(url, '/object_info', 15000)
   } catch {
     return null
+  }
+}
+
+export async function snapRefAdaptersAt(url: string): Promise<{
+  adapters?: Record<
+    string,
+    { modes?: Array<string>; style?: boolean; duo?: boolean; error?: string }
+  >
+} | null> {
+  try {
+    return await json(url, '/snapref/adapters', 5000)
+  } catch {
+    return null
+  }
+}
+
+export async function snapRefMossStatusAt(url: string): Promise<{
+  adapters?: Array<string>
+  max_references?: number
+  matting?: { ready?: boolean; note?: string; reason?: string }
+} | null> {
+  try {
+    return await json(url, '/snapref_moss/status', 5000)
+  } catch {
+    return null
+  }
+}
+
+export async function uploadImageAt(
+  url: string,
+  args: {
+    bytes: Uint8Array
+    filename: string
+    subfolder?: string
+    type?: 'temp' | 'input'
+    overwrite?: boolean
+  },
+): Promise<{ name: string; subfolder: string; type: 'temp' | 'input' }> {
+  const form = new FormData()
+  const copy = new Uint8Array(args.bytes.byteLength)
+  copy.set(args.bytes)
+  form.append('image', new Blob([copy], { type: 'image/png' }), args.filename)
+  if (args.subfolder) form.append('subfolder', args.subfolder)
+  form.append('type', args.type ?? 'temp')
+  form.append('overwrite', args.overwrite === false ? 'false' : 'true')
+
+  const res = await request(url, '/upload/image', {
+    method: 'POST',
+    body: form,
+    timeoutMs: 30000,
+  })
+  if (!res.ok)
+    throw new ComfyError(
+      'http',
+      `ComfyUI /upload/image HTTP ${res.status} (${args.filename})`,
+    )
+  const body = (await res.json()) as {
+    name?: string
+    subfolder?: string
+    type?: string
+  }
+  return {
+    name: body.name ?? args.filename,
+    subfolder: body.subfolder ?? args.subfolder ?? '',
+    type: body.type === 'input' ? 'input' : (args.type ?? 'temp'),
   }
 }
 
@@ -256,7 +355,7 @@ function executionError(entry: HistoryEntry): string | null {
     typeof msg.exception_message === 'string'
       ? msg.exception_message.trim()
       : '실행 오류'
-  return loraMissingText(text) ?? `${head}: ${text}`
+  return loraMissingText(text) ?? snapRefErrorText(text) ?? `${head}: ${text}`
 }
 
 /**

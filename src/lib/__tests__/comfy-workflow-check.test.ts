@@ -261,3 +261,30 @@ describe('checkWorkflow — hasLoraNode', () => {
     expect(checkWorkflow(f, null).hasLoraNode).toBe(true)
   })
 })
+
+describe('checkWorkflow — hasRefNode', () => {
+  it('false without a 87 Reference node', () => {
+    const r = checkWorkflow(saved(), objectInfo)
+    expect(r.hasRefNode).toBe(false)
+    expect(r.refBackendHint).toBe('unknown')
+  })
+  it('detects Studio87Reference with backend hint and default adapter; status unaffected', () => {
+    const f = saved()
+    f.extra.studio87.api['98'] = {
+      class_type: 'Studio87Reference',
+      inputs: {
+        model: ['4', 0],
+        vae: ['4', 2],
+        clip: ['4', 1],
+        adapter: 'snapref_v3.safetensors',
+        references: '',
+      },
+    }
+    const r = checkWorkflow(f, objectInfo)
+    expect(r.hasRefNode).toBe(true)
+    expect(r.refBackendHint).toBe('anima')
+    expect(r.refDefaultAdapter).toBe('snapref_v3.safetensors')
+    expect(r.status).toBe('ok')
+    expect(r.issues).toEqual([])
+  })
+})

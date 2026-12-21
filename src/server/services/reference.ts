@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import sharp from 'sharp'
 import { and, asc, eq, isNull } from 'drizzle-orm'
@@ -16,6 +16,19 @@ import { db } from '../db'
 import { referenceImages } from '../db/schema'
 import { createLogger } from './logger'
 import { NAI_MOCK, mockEncodeVibe } from './nai-mock'
+import { uploadComfyReferenceImage } from './comfy-client'
+import type {
+  ComfyRefsSnapshot,
+  SnapRefBackend,
+  Studio87ReferencePayload,
+} from '@/lib/comfy-types'
+import type { StoredSnapRefMeta } from '@/lib/comfy-refs'
+import {
+  buildSnapRefImageMeta,
+  evaluateItemLimits,
+  normalizeSnapRefMode,
+  sanitizeComfyReference,
+} from '@/lib/comfy-refs'
 
 const log = createLogger('reference')
 const REFERENCES_DIR = './data/references'
@@ -29,7 +42,7 @@ function normalizePath(p: string): string {
 
 export function uploadReferenceImage(
   projectId: number | null,
-  type: 'vibe' | 'precise',
+  type: 'vibe' | 'precise' | 'snapref',
   imageBuffer: Buffer,
 ) {
   const uuid = randomUUID()
@@ -68,6 +81,7 @@ export function uploadReferenceImage(
       type,
       filePath: normalizePath(filePath),
       thumbnailPath: normalizePath(thumbnailPath),
+      ...(type === 'snapref' ? { strength: 1.0 } : {}),
       sortOrder: nextOrder,
     })
     .returning()
@@ -220,7 +234,7 @@ export function isVibeEncodingValid(
 
 export function getEnabledReferences(
   projectId: number | null,
-  type: 'vibe' | 'precise',
+  type: 'vibe' | 'precise' | 'snapref',
 ) {
   const projectCondition =
     projectId != null
@@ -382,4 +396,88 @@ export async function preparePreciseData(projectId: number | null) {
   }
 
   return { precise }
+}
+
+/**
+ * Snapshot enabled ComfyUI SnapRef references at queue time so edits made
+ * afterwards do not affect pending jobs.
+ */
+export function snapshotComfySnapRefs(
+  projectId: number | null,
+  rawConfig: unknown,
+): ComfyRefsSnapshot | undefined {
+  const cfg = sanitizeComfyReference(rawConfig)
+  if (!cfg.enabled) return undefined
+  const refs = getEnabledReferences(projectId, 'snapref')
+  if (refs.length === 0) return undefined
+  return {
+    ...cfg,
+    items: refs.map((r) => ({
+      id: r.id,
+      filePath: r.filePath,
+      thumbnailPath: r.thumbnailPath ?? null,
+      mode: normalizeSnapRefMode(r.referenceMode),
+      strength: r.strength,
+    })),
+  }
+}
+
+/**
+ * Upload active SnapRef reference images to ComfyUI (deduplicated by content
+ * hash) and return the per-run node payload + stored metadata.
+ */
+export async function prepareComfySnapRefData(
+  snap: ComfyRefsSnapshot,
+  backend: SnapRefBackend,
+  defaultAdapter?: string,
+): Promise<{
+  payload: Studio87ReferencePayload
+  meta: StoredSnapRefMeta
+} | null> {
+  if (!snap.enabled || snap.items.length === 0) return null
+  if (backend === 'moss' && snap.strength <= 0) return null
+
+  const evaluated = evaluateItemLimits(
+    snap.items.map((it) => ({ ...it, enabled: true })),
+    backend,
+    snap.twoCharacters,
+  )
+  const applied = evaluated.filter((e) => e.applied).map((e) => e.item)
+  if (applied.length === 0) return null
+
+  const uploadedItems: Studio87ReferencePayload['items'] = []
+  for (const item of applied) {
+    if (!existsSync(item.filePath)) {
+      log.warn('snapref.missingFile', 'Reference image file missing on disk', {
+        id: item.id,
+        filePath: item.filePath,
+      })
+      continue
+    }
+    const bytes = readFileSync(item.filePath)
+    const hash = createHash('sha256').update(bytes).digest('hex')
+    const uploaded = await uploadComfyReferenceImage(hash, bytes)
+    uploadedItems.push({
+      filename: uploaded.filename,
+      imageType: uploaded.imageType,
+      mode: item.mode,
+      strength: item.strength,
+    })
+  }
+  if (uploadedItems.length === 0) return null
+
+  const meta = buildSnapRefImageMeta(snap, backend, defaultAdapter)
+  if (!meta) return null
+
+  const payload: Studio87ReferencePayload = {
+    enabled: true,
+    backend,
+    ...(snap.adapter ? { adapter: snap.adapter } : {}),
+    fidelity: snap.fidelity,
+    strength: snap.strength,
+    twoCharacters: snap.twoCharacters,
+    background: snap.background,
+    items: uploadedItems,
+  }
+  return { payload, meta }
 }

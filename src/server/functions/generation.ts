@@ -12,6 +12,7 @@ import {
   attachComfySnapshot,
   refreshComfySnapshot,
 } from '../services/comfy-snapshot'
+import { snapshotComfySnapRefs } from '../services/reference'
 import {
   cancelPendingJobs,
   dismissError,
@@ -42,10 +43,13 @@ export const createGenerationJob = createServerFn({ method: 'POST' })
       .from(projects)
       .where(eq(projects.id, data.projectId))
       .get()
-    // ComfyUI: re-check the workflow and keep a copy on the job (not ready → throws)
-    const parameters = await attachComfySnapshot(
-      JSON.parse(project?.parameters || '{}'),
+    // ComfyUI: re-check the workflow and keep a copy (+ SnapRef snapshot) on the job
+    const rawParams = JSON.parse(project?.parameters || '{}')
+    const comfyRefs = snapshotComfySnapRefs(
+      data.projectId,
+      rawParams.comfyReference,
     )
+    const parameters = await attachComfySnapshot(rawParams, comfyRefs)
 
     // Build label from scene names
     const sceneNames: Array<string> = []

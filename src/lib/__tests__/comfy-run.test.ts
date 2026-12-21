@@ -462,4 +462,57 @@ describe('buildComfyImageMeta — loras', () => {
     expect('loras' in buildComfyImageMeta({ ...base, loras: [] })).toBe(false)
     expect('loras' in buildComfyImageMeta(base)).toBe(false)
   })
+  it('records snapRef metadata when present', () => {
+    const snapRef = {
+      backend: 'anima' as const,
+      adapter: 'snapref_v3.safetensors',
+      mode: 'character' as const,
+      fidelity: 0.9,
+      items: [{ mode: 'character' as const, strength: 1.0 }],
+    }
+    const meta = buildComfyImageMeta({ ...base, snapRef })
+    expect(meta.referenceMode).toBe('snapref')
+    expect(meta.references).toEqual({ snapref: snapRef })
+    expect('referenceMode' in buildComfyImageMeta(base)).toBe(false)
+  })
+})
+
+describe('buildRunPrompt — Studio87Reference', () => {
+  const withRef = () => {
+    const s = snap()
+    s.api['95'] = {
+      class_type: 'Studio87Reference',
+      inputs: { model: ['4', 0], vae: ['4', 2], adapter: 'auto', references: 'test' },
+    }
+    s.api['96'] = {
+      class_type: 'Studio87Reference',
+      inputs: { model: ['95', 0], vae: ['4', 2], adapter: 'auto', references: ['50', 0] },
+    }
+    return s
+  }
+  it('injects SnapRef payload JSON and clears to "" when disabled; links untouched', () => {
+    const payload = {
+      enabled: true,
+      backend: 'anima' as const,
+      fidelity: 1,
+      strength: 1,
+      twoCharacters: false,
+      background: 'auto' as const,
+      items: [
+        {
+          filename: '87studio_refs/ref_abc.png',
+          imageType: 'temp' as const,
+          mode: 'character&style' as const,
+          strength: 1,
+        },
+      ],
+    }
+    const on = buildRunPrompt(withRef(), values({ references: payload }), 0, seq(0.5))
+    expect(on.prompt['95'].inputs.references).toBe(JSON.stringify(payload))
+    expect(on.prompt['96'].inputs.references).toEqual(['50', 0])
+
+    const off = buildRunPrompt(withRef(), values(), 0, seq(0.5))
+    expect(off.prompt['95'].inputs.references).toBe('')
+    expect(off.prompt['96'].inputs.references).toEqual(['50', 0])
+  })
 })

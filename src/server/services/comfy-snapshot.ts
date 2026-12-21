@@ -4,7 +4,11 @@
  * and re-saved in ComfyUI is used for the retried run.
  */
 import { checkRegistered } from './comfy-workflows'
-import type { ComfySnapshot, WorkflowIssue } from '@/lib/comfy-types'
+import type {
+  ComfyRefsSnapshot,
+  ComfySnapshot,
+  WorkflowIssue,
+} from '@/lib/comfy-types'
 import { describeIssues } from '@/lib/comfy-workflow-check'
 
 /** Error prefix the client parses (`COMFY_WORKFLOW_NOT_READY:<issues JSON>`). */
@@ -43,13 +47,18 @@ async function takeSnapshot(workflowId: unknown): Promise<ComfySnapshot> {
   return check.snapshot
 }
 
-/** Generate: attach the workflow snapshot to ComfyUI parameters (NAI: unchanged). */
+/** Generate: attach the workflow snapshot (and optional SnapRef snapshot) to ComfyUI parameters (NAI: unchanged). */
 export async function attachComfySnapshot(
   parameters: Record<string, unknown>,
+  comfyRefs?: ComfyRefsSnapshot,
 ): Promise<Record<string, unknown>> {
   if (!isComfyParams(parameters)) return parameters
   const snapshot = await takeSnapshot(parameters.comfyWorkflowId)
-  return { ...parameters, comfy: snapshot }
+  return {
+    ...parameters,
+    comfy: snapshot,
+    ...(comfyRefs ? { comfyRefs } : {}),
+  }
 }
 
 /**

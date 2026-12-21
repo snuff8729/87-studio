@@ -6,7 +6,7 @@ export const uploadReference = createServerFn({ method: 'POST' })
   .inputValidator(
     (data: {
       projectId: number | null
-      type: 'vibe' | 'precise'
+      type: 'vibe' | 'precise' | 'snapref'
       imageBase64: string
     }) => data,
   )
@@ -43,7 +43,7 @@ export const deleteReference = createServerFn({ method: 'POST' })
 
 export const reorderReferences = createServerFn({ method: 'POST' })
   .inputValidator(
-    (data: { projectId: number; orderedIds: Array<number> }) => data,
+    (data: { projectId: number | null; orderedIds: Array<number> }) => data,
   )
   .handler(async ({ data }) =>
     referenceWrites.reorderReferences({ orderedIds: data.orderedIds }),

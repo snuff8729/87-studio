@@ -9,7 +9,11 @@ import {
   loraMissingText,
   objectInfoAt,
   queuePromptAt,
+  snapRefAdaptersAt,
+  snapRefErrorText,
+  snapRefMossStatusAt,
   systemStatsAt,
+  uploadImageAt,
   waitForHistoryAt,
 } from '../comfy-http'
 import type { AddressInfo } from 'node:net'
@@ -38,8 +42,24 @@ beforeAll(async () => {
         res.end(JSON.stringify(body))
       }
       const u = new URL(req.url ?? '/', 'http://x')
-      if (req.method === 'POST')
+      if (req.method === 'POST' && u.pathname !== '/upload/image')
         posted.push({ path: u.pathname, body: raw ? JSON.parse(raw) : null })
+      if (u.pathname === '/upload/image' && req.method === 'POST') {
+        const fn = /filename="([^"]+)"/.exec(raw)?.[1] ?? 'img.png'
+        const sub = /name="subfolder"\r\n\r\n([^\r\n]+)/.exec(raw)?.[1] ?? ''
+        const typ = /name="type"\r\n\r\n([^\r\n]+)/.exec(raw)?.[1] ?? 'temp'
+        return send(200, { name: fn, subfolder: sub, type: typ })
+      }
+      if (u.pathname === '/snapref/adapters')
+        return send(200, {
+          adapters: { 'snapref_v3.safetensors': { style: true, duo: true } },
+        })
+      if (u.pathname === '/snapref_moss/status')
+        return send(200, {
+          adapters: ['snapref_moss_v1_pre1.safetensors'],
+          max_references: 4,
+          matting: { ready: true },
+        })
       if (u.pathname === '/system_stats')
         return send(200, { system: { comfyui_version: '0.47.0' } })
       if (u.pathname === '/object_info')
@@ -241,6 +261,41 @@ describe('ComfyUI online', () => {
       ),
     ).toBe("로라 'Moss-画风-Blender3D渲染(nai5其八）V2'를 ComfyUI에서 찾을 수 없어요")
     expect(loraMissingText('CUDA out of memory')).toBeNull()
+  })
+  it('SnapRef errors, diagnostics, and /upload/image', async () => {
+    expect(snapRefErrorText('SnapRef node not installed: SnapRefSimple')).toBe(
+      'ComfyUI에 SnapRef(Anima) 커스텀 노드가 설치되어 있지 않아요',
+    )
+    expect(
+      snapRefErrorText('SnapRef Moss node not installed: SnapRefMossAdvanced'),
+    ).toBe('ComfyUI에 SnapRef Moss 커스텀 노드가 설치되어 있지 않아요')
+    expect(snapRefErrorText('SnapRef Anima requires CLIP')).toBe(
+      'Anima SnapRef를 쓰려면 87 Studio Reference 노드에 CLIP을 연결해 주세요',
+    )
+    expect(snapRefErrorText('SnapRef adapter not found: models/loras')).toBe(
+      'SnapRef 어댑터 파일을 ComfyUI에서 찾을 수 없어요',
+    )
+    expect(snapRefErrorText('other error')).toBeNull()
+
+    expect(await snapRefAdaptersAt(url)).toEqual({
+      adapters: { 'snapref_v3.safetensors': { style: true, duo: true } },
+    })
+    expect(await snapRefMossStatusAt(url)).toMatchObject({
+      adapters: ['snapref_moss_v1_pre1.safetensors'],
+      max_references: 4,
+    })
+    expect(
+      await uploadImageAt(url, {
+        bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+        filename: 'ref_123.png',
+        subfolder: '87studio_refs',
+        type: 'temp',
+      }),
+    ).toEqual({
+      name: 'ref_123.png',
+      subfolder: '87studio_refs',
+      type: 'temp',
+    })
   })
   it('timeout → interrupt + timeout error', async () => {
     posted.length = 0

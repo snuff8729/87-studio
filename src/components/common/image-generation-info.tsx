@@ -552,7 +552,7 @@ function StoredFallback({ detail }: { detail: DetailLike }) {
   )
 }
 
-/** Vibe / precise reference strengths from stored metadata (when the PNG view has none) */
+/** Vibe / precise / SnapRef reference strengths from stored metadata (when the PNG view has none) */
 function StoredReferences({ meta }: { meta: any }) {
   const { t } = useTranslation()
   if (!meta?.referenceMode || meta.referenceMode === 'none' || !meta.references)
@@ -561,7 +561,20 @@ function StoredReferences({ meta }: { meta: any }) {
     meta.referenceMode === 'vibe' ? (meta.references.vibes ?? []) : []
   const precise: Array<{ strength: number; fidelity: number; mode: string }> =
     meta.referenceMode === 'precise' ? (meta.references.precise ?? []) : []
-  if (!vibes.length && !precise.length) return null
+  const snapRef:
+    | {
+        backend: 'anima' | 'moss'
+        adapter?: string
+        mode?: string
+        fidelity: number
+        strength?: number
+        twoCharacters?: boolean
+        background?: string
+        items: Array<{ mode?: string; strength: number }>
+      }
+    | undefined =
+    meta.referenceMode === 'snapref' ? meta.references.snapref : undefined
+  if (!vibes.length && !precise.length && !snapRef?.items?.length) return null
   return (
     <div>
       <label className="text-sm text-muted-foreground mb-1.5 block">
@@ -571,8 +584,62 @@ function StoredReferences({ meta }: { meta: any }) {
         <p className="text-xs text-muted-foreground mb-1.5">
           {meta.referenceMode === 'vibe'
             ? t('reference.vibeTransfer')
-            : t('reference.preciseReference')}
+            : meta.referenceMode === 'snapref'
+              ? `SnapRef (${snapRef?.backend === 'moss' ? t('comfy.snapRef.labelMoss') : t('comfy.snapRef.labelAnima')})${snapRef?.adapter ? ` · ${snapRef.adapter}` : ''}`
+              : t('reference.preciseReference')}
         </p>
+        {snapRef && (
+          <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs">
+            <span className="text-muted-foreground">
+              {t('reference.fidelity')}
+            </span>
+            <span className="text-foreground/80 font-mono">
+              {snapRef.fidelity.toFixed(2)}
+            </span>
+            {snapRef.backend === 'moss' && snapRef.strength != null && (
+              <>
+                <span className="text-muted-foreground">
+                  {t('reference.strength')}
+                </span>
+                <span className="text-foreground/80 font-mono">
+                  {snapRef.strength.toFixed(2)}
+                </span>
+              </>
+            )}
+            {snapRef.backend === 'moss' && snapRef.background && (
+              <>
+                <span className="text-muted-foreground">
+                  {t('comfy.snapRef.background')}
+                </span>
+                <span className="text-foreground/80 font-mono">
+                  {snapRef.background}
+                </span>
+              </>
+            )}
+            {snapRef.twoCharacters && (
+              <>
+                <span className="text-muted-foreground">
+                  {t('comfy.snapRef.twoCharacters')}
+                </span>
+                <span className="text-foreground/80 font-mono">ON</span>
+              </>
+            )}
+            {snapRef.items.map((r, i) => (
+              <div key={i} className="contents">
+                <span className="text-muted-foreground">
+                  Ref {i + 1}{' '}
+                  {snapRef.backend === 'moss'
+                    ? t('comfy.snapRef.weight')
+                    : t('reference.strength')}
+                </span>
+                <span className="text-foreground/80 font-mono">
+                  {r.strength.toFixed(2)}
+                  {r.mode ? ` · ${r.mode}` : ''}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
         {vibes.map((v, i) => (
           <div key={i} className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs">
             <span className="text-muted-foreground">

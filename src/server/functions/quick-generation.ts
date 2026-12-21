@@ -15,6 +15,7 @@ import {
 import { createLogger } from '../services/logger'
 import { composeQuickPrompts, previewResolvedPrompts } from '../services/prompt'
 import { attachComfySnapshot } from '../services/comfy-snapshot'
+import { snapshotComfySnapRefs } from '../services/reference'
 import type { QuickPromptInput } from '../services/prompt'
 import { paramsEngine, sanitizeStyleChoice } from '@/lib/styles'
 
@@ -46,8 +47,12 @@ export const createQuickGenerationJob = createServerFn({ method: 'POST' })
       style: data.style ?? sanitizeStyleChoice(data.parameters.style),
       engine: paramsEngine(data.parameters),
     })
-    // ComfyUI: re-check the workflow and keep a copy on the job (not ready → throws)
-    const parameters = await attachComfySnapshot(data.parameters)
+    // ComfyUI: re-check the workflow and keep a copy (+ SnapRef snapshot) on the job
+    const comfyRefs = snapshotComfySnapRefs(
+      null,
+      data.parameters.comfyReference,
+    )
+    const parameters = await attachComfySnapshot(data.parameters, comfyRefs)
 
     // Create batch (projectId = null for quick generate)
     const batch = db

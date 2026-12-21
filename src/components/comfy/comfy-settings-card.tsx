@@ -9,6 +9,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import {
   COMFY_SAMPLERS_KEY,
+  COMFY_SNAPREF_KEY,
   COMFY_STATUS_KEY,
   COMFY_WORKFLOWS_KEY,
   useComfyStatus,
@@ -99,6 +100,7 @@ export function ComfySettingsCard({ id }: { id: string }) {
     void qc.invalidateQueries({ queryKey: COMFY_STATUS_KEY })
     void qc.invalidateQueries({ queryKey: COMFY_WORKFLOWS_KEY })
     void qc.invalidateQueries({ queryKey: COMFY_SAMPLERS_KEY })
+    void qc.invalidateQueries({ queryKey: COMFY_SNAPREF_KEY })
   }
 
   async function saveDir(value: string) {
@@ -339,6 +341,63 @@ export function ComfySettingsCard({ id }: { id: string }) {
               </div>
             ) : (
               <Skeleton className="h-8 w-full" />
+            )}
+          </Field>
+
+          <Field label={t('comfy.snapRef.section')}>
+            {!s ? (
+              <Skeleton className="h-8 w-full" />
+            ) : !s.connected || !s.snapRef ? (
+              <p className="text-xs text-muted-foreground">
+                {t('comfy.snapRef.offlineHint')}
+              </p>
+            ) : (
+              <div
+                className="flex flex-wrap items-center justify-between gap-2"
+                data-comfy-snapref-state
+              >
+                <div className="space-y-0.5 text-xs">
+                  <p
+                    className={
+                      s.snapRef.anima.installed
+                        ? 'text-emerald-400'
+                        : 'text-muted-foreground'
+                    }
+                  >
+                    {s.snapRef.anima.installed
+                      ? t('comfy.snapRef.animaInstalled', {
+                          count: Object.keys(s.snapRef.anima.adapters).length,
+                        })
+                      : t('comfy.snapRef.animaNotInstalled')}
+                  </p>
+                  <p
+                    className={
+                      s.snapRef.moss.installed
+                        ? 'text-emerald-400'
+                        : 'text-muted-foreground'
+                    }
+                  >
+                    {s.snapRef.moss.installed
+                      ? `${t('comfy.snapRef.mossInstalled', {
+                          count: s.snapRef.moss.adapters.length,
+                        })} · ${
+                          s.snapRef.moss.mattingReady
+                            ? t('comfy.snapRef.mossMattingReady')
+                            : t('comfy.snapRef.mossNoMatting')
+                        }`
+                      : t('comfy.snapRef.mossNotInstalled')}
+                  </p>
+                </div>
+                <Button asChild size="sm" variant="outline">
+                  <a
+                    href="https://github.com/ArcAnima/SnapRef"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {t('comfy.snapRef.installGuide')}
+                  </a>
+                </Button>
+              </div>
             )}
           </Field>
 

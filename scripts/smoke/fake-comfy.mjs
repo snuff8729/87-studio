@@ -191,6 +191,40 @@ const server = http.createServer(async (req, res) => {
       })
     if (p === '/object_info') return send(res, 200, OBJECT_INFO)
 
+    if (p === '/snapref/adapters')
+      return send(res, 200, {
+        adapters: {
+          'snapref_v3.safetensors': {
+            modes: ['cs', 'char', 'style', 'duo'],
+            style: true,
+            duo: true,
+          },
+        },
+        two_characters: ['cs', 'char', 'mix'],
+      })
+
+    if (p === '/snapref_moss/status')
+      return send(res, 200, {
+        matting: { ready: true },
+        max_references: 4,
+        adapters: ['snapref_moss_v1_pre1.safetensors'],
+        adapter_folder: 'models/snapref_moss',
+      })
+
+    if (p === '/upload/image' && req.method === 'POST') {
+      const chunks = []
+      for await (const c of req) chunks.push(c)
+      const raw = Buffer.concat(chunks).toString('latin1')
+      const fnMatch = /filename="([^"]+)"/.exec(raw)
+      const subMatch = /name="subfolder"\r\n\r\n([^\r\n]+)/.exec(raw)
+      const typeMatch = /name="type"\r\n\r\n([^\r\n]+)/.exec(raw)
+      const name = fnMatch?.[1] ?? 'uploaded.png'
+      const subfolder = subMatch?.[1] ?? ''
+      const type = typeMatch?.[1] ?? 'temp'
+      record({ type: 'upload', name, subfolder, imageType: type })
+      return send(res, 200, { name, subfolder, type })
+    }
+
     if (p === '/prompt' && req.method === 'POST') {
       const body = await readBody(req)
       counters.prompts++

@@ -18,7 +18,7 @@ const log = createLogger('fn.references')
 
 export const MAX_VIBES = 16
 
-export type ReferenceType = 'vibe' | 'precise'
+export type ReferenceType = 'vibe' | 'precise' | 'snapref'
 export type ReferenceRow = typeof referenceImages.$inferSelect
 
 const ownerCondition = (projectId: number | null) =>

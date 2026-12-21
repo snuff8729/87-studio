@@ -4,6 +4,7 @@ import { createServerFn } from '@tanstack/react-start'
 import {
   getComfySamplerLists,
   getComfyUrl,
+  getSnapRefStatus,
   invalidateObjectInfo,
   systemStats,
   writeSetting,
@@ -42,28 +43,40 @@ async function registeredSummaries() {
       uncontrolledSeeds: c.uncontrolledSeeds,
       connectedPins: c.connectedPins,
       hasLoraNode: c.hasLoraNode,
+      hasRefNode: c.hasRefNode,
+      refBackendHint: c.refBackendHint,
+      refDefaultAdapter: c.refDefaultAdapter,
     })
   }
   return out
 }
 
-/** Settings › ComfyUI: folder, address, connection, node pack, registered workflows. */
+/** Settings › ComfyUI: folder, address, connection, node pack, SnapRef status, registered workflows. */
 export const getComfyStatus = createServerFn({ method: 'GET' }).handler(
   async () => {
     const stats = await systemStats()
     if (stats) invalidateObjectInfo() // reachable now: don't serve a cached "offline"
-    const [nodes, workflows] = [
-      await nodesStatus(),
-      await registeredSummaries(),
-    ]
+    const [nodes, workflows, snapRef] = await Promise.all([
+      nodesStatus(),
+      registeredSummaries(),
+      stats ? getSnapRefStatus() : Promise.resolve(null),
+    ])
     return {
       dir: comfyDir(),
       url: getComfyUrl(),
       connected: !!stats,
       version: stats?.version ?? null,
       nodes,
+      snapRef,
       workflows: workflows.map(
-        ({ connectedPins: _pins, hasLoraNode: _lora, ...w }) => w,
+        ({
+          connectedPins: _pins,
+          hasLoraNode: _lora,
+          hasRefNode: _ref,
+          refBackendHint: _hint,
+          refDefaultAdapter: _adapter,
+          ...w
+        }) => w,
       ),
     }
   },
@@ -173,4 +186,9 @@ export const installComfyNodes = createServerFn({ method: 'POST' }).handler(
 /** KSampler sampler/scheduler lists (offline: last good lists, or null). */
 export const getComfySamplers = createServerFn({ method: 'GET' }).handler(() =>
   getComfySamplerLists(),
+)
+
+/** SnapRef (Anima / Moss) install & adapter capabilities from ComfyUI (null when offline). */
+export const getComfySnapRefStatus = createServerFn({ method: 'GET' }).handler(
+  () => getSnapRefStatus(),
 )

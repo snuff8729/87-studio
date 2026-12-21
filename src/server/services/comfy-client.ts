@@ -9,11 +9,18 @@ import {
   fetchViewAt,
   objectInfoAt,
   queuePromptAt,
+  snapRefAdaptersAt,
+  snapRefMossStatusAt,
   systemStatsAt,
+  uploadImageAt,
   waitForHistoryAt,
 } from './comfy-http'
 import type { ComfyImageRef, HistoryEntry } from './comfy-http'
-import type { ApiPrompt, ObjectInfo } from '@/lib/comfy-types'
+import type {
+  ApiPrompt,
+  ComfySnapRefStatus,
+  ObjectInfo,
+} from '@/lib/comfy-types'
 import { comboList } from '@/lib/comfy-workflow-check'
 
 export { ComfyError, historyImages, MSG as COMFY_MESSAGES } from './comfy-http'
@@ -60,8 +67,99 @@ let objectInfoCache: {
   value: ObjectInfo | null
 } | null = null
 
+let snapRefCache: {
+  url: string
+  at: number
+  value: ComfySnapRefStatus | null
+} | null = null
+
+/** `${comfyUrl}|${sha256}` → uploaded `{ filename, imageType }` */
+const uploadedRefCache = new Map<
+  string,
+  { filename: string; imageType: 'temp' | 'input' }
+>()
+
 export function invalidateObjectInfo(): void {
   objectInfoCache = null
+  snapRefCache = null
+}
+
+export function clearUploadedRefCache(url?: string): void {
+  if (!url) {
+    uploadedRefCache.clear()
+    return
+  }
+  const prefix = `${url}|`
+  for (const k of uploadedRefCache.keys()) {
+    if (k.startsWith(prefix)) uploadedRefCache.delete(k)
+  }
+}
+
+export async function uploadComfyReferenceImage(
+  hash: string,
+  bytes: Uint8Array,
+): Promise<{ filename: string; imageType: 'temp' | 'input' }> {
+  const url = getComfyUrl()
+  const key = `${url}|${hash}`
+  const hit = uploadedRefCache.get(key)
+  if (hit) return hit
+  const filename = `ref_${hash.slice(0, 16)}.png`
+  const uploaded = await uploadImageAt(url, {
+    bytes,
+    filename,
+    subfolder: '87studio_refs',
+    type: 'temp',
+    overwrite: true,
+  })
+  const rel = uploaded.subfolder
+    ? `${uploaded.subfolder}/${uploaded.name}`
+    : uploaded.name
+  const res = { filename: rel, imageType: uploaded.type }
+  uploadedRefCache.set(key, res)
+  return res
+}
+
+/**
+ * Read-only SnapRef (Anima + Moss) diagnostics from ComfyUI. Returns null when
+ * ComfyUI is unreachable.
+ */
+export async function getSnapRefStatus(
+  force = false,
+): Promise<ComfySnapRefStatus | null> {
+  const url = getComfyUrl()
+  const c = snapRefCache
+  if (!force && c && c.url === url) {
+    const ttl = c.value ? OBJECT_INFO_TTL : OBJECT_INFO_FAIL_TTL
+    if (Date.now() - c.at < ttl) return c.value
+  }
+  const info = await getObjectInfo(force)
+  if (!info) {
+    snapRefCache = { url, at: Date.now(), value: null }
+    return null
+  }
+  const animaInstalled = !!info.SnapRefSimple
+  const mossInstalled = !!(info.SnapRefMossAdvanced || info.SnapRefMoss)
+  const [animaRes, mossRes] = await Promise.all([
+    animaInstalled ? snapRefAdaptersAt(url) : Promise.resolve(null),
+    mossInstalled ? snapRefMossStatusAt(url) : Promise.resolve(null),
+  ])
+  const value: ComfySnapRefStatus = {
+    anima: {
+      installed: animaInstalled,
+      adapters: animaRes?.adapters ?? {},
+    },
+    moss: {
+      installed: mossInstalled,
+      adapters: mossRes?.adapters ?? [],
+      maxReferences: mossRes?.max_references ?? 4,
+      mattingReady: Boolean(mossRes?.matting?.ready),
+      ...(mossRes?.matting?.note || mossRes?.matting?.reason
+        ? { mattingNote: mossRes.matting.note ?? mossRes.matting.reason }
+        : {}),
+    },
+  }
+  snapRefCache = { url, at: Date.now(), value }
+  return value
 }
 
 export async function getObjectInfo(force = false): Promise<ObjectInfo | null> {

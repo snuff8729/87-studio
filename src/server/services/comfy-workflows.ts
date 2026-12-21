@@ -97,6 +97,8 @@ const missing = (
   uncontrolledSeeds: 0,
   connectedPins: [],
   hasLoraNode: false,
+  hasRefNode: false,
+  refBackendHint: 'unknown',
 })
 
 /**

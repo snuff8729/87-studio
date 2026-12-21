@@ -3,11 +3,12 @@
  * (spec §2.6, §4.3).
  */
 import { naiToSd } from './nai-to-sd'
-import { LORA_CLASS } from './comfy-types'
+import { LORA_CLASS, REF_CLASS } from './comfy-types'
 import type { ResolvedPositions } from './character-positions'
 import type { StyleFollowKey } from './style-bundles'
 import type { WildcardPick } from './wildcard'
 import type { AppliedLora } from './loras'
+import type { StoredSnapRefMeta } from './comfy-refs'
 import type {
   ApiPrompt,
   CharacterEntry,
@@ -159,6 +160,17 @@ export function buildRunPrompt(
     node.inputs.loras = loras
   }
 
+  // Every 87 Reference node gets the SnapRef JSON (empty = zero-overhead passthrough)
+  const refJson =
+    values.references && values.references.enabled && values.references.items.length > 0
+      ? JSON.stringify(values.references)
+      : ''
+  for (const node of Object.values(prompt)) {
+    if (node.class_type !== REF_CLASS) continue
+    if (Array.isArray(node.inputs.references)) continue // linked from elsewhere
+    node.inputs.references = refJson
+  }
+
   const controlValues: Record<string, number> = {}
   for (const c of snap.controls) {
     const node = prompt[c.nodeId]
@@ -227,6 +239,8 @@ export interface ComfyImageMetaArgs {
   style?: { id: number; name: string; applied: Array<StyleFollowKey> }
   /** LoRAs applied to this image (empty = none, not recorded) */
   loras?: Array<AppliedLora>
+  /** SnapRef references applied to this image (undefined = none) */
+  snapRef?: StoredSnapRefMeta
 }
 
 /**
@@ -268,5 +282,9 @@ export function buildComfyImageMeta(a: ComfyImageMetaArgs) {
     ...(a.wildcards && a.wildcards.length > 0 && { wildcards: a.wildcards }),
     ...(a.style && { style: a.style }),
     ...(a.loras && a.loras.length > 0 && { loras: a.loras }),
+    ...(a.snapRef && {
+      referenceMode: 'snapref' as const,
+      references: { snapref: a.snapRef },
+    }),
   }
 }
