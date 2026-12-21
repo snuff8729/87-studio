@@ -71,6 +71,16 @@ export interface ScreenContext {
   quickCharacterIndex?: number
   /** Names of the ids above, filled by the server (`project`, `axis:<id>`, …) */
   names?: Record<string, string>
+  /**
+   * Hair each parts character ends up with on this screen (open scene, else
+   * the selected character's default; Quick Generate characters), filled by
+   * the server. `name` null = the scene says "no hair".
+   */
+  hair?: Array<{
+    character: string
+    name: string | null
+    source: 'scene' | 'scene-outfit' | 'slot-outfit' | 'character' | 'none'
+  }>
   bundle?: string
   styleId?: number
   galleryFilters?: Record<string, string>

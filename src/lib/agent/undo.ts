@@ -150,11 +150,13 @@ export const DEPENDENT_TARGETS: Partial<Record<string, Array<string>>> = {
   character: ['override'],
   scene: ['override', 'reserve'],
   style: ['project', 'scene', 'quick'],
-  // library ids inside snapshots (links, outfit entries, owners)
+  // library ids inside snapshots (links, outfit entries, owners; hair entries
+  // = library default hair, scene hair)
   'library-character': ['character', 'quick', 'fragment', 'axis'],
   'outfit-item': [
     'character',
     'override',
+    'library-character',
     'outfit-preset',
     'quick',
     'fragment',
@@ -205,7 +207,10 @@ function swapFields(v: Json, keys: Array<string>, o: number, n: number): Json {
   })
 }
 
-/** Outfit entry lists (`outfit` / `entries`, `[{id, vars?}]`): the item id. */
+/**
+ * Outfit entry lists (`outfit` / `entries`, `[{id, vars?}]`) and single hair
+ * entries (`defaultHair` / `hair`, `{id, vars?}`): the item id.
+ */
 function swapOutfitEntries(v: Json, o: number, n: number): Json {
   return mapObjects(v, (obj) => {
     let out = obj
@@ -216,6 +221,10 @@ function swapOutfitEntries(v: Json, o: number, n: number): Json {
           ...out,
           [k]: list.map((e) => (isObj(e) && e.id === o ? { ...e, id: n } : e)),
         }
+    }
+    for (const k of ['defaultHair', 'hair']) {
+      const e = obj[k]
+      if (isObj(e) && e.id === o) out = { ...out, [k]: { ...e, id: n } }
     }
     return out
   })

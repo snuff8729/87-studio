@@ -14,6 +14,7 @@ import {
   LORAS_SCHEMA,
   OUTFIT_SCHEMA,
   axesArg,
+  hairText,
   libraryCharacterArg,
   libraryIn,
   localAxesOf,
@@ -39,6 +40,7 @@ import type { ChangeRecordInput } from './write-types'
 import { axisLabel } from '@/lib/agent/parts-args'
 import { parseAxisValues, parseOutfitEntries } from '@/lib/character-parts'
 import { loraDisplayName, parseLoras } from '@/lib/loras'
+import { parseSceneHair } from '@/lib/hair'
 
 export const AXES_SCHEMA = {
   type: 'object',
@@ -74,6 +76,14 @@ export function partsDiff(
         : v === null
           ? tr(l, '(slot default)', '(기본 의상)')
           : outfitText(parseOutfitEntries(JSON.stringify(v)), lib)
+    if (k === 'hair')
+      return v === undefined
+        ? null
+        : v === null
+          ? tr(l, '(follow)', '(따름)')
+          : v === 'none'
+            ? tr(l, '(no hair)', '(헤어 없음)')
+            : hairText(parseSceneHair(v), lib)
     if (v === undefined || v === null) return null
     if (k === 'libraryCharacterId')
       return (
@@ -136,7 +146,12 @@ export async function slotPartsNext(
     next.outfit = toJson(outfit)
   }
   if (o.axes !== undefined) {
-    const local = localAxesOf(lib, linked, outfit)
+    // + local axes of the linked character's default hair
+    const libHair = lib.characters.find((x) => x.id === linked)?.defaultHair
+    const local = localAxesOf(lib, linked, [
+      ...(libHair ? [libHair] : []),
+      ...outfit,
+    ])
     if (local.length === 0)
       throw new ToolError(
         'This character has no local axes (they come from its linked library character and outfit items). Scene axes like View are set with set_scene_axes / set_character_scene_parts.',

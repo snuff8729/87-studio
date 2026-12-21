@@ -1163,3 +1163,227 @@ describe('reads', () => {
     expect(loras.llmText).toContain('bibi_v6.safetensors')
   })
 })
+
+const { enrichScreen } = await import('../screen-names')
+
+describe('hair', () => {
+  async function hairItem(name = uniq('Bob')) {
+    const { llm } = await h.apply('create_outfit_item', { name, kind: 'hair' })
+    const id = llm.outfitItemId as number
+    await libraryWrites.createFragment({ itemId: id, text: `${name} hair` })
+    return { id, name }
+  }
+  const item = (id: number) =>
+    db
+      .select()
+      .from(schema.outfitItems)
+      .where(eq(schema.outfitItems.id, id))
+      .get()
+  const libChar = (id: number) =>
+    db
+      .select()
+      .from(schema.libraryCharacters)
+      .where(eq(schema.libraryCharacters.id, id))
+      .get()!
+
+  it('create_outfit_item kind hair: Hair area, no cover rules, listed apart', async () => {
+    const bob = await hairItem()
+    const row = item(bob.id)!
+    expect(row.kind).toBe('hair')
+    const hairArea = db
+      .select()
+      .from(schema.libraryAreas)
+      .all()
+      .find((a) => a.name === 'Hair')!
+    expect(JSON.parse(row.areaIds!)).toEqual([hairArea.id])
+    await expect(
+      h.apply('update_outfit_item', {
+        id: bob.id,
+        coverRules: [{ covers: ['Top'] }],
+      }),
+    ).rejects.toThrow(/hair item/)
+    const ctx = h.ctxFor()
+    const hairList = await readTool('list_library').run({ kind: 'hair' }, ctx)
+    expect(hairList.llmText).toContain(bob.name)
+    const outfits = await readTool('list_library').run({ kind: 'outfits' }, ctx)
+    expect(outfits.llmText).not.toContain(bob.name)
+    const got = await readTool('get_outfit_item').run({ id: bob.id }, ctx)
+    expect(JSON.parse(got.llmText).kind).toBe('hair')
+  })
+
+  it('outfits: one hair moves first, two are refused', async () => {
+    const p = project()
+    const lib = await library()
+    const bob = await hairItem()
+    const tails = await hairItem(uniq('Twintails'))
+    await expect(
+      h.apply('update_character', {
+        characterId: p.characterId,
+        outfit: [bob.id, lib.item.id, tails.id],
+      }),
+    ).rejects.toThrow(/Only one hair item per outfit/)
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      outfit: [lib.item.id, bob.id],
+    })
+    expect(
+      (JSON.parse(slot(p.characterId).outfitItemIds!) as Array<{ id: number }>)
+        .map((e) => e.id),
+    ).toEqual([bob.id, lib.item.id])
+    await expect(
+      h.apply('create_preset', { name: uniq('Set'), items: [bob.id, tails.id] }),
+    ).rejects.toThrow(/Only one hair item per outfit/)
+  })
+
+  it('library default hair: set, refuse an outfit item, undo', async () => {
+    const lib = await library()
+    const bob = await hairItem()
+    await expect(
+      h.apply('update_library_character', {
+        id: lib.ch.id,
+        defaultHair: lib.item.id,
+      }),
+    ).rejects.toThrow(/not a hair item/)
+    const { rows } = await h.apply('update_library_character', {
+      id: lib.ch.id,
+      defaultHair: bob.name,
+    })
+    expect(JSON.parse(libChar(lib.ch.id).defaultHair!)).toEqual({ id: bob.id })
+    const got = await readTool('get_library_character').run(
+      { id: lib.ch.id },
+      h.ctxFor(),
+    )
+    expect(JSON.parse(got.llmText).defaultHair.item).toBe(bob.name)
+    expect(results(await h.undoAll(rows))).toEqual(['undone'])
+    expect(libChar(lib.ch.id).defaultHair).toBeNull()
+
+    const created = await h.apply('create_library_character', {
+      name: uniq('WithHair'),
+      defaultHair: { item: bob.id },
+    })
+    const id = created.llm.libraryCharacterId as number
+    expect(JSON.parse(libChar(id).defaultHair!)).toEqual({ id: bob.id })
+    expect(results(await h.undoAll(created.rows))).toEqual(['undone'])
+  })
+
+  it('scene hair: entry / none / default, resolved hair in reads, undo', async () => {
+    const p = project()
+    const lib = await library()
+    const bob = await hairItem()
+    const tails = await hairItem(uniq('Twintails'))
+    await libraryWrites.updateLibraryCharacter({
+      id: lib.ch.id,
+      defaultHair: { id: bob.id },
+    })
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      libraryCharacter: lib.ch.id,
+    })
+    const ctx = h.ctxFor()
+    const sceneRead = async () =>
+      JSON.parse(
+        (await readTool('get_scene').run({ sceneId: p.s1 }, ctx)).llmText,
+      ).characters[0] as { hair: unknown; resolvedHair: unknown }
+    expect((await sceneRead()).resolvedHair).toEqual({
+      name: bob.name,
+      source: 'character',
+    })
+    const a = await h.apply('set_character_scene_parts', {
+      sceneIds: [p.s1],
+      characterId: p.characterId,
+      hair: tails.name,
+    })
+    expect(JSON.parse(override(p.s1, p.characterId)!.hair!)).toEqual({
+      id: tails.id,
+    })
+    expect((await sceneRead()).resolvedHair).toEqual({
+      name: tails.name,
+      source: 'scene',
+    })
+    const preview = JSON.parse(
+      (
+        await readTool('preview_prompts').run(
+          { projectId: p.projectId, sceneId: p.s1 },
+          ctx,
+        )
+      ).llmText,
+    ) as { characters: Array<{ hair?: unknown; prompt: string }> }
+    expect(preview.characters[0].hair).toEqual({
+      name: tails.name,
+      source: 'scene',
+    })
+    expect(preview.characters[0].prompt).toContain(`${tails.name} hair`)
+    const screen = enrichScreen({
+      route: '/workspace',
+      title: '',
+      projectId: p.projectId,
+      sceneId: p.s1,
+    })
+    expect(screen.hair).toEqual([
+      { character: 'Rina', name: tails.name, source: 'scene' },
+    ])
+    const b = await h.apply('set_character_scene_parts', {
+      sceneIds: [p.s1],
+      characterId: p.characterId,
+      hair: 'none',
+    })
+    expect(JSON.parse(override(p.s1, p.characterId)!.hair!)).toBe('none')
+    expect((await sceneRead()).resolvedHair).toEqual({
+      name: null,
+      source: 'none',
+    })
+    const c = await h.apply('set_character_scene_parts', {
+      sceneIds: [p.s1],
+      characterId: p.characterId,
+      hair: 'default',
+    })
+    expect(override(p.s1, p.characterId)!.hair).toBeNull()
+    expect(results(await h.undoAll([...a.rows, ...b.rows, ...c.rows]))).toEqual([
+      'undone',
+      'undone',
+      'undone',
+    ])
+    expect(override(p.s1, p.characterId)!.hair).toBeNull()
+    await expect(
+      h.apply('set_character_scene_parts', {
+        sceneIds: [p.s1],
+        characterId: p.characterId,
+        hair: lib.item.id,
+      }),
+    ).rejects.toThrow(/not a hair item/)
+  })
+
+  it('delete of a hair item: undo restores default / scene hair on the new id', async () => {
+    const p = project()
+    const lib = await library()
+    const bob = await hairItem()
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      libraryCharacter: lib.ch.id,
+    })
+    const setDefault = await h.apply('update_library_character', {
+      id: lib.ch.id,
+      defaultHair: { item: bob.id },
+    })
+    const setScene = await h.apply('set_character_scene_parts', {
+      sceneIds: [p.s1],
+      characterId: p.characterId,
+      hair: bob.id,
+    })
+    const del = await h.apply('delete_outfit_item', { id: bob.id })
+    expect(libChar(lib.ch.id).defaultHair).toBeNull()
+    expect(override(p.s1, p.characterId)!.hair).toBeNull()
+    expect(results(await h.undoAll(del.rows))).toEqual(['undone'])
+    const newId = JSON.parse(libChar(lib.ch.id).defaultHair!).id as number
+    expect(newId).not.toBe(bob.id)
+    expect(item(newId)!.kind).toBe('hair')
+    expect(JSON.parse(override(p.s1, p.characterId)!.hair!)).toEqual({
+      id: newId,
+    })
+    // The earlier hair edits follow the recreated item
+    expect(results(await h.undoAll(setScene.rows))).toEqual(['undone'])
+    expect(override(p.s1, p.characterId)!.hair).toBeNull()
+    expect(results(await h.undoAll(setDefault.rows))).toEqual(['undone'])
+    expect(libChar(lib.ch.id).defaultHair).toBeNull()
+  })
+})

@@ -13,6 +13,7 @@ import {
   characters,
   fragments,
   libraryAxes,
+  libraryCharacters,
   loras as lorasTable,
   outfitPresets,
   projectScenePacks,
@@ -97,6 +98,7 @@ import type { OwnedAxis } from '@/lib/agent/parts-args'
 import type { LoraTrigger } from '@/lib/lora-meta'
 import { axisLabel, findOwnedAxis, insertAt } from '@/lib/agent/parts-args'
 import { parseOutfitEntries } from '@/lib/character-parts'
+import { parseHairEntry, parseSceneHair } from '@/lib/hair'
 import { loraDisplayName, roundStrength } from '@/lib/loras'
 
 const OWNER_SCHEMA = {
@@ -171,6 +173,7 @@ function projectsUsing(kind: 'character' | 'item', id: number): Array<number> {
     .select({
       p: projectScenePacks.projectId,
       o: characterSceneOverrides.outfitItemIds,
+      h: characterSceneOverrides.hair,
     })
     .from(characterSceneOverrides)
     .innerJoin(
@@ -181,9 +184,21 @@ function projectsUsing(kind: 'character' | 'item', id: number): Array<number> {
       projectScenePacks,
       eq(projectScenePacks.id, projectScenes.projectScenePackId),
     )
-    .where(isNotNull(characterSceneOverrides.outfitItemIds))
+    .all()) {
+    const h = parseSceneHair(r.h)
+    if (has(r.o) || (h && h !== 'none' && h.id === id)) out.add(r.p)
+  }
+  // Slots linked to a library character whose default hair is this item
+  for (const r of db
+    .select({ p: characters.projectId, h: libraryCharacters.defaultHair })
+    .from(characters)
+    .innerJoin(
+      libraryCharacters,
+      eq(libraryCharacters.id, characters.libraryCharacterId),
+    )
+    .where(isNotNull(libraryCharacters.defaultHair))
     .all())
-    if (has(r.o)) out.add(r.p)
+    if (parseHairEntry(r.h)?.id === id) out.add(r.p)
   return [...out]
 }
 
@@ -315,7 +330,7 @@ const duplicateLibraryCharacter = defineWriteTool({
 const deleteOutfitItem = defineWriteTool({
   name: 'delete_outfit_item',
   description:
-    'Delete an outfit item (by "id" or "name") with its fragments and local axes. Outfits and presets that list it skip it. Undo brings it back into those outfits (Quick Generate outfits too, while an app tab is open), unless images were linked to it (then it cannot be undone).',
+    'Delete an outfit item (by "id" or "name") with its fragments and local axes. Outfits and presets that list it skip it; a hair item set as the default hair of a library character or as the hair of a scene is cleared. Undo brings it back into those outfits / hair settings (Quick Generate outfits too, while an app tab is open), unless images were linked to it (then it cannot be undone).',
   parameters: schema({
     id: S.int('Outfit item id'),
     name: S.str('Outfit item name'),

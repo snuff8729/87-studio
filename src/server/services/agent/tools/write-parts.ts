@@ -30,7 +30,14 @@ import {
   ownerDigest,
   siblingIds,
 } from '../undo/parts-adapters'
-import { LORAS_SCHEMA, lorasArg, lorasText } from './parts-common'
+import {
+  HAIR_ENTRY_SCHEMA,
+  LORAS_SCHEMA,
+  hairEntryArg,
+  libraryIn,
+  lorasArg,
+  lorasText,
+} from './parts-common'
 import {
   S,
   changeLabel,
@@ -71,6 +78,7 @@ import {
 } from '@/lib/character-parts'
 import { parseLoras } from '@/lib/loras'
 import { insertAt, planVariables } from '@/lib/agent/parts-args'
+import { parseHairEntry } from '@/lib/hair'
 
 export type Owner = { characterId?: number; itemId?: number }
 
@@ -78,7 +86,8 @@ export const CONDITIONS_HELP =
   'Conditions use axis and value NAMES, e.g. {"View": ["Back", "Side"], "Framing": ["Full body"]} = included only when View is Back or Side AND Framing is Full body. An empty object (or omitting it) means always included. Axes: the global ones (View, Framing, …) plus the owner\'s local axes.'
 
 export const charHref = (id: number) => `/characters?tab=characters&id=${id}`
-export const itemHref = (id: number) => `/characters?tab=outfits&id=${id}`
+export const itemHref = (id: number) =>
+  `/characters?tab=${outfitItemRow(id)?.kind === 'hair' ? 'hair' : 'outfits'}&id=${id}`
 
 /** Project whose detached (project-only) library copies are in scope. */
 export const pidOf = (ctx?: ToolCtx): number | null =>
@@ -335,6 +344,18 @@ function variablesText(v: Json | undefined): string | null {
     : '–'
 }
 
+/** `Bob {color=red}`; null = `(none)` */
+function defaultHairText(l: Locale, v: Json | undefined): string | null {
+  if (v === undefined) return null
+  const e = parseHairEntry(v)
+  if (!e) return tr(l, '(none)', '(없음)')
+  const name = outfitItemRow(e.id)?.name ?? `#${e.id}`
+  const vars = Object.entries(e.vars ?? {})
+  return vars.length
+    ? `${name} {${vars.map(([k, x]) => `${k}=${x}`).join(', ')}}`
+    : name
+}
+
 /** Diff rows with conditions / areas rendered by name. */
 export function partsEntries(
   l: Locale,
@@ -347,7 +368,9 @@ export function partsEntries(
     .filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]))
     .map((k) => {
       const cell = (v: Json | undefined) =>
-        k === 'conditions'
+        k === 'defaultHair'
+          ? defaultHairText(l, v)
+          : k === 'conditions'
           ? condText(l, v, axes)
           : k === 'areaIds'
             ? areaText(v)
@@ -416,11 +439,16 @@ export const noChange = (l: Locale) => tr(l, 'No change', '바뀌는 것 없음'
 const createLibraryCharacter = defineWriteTool({
   name: 'create_library_character',
   description:
-    'Create a character in the global parts library (Characters page). Add its prompt pieces afterwards with add_fragments. Names are unique.',
+    'Create a character in the global parts library (Characters page). Add its prompt pieces afterwards with add_fragments. Names are unique. Optional "defaultHair": a hair item (kind hair) the character wears unless an outfit or scene picks another hair.',
   parameters: schema(
     {
       name: S.str('Character name'),
       description: S.str('Optional description'),
+      defaultHair: {
+        anyOf: [{ type: 'null' }, HAIR_ENTRY_SCHEMA],
+        description:
+          'Default hair: a hair item name / id or {item, vars}; null = none',
+      },
     },
     ['name'],
   ),
@@ -431,6 +459,10 @@ const createLibraryCharacter = defineWriteTool({
     const name = reqName(o, 'name')
     assertFreeName(globalCharacters(), 'library character', name)
     const description = optText(o, 'description')
+    const defaultHair =
+      o.defaultHair == null
+        ? null
+        : hairEntryArg(o.defaultHair, libraryIn(null), null, 'defaultHair')
     const target = kindLabel(l, 'libraryCharacter', name)
     return Promise.resolve({
       display: {
@@ -442,7 +474,11 @@ const createLibraryCharacter = defineWriteTool({
       entries: partsEntries(
         l,
         {},
-        { name, ...(description && { description }) },
+        {
+          name,
+          ...(description && { description }),
+          ...(defaultHair && { defaultHair: toJson(defaultHair) }),
+        },
         [],
       ),
       run: async () => {
@@ -450,6 +486,11 @@ const createLibraryCharacter = defineWriteTool({
           name,
           ...(description && { description }),
         })
+        if (defaultHair)
+          await libraryWrites.updateLibraryCharacter({
+            id: row.id,
+            defaultHair,
+          })
         return {
           llm: { ok: true, libraryCharacterId: row.id, name: row.name },
           changes: [
@@ -475,13 +516,18 @@ const createLibraryCharacter = defineWriteTool({
 const updateLibraryCharacter = defineWriteTool({
   name: 'update_library_character',
   description:
-    'Change a library character (find it by "id" or "name"; "newName" renames): description, its LoRAs (REPLACES the list; ComfyUI only) and thumbnail (an image id, null = automatic). Its fragments are changed with add_fragments / update_fragment / delete_fragment.',
+    'Change a library character (find it by "id" or "name"; "newName" renames): description, its LoRAs (REPLACES the list; ComfyUI only), default hair (a hair item worn unless an outfit or scene picks another hair; null = none) and thumbnail (an image id, null = automatic). Its fragments are changed with add_fragments / update_fragment / delete_fragment.',
   parameters: schema({
     id: S.int('Library character id'),
     name: S.str('Library character name (to find it)'),
     newName: S.str('New name'),
     description: S.str('New description ("" clears)'),
     loras: LORAS_SCHEMA,
+    defaultHair: {
+      anyOf: [{ type: 'null' }, HAIR_ENTRY_SCHEMA],
+      description:
+        'Default hair: a hair item name / id or {item, vars}; null = none. Variable values of the same item are kept unless "vars" changes them.',
+    },
     thumbnailImageId: {
       type: ['integer', 'null'],
       description:
@@ -503,6 +549,18 @@ const updateLibraryCharacter = defineWriteTool({
     if (description !== undefined) next.description = description || null
     if (o.loras !== undefined)
       next.loras = toJson(await lorasArg(o.loras, parseLoras(c.loras)))
+    if (o.defaultHair !== undefined)
+      next.defaultHair =
+        o.defaultHair === null
+          ? null
+          : toJson(
+              hairEntryArg(
+                o.defaultHair,
+                libraryIn(c.projectId),
+                parseHairEntry(c.defaultHair),
+                'defaultHair',
+              ),
+            )
     if (o.thumbnailImageId !== undefined)
       next.thumbnailImageId = imageArg(o.thumbnailImageId, {
         kind: 'character',
@@ -510,7 +568,7 @@ const updateLibraryCharacter = defineWriteTool({
       })
     if (Object.keys(next).length === 0)
       throw new ToolError(
-        'Nothing to change: pass newName, description, loras or thumbnailImageId',
+        'Nothing to change: pass newName, description, loras, defaultHair or thumbnailImageId',
       )
     const cur = libraryCharacterSnapshot(c.id) ?? {}
     const keys = changedKeys(pick(cur, Object.keys(next)), next)
@@ -538,6 +596,9 @@ const updateLibraryCharacter = defineWriteTool({
             ...(keys.includes('loras') && {
               loras: parseLoras(JSON.stringify(next.loras)),
             }),
+            ...(keys.includes('defaultHair') && {
+              defaultHair: parseHairEntry(next.defaultHair),
+            }),
             ...(keys.includes('thumbnailImageId') && {
               thumbnailImageId: next.thumbnailImageId as number | null,
             }),
@@ -563,11 +624,16 @@ const updateLibraryCharacter = defineWriteTool({
 
 const createOutfitItem = defineWriteTool({
   name: 'create_outfit_item',
-  description: `Create an outfit item (clothing piece) in the global parts library. Optional item-level "conditions" apply to all its fragments; "areas" are the body area names it occupies (for occlusion, e.g. ["Top"]). Add its prompt pieces afterwards with add_fragments. ${CONDITIONS_HELP}`,
+  description: `Create an outfit item (clothing piece) in the global parts library. kind "hair" (fixed once created) makes a hair item: a character wears at most one hair (scene pick > hair in the scene outfit > hair in the default outfit > the library character's default hair), it never covers other items and its areas default to "Hair". Optional item-level "conditions" apply to all its fragments; "areas" are the body area names it occupies (for occlusion, e.g. ["Top"]). Add its prompt pieces afterwards with add_fragments. ${CONDITIONS_HELP}`,
   parameters: schema(
     {
       name: S.str('Item name'),
       description: S.str('Optional description'),
+      kind: {
+        type: 'string',
+        enum: ['outfit', 'hair'],
+        description: 'outfit (default) or hair; cannot be changed later',
+      },
       conditions: {
         type: 'object',
         additionalProperties: { type: 'array', items: { type: 'string' } },
@@ -583,28 +649,34 @@ const createOutfitItem = defineWriteTool({
     const l = localeOf(ctx)
     const name = reqName(o, 'name')
     assertFreeName(globalItems(), 'outfit item', name)
+    if (o.kind !== undefined && o.kind !== 'outfit' && o.kind !== 'hair')
+      throw new ToolError('"kind" must be "outfit" or "hair"')
+    const kind = o.kind === 'hair' ? 'hair' : 'outfit'
     const description = optText(o, 'description')
     const axes = axesFor()
     const conditions = conditionsArg(o.conditions, axes)
-    const areaIds = areasArg(o.areas)
-    const target = kindLabel(l, 'outfitItem', name)
+    // Hair without "areas": the write picks the "Hair" area
+    const areaIds =
+      kind === 'hair' && o.areas === undefined ? undefined : areasArg(o.areas)
+    const target = kindLabel(l, kind === 'hair' ? 'hairItem' : 'outfitItem', name)
     return Promise.resolve({
       display: {
         verb: 'create' as const,
         target,
         summary: description ?? '',
-        href: '/characters?tab=outfits',
+        href: `/characters?tab=${kind === 'hair' ? 'hair' : 'outfits'}`,
       },
       entries: partsEntries(
         l,
         {},
         {
           name,
+          ...(kind === 'hair' && { kind }),
           ...(description && { description }),
           ...(Object.keys(conditions).length && {
             conditions: toJson(conditions),
           }),
-          ...(areaIds.length && { areaIds }),
+          ...(areaIds?.length && { areaIds }),
         },
         axes,
       ),
@@ -612,8 +684,9 @@ const createOutfitItem = defineWriteTool({
         const row = await libraryWrites.createOutfitItem({
           name,
           ...(description && { description }),
+          kind,
           conditions,
-          areaIds,
+          ...(areaIds !== undefined && { areaIds }),
         })
         return {
           llm: { ok: true, outfitItemId: row.id, name: row.name },
@@ -703,8 +776,13 @@ const updateOutfitItem = defineWriteTool({
     if (o.conditions !== undefined)
       next.conditions = toJson(conditionsArg(o.conditions, axes))
     if (o.areas !== undefined) next.areaIds = areasArg(o.areas)
-    if (o.coverRules !== undefined)
+    if (o.coverRules !== undefined) {
+      if (it.kind === 'hair')
+        throw new ToolError(
+          `"${it.name}" is a hair item: hair items never cover other items (no cover rules)`,
+        )
       next.coverRules = toJson(coverRulesArg(o.coverRules, axes))
+    }
     let renames: Array<{ from: string; to: string }> = []
     if (o.variables !== undefined || o.renameVariables !== undefined) {
       if (o.variables !== undefined && !Array.isArray(o.variables))

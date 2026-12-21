@@ -19,6 +19,7 @@ import type { LoraEntry } from '@/lib/loras'
 import {
   axisLabel,
   axisValuesFromNames,
+  hairFirst,
   mergeOutfitEntries,
 } from '@/lib/agent/parts-args'
 import { loraDisplayName, roundStrength, sanitizeLoras } from '@/lib/loras'
@@ -112,7 +113,7 @@ export function axisValuesText(
 export const OUTFIT_SCHEMA = {
   type: 'array',
   description:
-    'Outfit items in order (inner → outer). Each: an item name or id, or {"item": name|id, "vars": {variableName: value}}. Variable values of an item already in the outfit are kept unless "vars" changes them (null or "" removes a value = back to the item default).',
+    'Outfit items in order (inner → outer). Each: an item name or id, or {"item": name|id, "vars": {variableName: value}}. Variable values of an item already in the outfit are kept unless "vars" changes them (null or "" removes a value = back to the item default). At most ONE hair item (kind hair) per list: it becomes the character\'s hair and is stored first.',
   items: {
     anyOf: [
       { type: ['string', 'integer'] },
@@ -164,7 +165,76 @@ export function outfitArg(
     }
     return { id: item.id, vars: out }
   })
-  return mergeOutfitEntries(current, requested)
+  const r = hairFirst(
+    mergeOutfitEntries(current, requested),
+    (id) => isHairItem(lib, id),
+    (id) => lib.items.find((x) => x.id === id)?.name ?? `#${id}`,
+  )
+  if (!r.ok) throw new ToolError(r.error)
+  return r.entries
+}
+
+export const isHairItem = (lib: LibraryData, id: number) =>
+  lib.items.find((x) => x.id === id)?.kind === 'hair'
+
+/** One hair entry: a hair item name / id or {"item", "vars"}. */
+export const HAIR_ENTRY_SCHEMA = {
+  anyOf: [
+    { type: ['string', 'integer'] },
+    {
+      type: 'object',
+      properties: {
+        item: { type: ['string', 'integer'] },
+        vars: {
+          type: 'object',
+          additionalProperties: { type: ['string', 'null'] },
+        },
+      },
+      required: ['item'],
+    },
+  ],
+}
+
+/**
+ * Hair entry arg (a hair item with optional variable values) → entry; the
+ * variable values of `current` are kept when it is the same item. ToolError
+ * when the item is not a hair item (lists the hair items).
+ */
+export function hairEntryArg(
+  raw: unknown,
+  lib: LibraryData,
+  current: OutfitEntry | null,
+  key: string,
+): OutfitEntry {
+  const ref = isObj(raw) ? raw.item : raw
+  if (ref === undefined || ref === null)
+    throw new ToolError(`"${key}": pass the hair item name or id`)
+  const hairs = lib.items.filter((i) => i.kind === 'hair')
+  const item = resolveRef('hair item', ref, lib.items)
+  if (!isHairItem(lib, item.id))
+    throw new ToolError(
+      `"${item.name}" is an outfit item, not a hair item. Hair items: ${
+        hairs.map((h) => `${h.id}: ${h.name}`).join(', ') ||
+        '(none yet — create one with create_outfit_item kind "hair")'
+      }`,
+    )
+  const [entry] = outfitArg(
+    [isObj(raw) ? { ...raw, item: item.id } : item.id],
+    lib,
+    current ? [current] : [],
+    key,
+  )
+  return entry
+}
+
+/** `Bob {color=red}` · `(no hair)` · `–` */
+export function hairText(
+  entry: OutfitEntry | 'none' | null,
+  lib: LibraryData,
+): string {
+  if (entry === 'none') return '(no hair)'
+  if (entry === null) return '–'
+  return outfitText([entry], lib)
 }
 
 /** `Blazer {color=red}, Skirt` */
