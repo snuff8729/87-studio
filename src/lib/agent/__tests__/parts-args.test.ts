@@ -13,6 +13,7 @@ import {
 } from '../parts-args'
 import type { OwnedAxis } from '../parts-args'
 import type { OutfitEntry } from '@/lib/character-parts'
+import { replaceOutfitKeepHair } from '@/lib/hair'
 
 describe('mergeOutfitEntries', () => {
   it('keeps the variable values of items already in the outfit', () => {
@@ -187,5 +188,34 @@ describe('hair arguments', () => {
     expect(sceneHairKeyword('none')).toBe('none')
     expect(sceneHairKeyword('Bob')).toBeUndefined()
     expect(sceneHairKeyword({ item: 'Bob' })).toBeUndefined()
+  })
+})
+
+describe('agent outfit write keeps the hair (merge → hairFirst → keep)', () => {
+  const isHair = (id: number) => id >= 100
+  const write = (
+    current: Array<OutfitEntry>,
+    requested: Array<{ id: number; vars?: Record<string, string | null> }>,
+  ) => {
+    const r = hairFirst(mergeOutfitEntries(current, requested), isHair)
+    if (!r.ok) throw new Error(r.error)
+    return replaceOutfitKeepHair(current, r.entries, isHair)
+  }
+  const current: Array<OutfitEntry> = [
+    { id: 100, vars: { color: 'red' } },
+    { id: 1, vars: { size: 'L' } },
+  ]
+  it('a hair-less list keeps the hair (with its values)', () => {
+    expect(write(current, [{ id: 2 }])).toEqual([
+      { id: 100, vars: { color: 'red' } },
+      { id: 2 },
+    ])
+  })
+  it('naming the same hair keeps its values; another hair replaces it', () => {
+    expect(write(current, [{ id: 1 }, { id: 100 }])).toEqual([
+      { id: 100, vars: { color: 'red' } },
+      { id: 1, vars: { size: 'L' } },
+    ])
+    expect(write(current, [{ id: 101 }])).toEqual([{ id: 101 }])
   })
 })

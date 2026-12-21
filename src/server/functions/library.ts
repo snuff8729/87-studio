@@ -28,6 +28,7 @@ import type { LoraEntry } from '@/lib/loras'
 import type { HairSource } from '@/lib/hair'
 import type { ResolvedPrompts } from '../services/prompt'
 import { parseOutfitEntries } from '@/lib/character-parts'
+import { parseHairEntry, parseSceneHair } from '@/lib/hair'
 
 // ─── Read ───────────────────────────────────────────────────────────────────
 
@@ -84,6 +85,8 @@ export const getLibraryUsage = createServerFn({ method: 'GET' })
   .handler(async ({ data }) => {
     const slots = new Set<number>()
     const projectIds = new Set<number>()
+    let characterCount = 0
+    let sceneCount = 0
     if (data.kind === 'character') {
       for (const c of db
         .select({ id: characters.id, projectId: characters.projectId })
@@ -114,8 +117,49 @@ export const getLibraryUsage = createServerFn({ method: 'GET' })
           }
         }
       }
+      // Hair: library characters whose default hair is this item (and the
+      // slots linked to them) + scenes that picked this hair.
+      const defaultOf = new Set<number>()
+      for (const lc of db
+        .select({
+          id: libraryCharacters.id,
+          defaultHair: libraryCharacters.defaultHair,
+        })
+        .from(libraryCharacters)
+        .all()) {
+        if (parseHairEntry(lc.defaultHair)?.id === data.id) defaultOf.add(lc.id)
+      }
+      if (defaultOf.size) {
+        for (const c of rows) {
+          if (
+            c.libraryCharacterId != null &&
+            defaultOf.has(c.libraryCharacterId)
+          ) {
+            slots.add(c.id)
+            projectIds.add(c.projectId)
+          }
+        }
+      }
+      characterCount = defaultOf.size
+      for (const o of db.select().from(characterSceneOverrides).all()) {
+        const h = parseSceneHair(o.hair)
+        if (!h || h === 'none' || h.id !== data.id) continue
+        sceneCount++
+        const pid = slotProject.get(o.characterId)
+        if (pid !== undefined) {
+          slots.add(o.characterId)
+          projectIds.add(pid)
+        }
+      }
     }
-    return { slots: slots.size, projects: projectIds.size }
+    return {
+      slots: slots.size,
+      projects: projectIds.size,
+      /** Library characters using this item as their default hair. */
+      characters: characterCount,
+      /** Scenes (character overrides) that picked this item as their hair. */
+      scenes: sceneCount,
+    }
   })
 
 /** Latest images generated with a library character / outfit item. */

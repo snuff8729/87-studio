@@ -276,7 +276,7 @@ const setCharacterSceneParts = defineWriteTool({
           OUTFIT_SCHEMA,
         ],
         description:
-          '"default" / null = the character\'s default outfit; or the outfit items list',
+          '"default" / null = the character\'s default outfit; or the outfit items list (a list without a hair item keeps a hair already in this scene outfit)',
       },
       hair: {
         anyOf: [
@@ -331,7 +331,9 @@ const setCharacterSceneParts = defineWriteTool({
           outfit = null
           next.outfit = null
         } else {
-          outfit = outfitArg(o.outfit, lib, outfit ?? slotOutfit)
+          outfit = outfitArg(o.outfit, lib, outfit ?? slotOutfit, 'outfit', {
+            keepHairFrom: outfit ?? [],
+          })
           next.outfit = toJson(outfit)
         }
       }

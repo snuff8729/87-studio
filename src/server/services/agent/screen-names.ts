@@ -25,6 +25,7 @@ import type { ScreenContext } from '@/lib/agent/types'
 import { axisLabel } from '@/lib/agent/parts-args'
 import { parseOutfitEntries } from '@/lib/character-parts'
 import { parseSceneHair } from '@/lib/hair'
+import { effectivePresence } from '@/lib/scene-characters'
 
 type Obj = Record<string, unknown>
 
@@ -192,6 +193,10 @@ function screenHair(
           sceneOutfit:
             o?.outfitItemIds != null ? parseOutfitEntries(o.outfitItemIds) : null,
           sceneHair: parseSceneHair(o?.hair ?? null),
+          // In a scene: Off / Replace characters get no hair
+          ...(screen.sceneId && {
+            presence: effectivePresence(c.appearance, o?.presence ?? null),
+          }),
         }),
       )
     }

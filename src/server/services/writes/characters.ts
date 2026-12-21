@@ -105,7 +105,7 @@ export async function updateCharacter(
     .where(eq(characters.id, id))
     .run()
   // Unlinked slot with an empty default outfit uses no parts at all: drop
-  // stale per-scene outfit overrides so they cannot resurface on relink
+  // stale per-scene outfit / hair overrides so they cannot resurface on relink
   const row = db.select().from(characters).where(eq(characters.id, id)).get()
   if (
     row &&
@@ -114,7 +114,7 @@ export async function updateCharacter(
     parseOutfitEntries(row.outfitItemIds).length === 0
   ) {
     db.update(characterSceneOverrides)
-      .set({ outfitItemIds: null })
+      .set({ outfitItemIds: null, hair: null })
       .where(eq(characterSceneOverrides.characterId, id))
       .run()
   }

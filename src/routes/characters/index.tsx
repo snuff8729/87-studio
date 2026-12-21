@@ -247,10 +247,18 @@ function CharactersPage() {
             id: entry.id,
           },
         })
-        target.usage =
-          u.slots > 0
-            ? t('library.deleteUsed', { slots: u.slots, projects: u.projects })
-            : t('library.deleteUnused')
+        const parts: Array<string> = []
+        if (u.slots > 0)
+          parts.push(
+            t('library.deleteUsed', { slots: u.slots, projects: u.projects }),
+          )
+        if (u.characters > 0)
+          parts.push(t('library.deleteHairDefault', { count: u.characters }))
+        if (u.scenes > 0)
+          parts.push(t('library.deleteHairScenes', { count: u.scenes }))
+        target.usage = parts.length
+          ? parts.join(' ')
+          : t('library.deleteUnused')
       } catch {
         // fall through without usage info
       }

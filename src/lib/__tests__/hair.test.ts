@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
+  charTextIsEmpty,
   hairIsEmpty,
   normalizeHairEntries,
   parseSceneHair,
   presetMatchesOutfit,
+  replaceOutfitKeepHair,
   resolveHair,
+  resolveSlotHair,
   splitHair,
+  withHair,
 } from '@/lib/hair'
 
 const HAIR = new Set([100, 101])
@@ -186,5 +190,89 @@ describe('hairIsEmpty', () => {
     expect(hairIsEmpty(5, [5], [5])).toBe(false)
     expect(hairIsEmpty(5, [], [])).toBe(false)
     expect(hairIsEmpty(undefined, [], [5])).toBe(false)
+  })
+})
+
+describe('replaceOutfitKeepHair', () => {
+  const cur = [{ id: 100, vars: { c: 'red' } }, { id: 1 }]
+  it('keeps the current hair when the new list has none', () => {
+    expect(replaceOutfitKeepHair(cur, [{ id: 2 }, { id: 3 }], isHair)).toEqual([
+      { id: 100, vars: { c: 'red' } },
+      { id: 2 },
+      { id: 3 },
+    ])
+  })
+  it('a new list with a hair replaces it (stored first)', () => {
+    expect(
+      replaceOutfitKeepHair(cur, [{ id: 2 }, { id: 101 }], isHair),
+    ).toEqual([{ id: 101 }, { id: 2 }])
+  })
+  it('no hair anywhere → the new list', () => {
+    expect(replaceOutfitKeepHair([{ id: 1 }], [{ id: 2 }], isHair)).toEqual([
+      { id: 2 },
+    ])
+    expect(replaceOutfitKeepHair([], [], isHair)).toEqual([])
+  })
+  it('empty new list keeps only the hair', () => {
+    expect(replaceOutfitKeepHair(cur, [], isHair)).toEqual([
+      { id: 100, vars: { c: 'red' } },
+    ])
+  })
+})
+
+describe('withHair', () => {
+  it('sets, replaces and removes the hair, keeping the outfit order', () => {
+    expect(withHair([{ id: 1 }, { id: 2 }], { id: 100 }, isHair)).toEqual([
+      { id: 100 },
+      { id: 1 },
+      { id: 2 },
+    ])
+    expect(withHair([{ id: 100 }, { id: 1 }], { id: 101 }, isHair)).toEqual([
+      { id: 101 },
+      { id: 1 },
+    ])
+    expect(withHair([{ id: 100 }, { id: 1 }], null, isHair)).toEqual([
+      { id: 1 },
+    ])
+  })
+})
+
+describe('resolveSlotHair', () => {
+  const base = {
+    linked: true,
+    sceneHair: null,
+    sceneOutfit: null,
+    slotOutfit: [],
+    characterDefault: { id: 100 },
+    isHair,
+  }
+  it('on / no presence → resolveHair', () => {
+    expect(resolveSlotHair(base)).toEqual({
+      entry: { id: 100 },
+      source: 'character',
+    })
+    expect(resolveSlotHair({ ...base, presence: 'on' })?.source).toBe(
+      'character',
+    )
+  })
+  it('off / replace → null', () => {
+    expect(resolveSlotHair({ ...base, presence: 'off' })).toBeNull()
+    expect(resolveSlotHair({ ...base, presence: 'replace' })).toBeNull()
+  })
+  it('no parts (unlinked, empty outfit) → null', () => {
+    expect(resolveSlotHair({ ...base, linked: false })).toBeNull()
+    expect(
+      resolveSlotHair({ ...base, linked: false, slotOutfit: [{ id: 101 }] }),
+    ).toEqual({ entry: { id: 101 }, source: 'slot-outfit' })
+  })
+})
+
+describe('charTextIsEmpty', () => {
+  it('empty or only the @{hair} token is empty', () => {
+    expect(charTextIsEmpty('')).toBe(true)
+    expect(charTextIsEmpty('@{hair}')).toBe(true)
+    expect(charTextIsEmpty(' , @{hair}, ')).toBe(true)
+    expect(charTextIsEmpty('girl, @{hair}')).toBe(false)
+    expect(charTextIsEmpty('girl')).toBe(false)
   })
 })

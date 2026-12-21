@@ -1432,6 +1432,10 @@ const ko: DeepStringify<typeof en> = {
     deleteUsed:
       '{{projects}}개 프로젝트의 캐릭터 {{slots}}개에서 사용 중입니다. 연결이 해제됩니다.',
     deleteUnused: '어디에서도 사용되지 않습니다.',
+    deleteHairDefault:
+      '라이브러리 캐릭터 {{count}}개의 기본 헤어입니다. 기본 헤어가 비워집니다.',
+    deleteHairScenes:
+      '씬 {{count}}개에서 헤어로 고른 항목입니다. 그 씬들은 다시 기본을 따릅니다.',
     deleteAxisDesc:
       '이 축을 참조하던 조각과 조건은 더 이상 이 축으로 걸러지지 않습니다.',
     deletePresetDesc:

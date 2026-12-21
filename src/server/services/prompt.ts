@@ -64,7 +64,12 @@ import {
   wildcardMarker,
 } from '@/lib/wildcard'
 import { effectivePresence } from '@/lib/scene-characters'
-import { parseSceneHair, resolveHair, splitHair } from '@/lib/hair'
+import {
+  charTextIsEmpty,
+  parseSceneHair,
+  resolveHair,
+  splitHair,
+} from '@/lib/hair'
 import { parseLoraOff, parseLoras, sanitizeLoras } from '@/lib/loras'
 
 const log = createLogger('prompt')
@@ -444,7 +449,7 @@ export function partsRecord(
     hiddenItems: parts.hidden,
     partialItems: parts.partial,
     emptyItemIds: parts.emptyItemIds,
-    ...(libChar && !parts.char && { charEmpty: true }),
+    ...(libChar && charTextIsEmpty(parts.char) && { charEmpty: true }),
     outfitEntries: outfitEntries.filter((e) =>
       library.items.some((i) => i.id === e.id),
     ),

@@ -2,8 +2,8 @@
  * The hair a character ends up with, for the agent's reads and screen
  * reports: `{name, source}` (source = scene | scene-outfit | slot-outfit |
  * character; `none` = the scene says "no hair", name null). Same priority as
- * generation (`resolveHair`); a slot without parts (no library link, empty
- * outfit) has no hair.
+ * generation (`resolveSlotHair`); a slot without parts (no library link,
+ * empty outfit) or an Off / Replace character in the scene has no hair.
  */
 import { inArray } from 'drizzle-orm'
 import { db } from '../../db'
@@ -11,7 +11,7 @@ import { outfitItems } from '../../db/schema'
 import type { LibraryData } from '../parts'
 import type { OutfitEntry } from '@/lib/character-parts'
 import type { HairSource, SceneHair } from '@/lib/hair'
-import { resolveHair } from '@/lib/hair'
+import { resolveSlotHair } from '@/lib/hair'
 
 export interface HairInfo {
   name: string | null
@@ -41,22 +41,25 @@ export function slotHair(
     slotOutfit: Array<OutfitEntry>
     sceneOutfit?: Array<OutfitEntry> | null
     sceneHair?: SceneHair
+    /** Effective presence in the scene; off / replace → no hair */
+    presence?: 'on' | 'off' | 'replace'
   },
 ): HairInfo | null {
   const libChar =
     slot.libraryCharacterId != null
       ? lib.characters.find((c) => c.id === slot.libraryCharacterId)
       : undefined
-  if (!libChar && slot.slotOutfit.length === 0) return null
   const items = new Map(lib.items.map((i) => [i.id, i]))
-  const r = resolveHair({
+  const r = resolveSlotHair({
+    presence: slot.presence,
+    linked: !!libChar,
     sceneHair: slot.sceneHair ?? null,
     sceneOutfit: slot.sceneOutfit ?? null,
     slotOutfit: slot.slotOutfit,
     characterDefault: libChar?.defaultHair ?? null,
     isHair: (id) => items.get(id)?.kind === 'hair',
   })
-  return info(r.entry, r.source, (id) => items.get(id)?.name)
+  return r ? info(r.entry, r.source, (id) => items.get(id)?.name) : null
 }
 
 /** Hair of composed character prompts (`hairEntry` / `hairSource`), by index. */

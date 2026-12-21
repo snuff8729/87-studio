@@ -44,6 +44,7 @@ import {
 } from '@/lib/styles'
 import { parseStyleParams } from '@/lib/style-bundles'
 import { parseHairEntry, parseSceneHair } from '@/lib/hair'
+import { effectivePresence } from '@/lib/scene-characters'
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -428,7 +429,7 @@ const getScene: AgentTool = {
   name: 'get_scene',
   grade: 'read',
   description:
-    "Read one project scene (id from get_project / the current screen): placeholder values for the general prompt, global axis values (View, Framing…) by name, scene LoRAs, the scene's style choice, image count, and per-character overrides (presence Default/On/Off/Replace, position, placeholder values, axis values, outfit, hair = follow | none | a hair item) and resolvedHair = the hair generation uses {name, source: scene | scene-outfit | slot-outfit | character | none} (null = no hair).",
+    "Read one project scene (id from get_project / the current screen): placeholder values for the general prompt, global axis values (View, Framing…) by name, scene LoRAs, the scene's style choice, image count, and per-character overrides (presence Default/On/Off/Replace, position, placeholder values, axis values, outfit, hair = follow | none | a hair item) and resolvedHair = the hair generation uses {name, source: scene | scene-outfit | slot-outfit | character | none} (null = no hair, also for Off / Replace characters).",
   parameters: schema(
     { sceneId: { type: 'integer', description: 'Project scene id' } },
     ['sceneId'],
@@ -510,6 +511,7 @@ const getScene: AgentTool = {
                   ? parseOutfitEntries(o.outfitItemIds)
                   : null,
               sceneHair: parseSceneHair(o?.hair ?? null),
+              presence: effectivePresence(c.appearance, o?.presence ?? null),
             }) ?? null,
         }
       }),

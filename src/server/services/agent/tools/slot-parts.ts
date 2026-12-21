@@ -11,10 +11,12 @@ import { characterSceneOverrides } from '../../../db/schema'
 import * as characterWrites from '../../writes/characters'
 import { characterRow, overrideId } from '../undo/project-adapters'
 import {
+  CHARACTER_HAIR_SCHEMA,
+  CHARACTER_OUTFIT_SCHEMA,
   LORAS_SCHEMA,
-  OUTFIT_SCHEMA,
   axesArg,
   hairText,
+  isHairItem,
   libraryCharacterArg,
   libraryIn,
   localAxesOf,
@@ -22,6 +24,7 @@ import {
   lorasText,
   outfitArg,
   outfitText,
+  outfitWithHairArg,
   ownedAxes,
 } from './parts-common'
 import {
@@ -40,7 +43,7 @@ import type { ChangeRecordInput } from './write-types'
 import { axisLabel } from '@/lib/agent/parts-args'
 import { parseAxisValues, parseOutfitEntries } from '@/lib/character-parts'
 import { loraDisplayName, parseLoras } from '@/lib/loras'
-import { parseSceneHair } from '@/lib/hair'
+import { parseSceneHair, splitHair } from '@/lib/hair'
 
 export const AXES_SCHEMA = {
   type: 'object',
@@ -118,7 +121,8 @@ export const SLOT_PARTS_SCHEMA = {
     description:
       'Link a parts-library character (id or name; null unlinks). Its fragments fill @{char} (or go before the prompt).',
   },
-  outfit: OUTFIT_SCHEMA,
+  outfit: CHARACTER_OUTFIT_SCHEMA,
+  hair: CHARACTER_HAIR_SCHEMA,
   axes: AXES_SCHEMA,
   loras: LORAS_SCHEMA,
 }
@@ -142,15 +146,24 @@ export async function slotPartsNext(
   }
   let outfit = parseOutfitEntries(c?.outfitItemIds ?? '[]')
   if (o.outfit !== undefined) {
-    outfit = outfitArg(o.outfit, lib, outfit)
+    outfit = outfitArg(o.outfit, lib, outfit, 'outfit', {
+      keepHairFrom: outfit,
+    })
+    next.outfit = toJson(outfit)
+  }
+  if (o.hair !== undefined) {
+    outfit = outfitWithHairArg(o.hair, lib, outfit)
     next.outfit = toJson(outfit)
   }
   if (o.axes !== undefined) {
-    // + local axes of the linked character's default hair
+    // + local axes of the hair that applies (outfit hair, else the linked
+    // character's default hair)
+    const isHair = (id: number) => isHairItem(lib, id)
     const libHair = lib.characters.find((x) => x.id === linked)?.defaultHair
+    const hair = splitHair(outfit, isHair).hair ?? libHair ?? null
     const local = localAxesOf(lib, linked, [
-      ...(libHair ? [libHair] : []),
-      ...outfit,
+      ...(hair ? [hair] : []),
+      ...splitHair(outfit, isHair).outfit,
     ])
     if (local.length === 0)
       throw new ToolError(
@@ -201,8 +214,8 @@ export async function writeSlotParts(id: number, after: Record<string, Json>) {
 }
 
 /**
- * Override outfits the shared write clears when a slot ends up unlinked with
- * an empty outfit — recorded so undo puts them back.
+ * Override outfits / scene hair the shared write clears when a slot ends up
+ * unlinked with an empty outfit — recorded so undo puts them back.
  */
 export function clearedOverrideOutfits(
   l: Locale,
@@ -223,18 +236,31 @@ export function clearedOverrideOutfits(
     .from(characterSceneOverrides)
     .where(eq(characterSceneOverrides.characterId, c.id))
     .all()
-    .filter((o) => o.outfitItemIds !== null)
-    .map((o) => ({
-      targetType: 'override' as const,
-      targetId: overrideId(o.projectSceneId, c.id),
-      targetLabel: changeLabel(
-        `${kindLabel(l, 'character', c.name)} · #${o.projectSceneId}`,
-        [fieldLabel(l, 'outfit')],
-      ),
-      op: 'update' as const,
-      before: { outfit: toJson(parseOutfitEntries(o.outfitItemIds)) },
-      after: { outfit: null },
-      undoable: true,
-    }))
+    .filter((o) => o.outfitItemIds !== null || parseSceneHair(o.hair) !== null)
+    .map((o) => {
+      const before: Record<string, Json> = {}
+      const after: Record<string, Json> = {}
+      if (o.outfitItemIds !== null) {
+        before.outfit = toJson(parseOutfitEntries(o.outfitItemIds))
+        after.outfit = null
+      }
+      const hair = parseSceneHair(o.hair)
+      if (hair !== null) {
+        before.hair = toJson(hair)
+        after.hair = null
+      }
+      return {
+        targetType: 'override' as const,
+        targetId: overrideId(o.projectSceneId, c.id),
+        targetLabel: changeLabel(
+          `${kindLabel(l, 'character', c.name)} · #${o.projectSceneId}`,
+          Object.keys(after).map((k) => fieldLabel(l, k)),
+        ),
+        op: 'update' as const,
+        before,
+        after,
+        undoable: true,
+      }
+    })
 }
 

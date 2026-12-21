@@ -8,7 +8,7 @@ import { VarInput } from './var-input'
 import type { OutfitItemInfo } from './hair-picker'
 import type { OutfitEntry } from '@/lib/character-parts'
 import { withEntryVar } from '@/lib/character-parts'
-import { splitHair } from '@/lib/hair'
+import { replaceOutfitKeepHair, splitHair } from '@/lib/hair'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
@@ -403,13 +403,18 @@ export function OutfitItemsEditor({
                       <DropdownMenuItem
                         key={p.id}
                         onClick={() => {
+                          // A hair-less preset keeps the current hair.
                           onChange(
-                            p.entries
-                              .filter((e) => byId.has(e.id))
-                              .map((e) => ({
-                                ...e,
-                                ...(e.vars ? { vars: { ...e.vars } } : {}),
-                              })),
+                            replaceOutfitKeepHair(
+                              entries,
+                              p.entries
+                                .filter((e) => byId.has(e.id))
+                                .map((e) => ({
+                                  ...e,
+                                  ...(e.vars ? { vars: { ...e.vars } } : {}),
+                                })),
+                              isHair,
+                            ),
                           )
                           toast.success(
                             t('parts.presetLoaded', { name: p.name }),

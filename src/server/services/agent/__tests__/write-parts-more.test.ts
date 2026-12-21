@@ -1386,4 +1386,259 @@ describe('hair', () => {
     expect(results(await h.undoAll(setDefault.rows))).toEqual(['undone'])
     expect(libChar(lib.ch.id).defaultHair).toBeNull()
   })
+
+  const ids = (raw: string | null) =>
+    (JSON.parse(raw ?? '[]') as Array<{ id: number }>).map((e) => e.id)
+
+  it('outfit lists keep the hair unless they name one; "hair" sets / removes it', async () => {
+    const p = project()
+    const lib = await library()
+    const bob = await hairItem()
+    const tails = await hairItem(uniq('Twintails'))
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      outfit: [bob.id, lib.item.id],
+    })
+    // "change the outfit to a skirt" keeps the hair
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      outfit: [lib.skirt.id],
+    })
+    expect(ids(slot(p.characterId).outfitItemIds)).toEqual([
+      bob.id,
+      lib.skirt.id,
+    ])
+    // a list naming a hair replaces it
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      outfit: [tails.name, lib.skirt.id],
+    })
+    expect(ids(slot(p.characterId).outfitItemIds)).toEqual([
+      tails.id,
+      lib.skirt.id,
+    ])
+    // hair arg: set (after outfit), refuse an outfit item, remove
+    const set = await h.apply('update_character', {
+      characterId: p.characterId,
+      outfit: [lib.item.id],
+      hair: { item: bob.name },
+    })
+    expect(ids(slot(p.characterId).outfitItemIds)).toEqual([
+      bob.id,
+      lib.item.id,
+    ])
+    await expect(
+      h.apply('update_character', {
+        characterId: p.characterId,
+        hair: lib.item.id,
+      }),
+    ).rejects.toThrow(/not a hair item/)
+    const clear = await h.apply('update_character', {
+      characterId: p.characterId,
+      hair: null,
+    })
+    expect(ids(slot(p.characterId).outfitItemIds)).toEqual([lib.item.id])
+    expect(results(await h.undoAll([...set.rows, ...clear.rows]))).toEqual([
+      'undone',
+      'undone',
+    ])
+    expect(ids(slot(p.characterId).outfitItemIds)).toEqual([
+      tails.id,
+      lib.skirt.id,
+    ])
+    // create_character takes hair too
+    const made = await h.apply('create_character', {
+      projectId: p.projectId,
+      name: uniq('Mina'),
+      outfit: [lib.skirt.id],
+      hair: bob.id,
+    })
+    expect(
+      ids(slot(made.llm.characterId as number).outfitItemIds),
+    ).toEqual([bob.id, lib.skirt.id])
+    // scene outfit: a hair-less list keeps a hair already in that scene outfit
+    await h.apply('set_character_scene_parts', {
+      sceneIds: [p.s1],
+      characterId: p.characterId,
+      outfit: [bob.id, lib.item.id],
+    })
+    await h.apply('set_character_scene_parts', {
+      sceneIds: [p.s1],
+      characterId: p.characterId,
+      outfit: [lib.skirt.id],
+    })
+    expect(ids(override(p.s1, p.characterId)!.outfitItemIds)).toEqual([
+      bob.id,
+      lib.skirt.id,
+    ])
+    // ...but a scene outfit does not copy the slot's hair
+    await h.apply('set_character_scene_parts', {
+      sceneIds: [p.s2],
+      characterId: p.characterId,
+      outfit: [lib.item.id],
+    })
+    expect(ids(override(p.s2, p.characterId)!.outfitItemIds)).toEqual([
+      lib.item.id,
+    ])
+  })
+
+  it('Quick: outfit keeps the hair; hair sets / removes it', async () => {
+    const lib = await library()
+    const bob = await hairItem()
+    const tab = h.fakeTab({
+      characters: [
+        {
+          id: 'c0',
+          name: 'Rina',
+          prompt: '',
+          negative: '',
+          outfit: [{ id: bob.id }, { id: lib.item.id }],
+        },
+      ],
+    })
+    await h.apply('quick_update_character', {
+      index: 0,
+      outfit: [lib.skirt.name],
+    })
+    expect(tab.quick.characters[0].outfit).toEqual([
+      { id: bob.id },
+      { id: lib.skirt.id },
+    ])
+    await h.apply('quick_update_character', { index: 0, hair: null })
+    expect(tab.quick.characters[0].outfit).toEqual([{ id: lib.skirt.id }])
+    await h.apply('quick_add_character', {
+      name: 'Mina',
+      outfit: [lib.skirt.id],
+      hair: bob.name,
+    })
+    expect(tab.quick.characters[1].outfit).toEqual([
+      { id: bob.id },
+      { id: lib.skirt.id },
+    ])
+  })
+
+  it('local axes of the default hair only when the outfit has no hair', async () => {
+    const p = project()
+    const lib = await library()
+    const bob = await hairItem()
+    const tails = await hairItem(uniq('Twintails'))
+    await libraryWrites.createAxis({
+      name: 'Tie',
+      ownerItemId: bob.id,
+      values: ['Loose', 'Tight'],
+    })
+    await libraryWrites.updateLibraryCharacter({
+      id: lib.ch.id,
+      defaultHair: { id: bob.id },
+    })
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      libraryCharacter: lib.ch.id,
+    })
+    // default hair applies → its axis is offered
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      axes: { Tie: 'Tight' },
+    })
+    // the outfit's own hair replaces the default hair → its axis is not
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      outfit: [tails.id],
+    })
+    await expect(
+      h.apply('update_character', {
+        characterId: p.characterId,
+        axes: { Tie: 'Loose' },
+      }),
+    ).rejects.toThrow()
+  })
+
+  it('Off / Replace characters report no hair', async () => {
+    const p = project()
+    const lib = await library()
+    const bob = await hairItem()
+    await libraryWrites.updateLibraryCharacter({
+      id: lib.ch.id,
+      defaultHair: { id: bob.id },
+    })
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      libraryCharacter: lib.ch.id,
+    })
+    const ctx = h.ctxFor()
+    const sceneRead = async () =>
+      JSON.parse(
+        (await readTool('get_scene').run({ sceneId: p.s1 }, ctx)).llmText,
+      ).characters[0] as { resolvedHair: unknown }
+    const screen = () =>
+      enrichScreen({
+        route: '/workspace',
+        title: '',
+        projectId: p.projectId,
+        sceneId: p.s1,
+      }).hair
+    expect((await sceneRead()).resolvedHair).toEqual({
+      name: bob.name,
+      source: 'character',
+    })
+    for (const presence of ['off', 'replace'] as const) {
+      await h.apply('set_character_presence', {
+        sceneIds: [p.s1],
+        characterId: p.characterId,
+        presence,
+      })
+      expect((await sceneRead()).resolvedHair).toBeNull()
+      expect(screen() ?? []).toEqual([])
+    }
+  })
+
+  it('unlinking with an empty outfit clears scene hair too (undo restores it)', async () => {
+    const p = project()
+    const lib = await library()
+    const bob = await hairItem()
+    await h.apply('update_character', {
+      characterId: p.characterId,
+      libraryCharacter: lib.ch.id,
+    })
+    await h.apply('set_character_scene_parts', {
+      sceneIds: [p.s1],
+      characterId: p.characterId,
+      hair: bob.id,
+    })
+    const un = await h.apply('update_character', {
+      characterId: p.characterId,
+      libraryCharacter: null,
+    })
+    expect(override(p.s1, p.characterId)!.hair).toBeNull()
+    expect(results(await h.undoAll(un.rows))).toEqual(
+      un.rows.map(() => 'undone'),
+    )
+    expect(slot(p.characterId).libraryCharacterId).toBe(lib.ch.id)
+    expect(JSON.parse(override(p.s1, p.characterId)!.hair!)).toEqual({
+      id: bob.id,
+    })
+  })
+
+  it('scene parts save with a deleted hair stores follow instead of failing', async () => {
+    const p = project()
+    const bob = await hairItem()
+    const sceneWrites = await import('../../writes/project-scenes')
+    await sceneWrites.updateCharacterOverrideParts({
+      sceneId: p.s1,
+      characterId: p.characterId,
+      hair: { id: bob.id },
+    })
+    await libraryWrites.deleteOutfitItem(bob.id)
+    // the editor re-sends its (now stale) hair with the next change
+    await sceneWrites.updateCharacterOverrideParts({
+      sceneId: p.s1,
+      characterId: p.characterId,
+      axisValues: { 1: 2 },
+      hair: { id: bob.id },
+    })
+    expect(override(p.s1, p.characterId)!.hair).toBeNull()
+    expect(JSON.parse(override(p.s1, p.characterId)!.axisValues!)).toEqual({
+      1: 2,
+    })
+  })
 })

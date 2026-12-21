@@ -31,6 +31,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { parseAxisValues, parseOutfitEntries } from '@/lib/character-parts'
+import { splitHair } from '@/lib/hair'
 import { useTranslation } from '@/lib/i18n'
 import { updateCharacter } from '@/server/functions/characters'
 import {
@@ -133,8 +134,13 @@ export function CharacterPartsView({
 
   const localAxes = useMemo(() => {
     if (!library) return []
-    const itemIds = new Set(state.outfitItemIds.map((e) => e.id))
-    if (defaultHairItem) itemIds.add(defaultHairItem.id)
+    const isHair = (id: number) =>
+      library.items.some((i) => i.id === id && i.kind === 'hair')
+    // The hair that applies: the outfit's own hair, else the default hair
+    const { hair, outfit } = splitHair(state.outfitItemIds, isHair)
+    const itemIds = new Set(outfit.map((e) => e.id))
+    const hairId = hair?.id ?? defaultHairItem?.id
+    if (hairId !== undefined) itemIds.add(hairId)
     return library.axes.filter(
       (a) =>
         (a.ownerCharacterId !== null &&

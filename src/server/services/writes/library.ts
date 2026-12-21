@@ -91,6 +91,15 @@ export function validHairEntry(
   return clean
 }
 
+/** Clean hair entry, or null when the id is not (or no longer) a hair item. */
+export function sceneHairEntryOrNull(
+  entry: OutfitEntry,
+  tx: Reader = db,
+): OutfitEntry | null {
+  const clean = parseHairEntry(entry)
+  return clean && hairItemIds(tx).has(clean.id) ? clean : null
+}
+
 /** Id of the seeded "Hair" body area (none → null). */
 function hairAreaId(): number | null {
   return (

@@ -23,6 +23,7 @@ import {
   mergeOutfitEntries,
 } from '@/lib/agent/parts-args'
 import { loraDisplayName, roundStrength, sanitizeLoras } from '@/lib/loras'
+import { replaceOutfitKeepHair, splitHair, withHair } from '@/lib/hair'
 
 // ─── library scope ──────────────────────────────────────────────────────────
 
@@ -132,12 +133,17 @@ export const OUTFIT_SCHEMA = {
   },
 }
 
-/** Outfit arg → entries merged with `current` (vars kept unless changed). */
+/**
+ * Outfit arg → entries merged with `current` (vars kept unless changed).
+ * `keepHairFrom`: a character outfit — the hair of that list is kept when the
+ * new list names no hair item.
+ */
 export function outfitArg(
   raw: unknown,
   lib: LibraryData,
   current: ReadonlyArray<OutfitEntry>,
   key = 'outfit',
+  opts?: { keepHairFrom?: ReadonlyArray<OutfitEntry> },
 ): Array<OutfitEntry> {
   if (!Array.isArray(raw))
     throw new ToolError(`"${key}" must be an array of outfit items`)
@@ -171,6 +177,12 @@ export function outfitArg(
     (id) => lib.items.find((x) => x.id === id)?.name ?? `#${id}`,
   )
   if (!r.ok) throw new ToolError(r.error)
+  // Replacing a character's outfit never silently drops its hair: a list
+  // without a hair item keeps the hair of `keepHairFrom`.
+  if (opts?.keepHairFrom)
+    return replaceOutfitKeepHair([...opts.keepHairFrom], r.entries, (id) =>
+      isHairItem(lib, id),
+    )
   return r.entries
 }
 
@@ -225,6 +237,35 @@ export function hairEntryArg(
     key,
   )
   return entry
+}
+
+/** Outfit list of a character (slot default / Quick): keeps the hair. */
+export const CHARACTER_OUTFIT_SCHEMA = {
+  ...OUTFIT_SCHEMA,
+  description: `${OUTFIT_SCHEMA.description} A list WITHOUT a hair item keeps the character's current hair (changing clothes never drops it); use "hair" to change or remove it.`,
+}
+
+/** `hair` arg of a character outfit: a hair item entry or null (no hair). */
+export const CHARACTER_HAIR_SCHEMA = {
+  anyOf: [{ type: 'null' }, HAIR_ENTRY_SCHEMA],
+  description:
+    'The hair in this character\'s outfit list: a hair item name / id or {"item", "vars"}; null removes it (then a linked library character\'s default hair applies). Applied after "outfit".',
+}
+
+/**
+ * Apply a `hair` arg (entry | null) to an outfit list: replaces / removes its
+ * hair (variable values kept when the same hair item stays).
+ */
+export function outfitWithHairArg(
+  raw: unknown,
+  lib: LibraryData,
+  outfit: Array<OutfitEntry>,
+  key = 'hair',
+): Array<OutfitEntry> {
+  const isHair = (id: number) => isHairItem(lib, id)
+  if (raw === null) return withHair(outfit, null, isHair)
+  const current = splitHair(outfit, isHair).hair
+  return withHair(outfit, hairEntryArg(raw, lib, current, key), isHair)
 }
 
 /** `Bob {color=red}` · `(no hair)` · `–` */

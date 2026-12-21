@@ -4,6 +4,7 @@
  * docs/superpowers/specs/2026-12-21-hair-parts-design.md §4
  */
 import {
+  HAIR_TOKEN,
   outfitEntriesMatch,
   parseOutfitEntries,
   resolveVarValues,
@@ -128,5 +129,67 @@ export function hairIsEmpty(
     hairId != null &&
     emptyItemIds.includes(hairId) &&
     !hiddenItemIds.includes(hairId)
+  )
+}
+
+/**
+ * Replace an outfit list (preset load, agent outfit write) without silently
+ * dropping the hair: if `incoming` names a hair item it replaces the current
+ * hair, otherwise the current hair is kept first. Result is in storage form.
+ */
+export function replaceOutfitKeepHair(
+  current: Array<OutfitEntry>,
+  incoming: Array<OutfitEntry>,
+  isHair: (id: number) => boolean,
+): Array<OutfitEntry> {
+  const next = splitHair(incoming, isHair)
+  const hair = next.hair ?? splitHair(current, isHair).hair
+  return hair ? [hair, ...next.outfit] : next.outfit
+}
+
+/**
+ * Set or clear the hair of an outfit list (`hair` = null → no hair in the
+ * list); the outfit items are kept in order.
+ */
+export function withHair(
+  entries: Array<OutfitEntry>,
+  hair: OutfitEntry | null,
+  isHair: (id: number) => boolean,
+): Array<OutfitEntry> {
+  const { outfit } = splitHair(entries, isHair)
+  return hair ? [hair, ...outfit] : outfit
+}
+
+/**
+ * Hair of a project / Quick character slot as generation sees it: null when
+ * the character is not in the image or does not use parts — presence `off`
+ * (left out) or `replace` (replace prompt instead of parts), or a slot without
+ * parts (no library link, empty outfit). Otherwise `resolveHair`.
+ */
+export function resolveSlotHair(args: {
+  /** Effective presence in the scene (default 'on' = no scene / Quick). */
+  presence?: 'on' | 'off' | 'replace'
+  linked: boolean
+  sceneHair: SceneHair
+  sceneOutfit: Array<OutfitEntry> | null
+  slotOutfit: Array<OutfitEntry>
+  characterDefault: OutfitEntry | null
+  isHair: (id: number) => boolean
+}): { entry: OutfitEntry | null; source: HairSource | null } | null {
+  if (args.presence === 'off' || args.presence === 'replace') return null
+  if (!args.linked && args.slotOutfit.length === 0) return null
+  return resolveHair(args)
+}
+
+/**
+ * Composed character-fragment text has no character content: empty, or only
+ * the `@{hair}` placement token (with separators).
+ */
+export function charTextIsEmpty(char: string): boolean {
+  return (
+    char
+      .split(HAIR_TOKEN)
+      .join('')
+      .replace(/[\s,]+/g, '') === ''
   )
 }

@@ -10,7 +10,7 @@ import {
   projectScenes,
 } from '../../db/schema'
 import { deleteImageFiles } from '../image'
-import { normalizeOutfitForStorage, validHairEntry } from './library'
+import { normalizeOutfitForStorage, sceneHairEntryOrNull } from './library'
 import type { ScenePositionSpec } from '@/lib/character-positions'
 import type { OutfitEntry } from '@/lib/character-parts'
 import type { PresenceSetting } from '@/lib/scene-characters'
@@ -179,12 +179,14 @@ export async function updateCharacterOverrideParts(data: {
         : stringifyOutfitEntries(normalizeOutfitForStorage(data.outfitItemIds))
   }
   if (data.hair !== undefined) {
-    patch.hair =
-      data.hair === null
-        ? null
-        : JSON.stringify(
-            data.hair === 'none' ? 'none' : validHairEntry(data.hair),
-          )
+    // A hair item deleted meanwhile (or not a hair item) = follow; the editor
+    // re-sends its hair on every save, so this must not block the save.
+    // (Agent tools validate the hair before calling this.)
+    const entry =
+      data.hair === null || data.hair === 'none'
+        ? data.hair
+        : sceneHairEntryOrNull(data.hair)
+    patch.hair = entry === null ? null : JSON.stringify(entry)
   }
   db.insert(characterSceneOverrides)
     .values({

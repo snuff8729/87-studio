@@ -9,13 +9,16 @@
 import { loadLibraryData } from '../../parts'
 import { requestClientAction } from '../client-channel'
 import {
+  CHARACTER_HAIR_SCHEMA,
+  CHARACTER_OUTFIT_SCHEMA,
   LORAS_SCHEMA,
-  OUTFIT_SCHEMA,
   axesArg,
+  isHairItem,
   localAxesOf,
   lorasArg,
   lorasText,
   outfitArg,
+  outfitWithHairArg,
 } from './parts-common'
 import { AXES_SCHEMA, partsDiff } from './slot-parts'
 import {
@@ -53,6 +56,7 @@ import type { JsonValue } from '@/lib/agent/types'
 import type { LoraEntry } from '@/lib/loras'
 import { parseOutfitEntries } from '@/lib/character-parts'
 import { parseLoras } from '@/lib/loras'
+import { splitHair } from '@/lib/hair'
 import { PARAMETER_KEYS, quickFieldsOf } from '@/lib/agent/client-actions'
 import { parsePositionSpec } from '@/lib/character-positions'
 
@@ -156,11 +160,26 @@ async function quickPartsArgs(o: Obj, cur: QChar | null) {
   }
   let outfit = parseOutfitEntries(JSON.stringify(cur?.outfit ?? []))
   if (o.outfit !== undefined) {
-    outfit = outfitArg(o.outfit, lib, outfit)
+    outfit = outfitArg(o.outfit, lib, outfit, 'outfit', {
+      keepHairFrom: outfit,
+    })
+    patch.outfit = outfit
+  }
+  if (o.hair !== undefined) {
+    outfit = outfitWithHairArg(o.hair, lib, outfit)
     patch.outfit = outfit
   }
   if (o.axes !== undefined) {
-    const local = localAxesOf(lib, linked, outfit)
+    // + local axes of the hair that applies (outfit hair, else the linked
+    // character's default hair)
+    const isHair = (id: number) => isHairItem(lib, id)
+    const libHair = lib.characters.find((x) => x.id === linked)?.defaultHair
+    const split = splitHair(outfit, isHair)
+    const hair = split.hair ?? libHair ?? null
+    const local = localAxesOf(lib, linked, [
+      ...(hair ? [hair] : []),
+      ...split.outfit,
+    ])
     if (local.length === 0)
       throw new ToolError(
         'This character has no local axes (they come from its linked library character and outfit items). Global axes like View are set with quick_update globalAxes.',
@@ -399,7 +418,7 @@ const POSITION_SCHEMA_Q = POSITION_SCHEMA
 const quickAddCharacter = defineWriteTool({
   name: 'quick_add_character',
   description:
-    "Add a character to Quick Generate in the user's open app tab. libraryCharacter (name or id) links a character-parts library character (its fragments are added to the prompt); outfit, axes (local axes of the linked character / outfit items) and loras as in quick_update_character; position.",
+    "Add a character to Quick Generate in the user's open app tab. libraryCharacter (name or id) links a character-parts library character (its fragments are added to the prompt); outfit, hair, axes (local axes of the linked character / outfit items) and loras as in quick_update_character; position.",
   parameters: schema(
     {
       name: S.str('Character name'),
@@ -407,7 +426,8 @@ const quickAddCharacter = defineWriteTool({
       negative: S.str('Character negative'),
       position: POSITION_SCHEMA_Q,
       libraryCharacter: S.idOrName('Library character name or id'),
-      outfit: OUTFIT_SCHEMA,
+      outfit: CHARACTER_OUTFIT_SCHEMA,
+      hair: CHARACTER_HAIR_SCHEMA,
       axes: AXES_SCHEMA,
       loras: LORAS_SCHEMA,
     },
@@ -457,7 +477,7 @@ const quickAddCharacter = defineWriteTool({
 const quickUpdateCharacter = defineWriteTool({
   name: 'quick_update_character',
   description:
-    "Change a Quick Generate character (find it by 0-based index or name) in the user's open app tab: name, prompt, negative (REPLACE the text), position, libraryCharacter (name/id, null = unlink), outfit (REPLACES the list, inner → outer; variable values of items already in it are kept unless \"vars\" changes them), axes (local axes of the linked character / outfit items: {axis: value}, null = default), loras (REPLACES the list).",
+    "Change a Quick Generate character (find it by 0-based index or name) in the user's open app tab: name, prompt, negative (REPLACE the text), position, libraryCharacter (name/id, null = unlink), outfit (REPLACES the list, inner → outer; variable values of items already in it are kept unless \"vars\" changes them; a list without a hair item keeps the current hair), hair (a hair item, or null to remove it), axes (local axes of the linked character / outfit items: {axis: value}, null = default), loras (REPLACES the list).",
   parameters: schema({
     index: S.int('0-based character index'),
     name: S.str('Character name (to find it)'),
@@ -469,7 +489,8 @@ const quickUpdateCharacter = defineWriteTool({
       type: ['integer', 'string', 'null'],
       description: 'Library character name/id; null = unlink',
     },
-    outfit: OUTFIT_SCHEMA,
+    outfit: CHARACTER_OUTFIT_SCHEMA,
+    hair: CHARACTER_HAIR_SCHEMA,
     axes: AXES_SCHEMA,
     loras: LORAS_SCHEMA,
   }),

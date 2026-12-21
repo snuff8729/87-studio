@@ -1431,6 +1431,10 @@ const en = {
     deleteUsed:
       'Used by {{slots}} characters in {{projects}} projects. They will lose this link.',
     deleteUnused: 'This is not used anywhere.',
+    deleteHairDefault:
+      'Default hair of {{count}} library characters. Their default hair will be cleared.',
+    deleteHairScenes:
+      'Picked as the hair in {{count}} scenes. Those scenes will follow the default again.',
     deleteAxisDesc:
       'Fragments and conditions that refer to this axis will no longer be filtered by it.',
     deletePresetDesc:
