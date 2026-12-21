@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  hairIsEmpty,
   normalizeHairEntries,
   parseSceneHair,
   presetMatchesOutfit,
@@ -176,5 +177,14 @@ describe('presetMatchesOutfit', () => {
     expect(
       presetMatchesOutfit([{ id: 100 }], [], { id: 100 }, isHair, vars),
     ).toBe(false)
+  })
+})
+
+describe('hairIsEmpty', () => {
+  it('flags an empty, uncovered hair only', () => {
+    expect(hairIsEmpty(5, [], [5])).toBe(true)
+    expect(hairIsEmpty(5, [5], [5])).toBe(false)
+    expect(hairIsEmpty(5, [], [])).toBe(false)
+    expect(hairIsEmpty(undefined, [], [5])).toBe(false)
   })
 })

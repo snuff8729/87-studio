@@ -67,7 +67,11 @@ export const getLibraryNames = createServerFn({ method: 'GET' })
         : [],
       items: itemIds.length
         ? db
-            .select({ id: outfitItems.id, name: outfitItems.name })
+            .select({
+              id: outfitItems.id,
+              name: outfitItems.name,
+              kind: outfitItems.kind,
+            })
             .from(outfitItems)
             .where(inArray(outfitItems.id, itemIds))
             .all()
@@ -152,7 +156,12 @@ export const listLibraryImages = createServerFn({ method: 'GET' })
 
 export type ImageLibraryInfo = {
   characters: Array<{ id: number; name: string; projectId: number | null }>
-  items: Array<{ id: number; name: string; projectId: number | null }>
+  items: Array<{
+    id: number
+    name: string
+    projectId: number | null
+    kind: string
+  }>
   presets: Array<{ id: number; name: string }>
   axes: Array<{ axisName: string; valueName: string }>
   bundles: Array<{ id: number; name: string }>
@@ -165,6 +174,7 @@ export type ImageLibraryInfo = {
   hair: Array<{
     id: number
     name: string
+    projectId: number | null
     source: HairSource
     characterName: string
   }>
@@ -201,6 +211,7 @@ export const getImageLibraryInfo = createServerFn({ method: 'GET' })
             id: outfitItems.id,
             name: outfitItems.name,
             projectId: outfitItems.projectId,
+            kind: outfitItems.kind,
           })
           .from(outfitItems)
           .where(inArray(outfitItems.id, itemIds))
@@ -282,9 +293,13 @@ function imageHair(raw: string | null | undefined): ImageLibraryInfo['hair'] {
       : [],
   )
   if (picks.length === 0) return []
-  const names = new Map(
+  const rows = new Map(
     db
-      .select({ id: outfitItems.id, name: outfitItems.name })
+      .select({
+        id: outfitItems.id,
+        name: outfitItems.name,
+        projectId: outfitItems.projectId,
+      })
       .from(outfitItems)
       .where(
         inArray(
@@ -293,11 +308,11 @@ function imageHair(raw: string | null | undefined): ImageLibraryInfo['hair'] {
         ),
       )
       .all()
-      .map((r) => [r.id, r.name]),
+      .map((r) => [r.id, r]),
   )
   return picks.flatMap((p) => {
-    const name = names.get(p.id)
-    return name === undefined ? [] : [{ ...p, name }]
+    const r = rows.get(p.id)
+    return r ? [{ ...p, name: r.name, projectId: r.projectId }] : []
   })
 }
 

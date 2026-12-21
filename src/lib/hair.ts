@@ -114,3 +114,19 @@ export function presetMatchesOutfit(
   const b = resolveVarValues(defs, hair.vars)
   return (defs ?? []).every((d) => a[d.name] === b[d.name])
 }
+
+/**
+ * The resolved hair yields no prompt text here (and is not fully covered):
+ * the grey "Empty" badge / info line.
+ */
+export function hairIsEmpty(
+  hairId: number | undefined | null,
+  hiddenItemIds: Array<number>,
+  emptyItemIds: Array<number>,
+): boolean {
+  return (
+    hairId != null &&
+    emptyItemIds.includes(hairId) &&
+    !hiddenItemIds.includes(hairId)
+  )
+}

@@ -8,18 +8,18 @@ import {
 } from '@hugeicons/core-free-icons'
 import { ToggleGroup } from 'radix-ui'
 import { usePendingSave } from './pending-saves'
-import type {
-  AxisValues,
-  ItemVariable,
-  OutfitEntry,
-  PartsAxis,
-} from '@/lib/character-parts'
+import { SceneHairRow } from './scene-hair-row'
+import type { AxisValues, OutfitEntry, PartsAxis } from '@/lib/character-parts'
+import type { SceneHair } from '@/lib/hair'
+import type { OutfitItemInfo } from '@/components/parts/hair-picker'
 import {
   parseAxisValues,
   parseOutfitEntries,
   relevantAxes,
   summarizeEmptyItems,
 } from '@/lib/character-parts'
+import { hairIsEmpty, parseSceneHair, resolveHair, splitHair } from '@/lib/hair'
+import { isHairItem } from '@/components/parts/hair-picker'
 import { AxisSegmented } from '@/components/parts/axis-segmented'
 import {
   CoveredBadge,
@@ -52,11 +52,21 @@ export interface ScenePartsOverride {
   axisValues?: string | null
   /** Raw JSON string; null = slot default */
   outfitItemIds?: string | null
+  /** Raw JSON scene hair (entry / "none"); null = follow */
+  hair?: string | null
 }
 
 interface OverrideState {
   axisValues: AxisValues
   outfitItemIds: Array<OutfitEntry> | null
+  /** null = follow */
+  hair: SceneHair
+}
+
+const EMPTY_OVERRIDE: OverrideState = {
+  axisValues: {},
+  outfitItemIds: null,
+  hair: null,
 }
 
 const DEBOUNCE_MS = 800
@@ -75,6 +85,7 @@ function parseOverride(o: ScenePartsOverride | undefined): OverrideState {
   return {
     axisValues: parseAxisValues(o?.axisValues ?? '{}'),
     outfitItemIds: outfit,
+    hair: parseSceneHair(o?.hair ?? null),
   }
 }
 
@@ -139,7 +150,12 @@ export function ScenePartsSection({
   // Resync from server props when nothing local is pending
   const propsKey = JSON.stringify([
     sceneAxisValues ?? '{}',
-    overrides.map((o) => [o.characterId, o.axisValues, o.outfitItemIds]),
+    overrides.map((o) => [
+      o.characterId,
+      o.axisValues,
+      o.outfitItemIds,
+      o.hair,
+    ]),
   ])
   useEffect(() => {
     if (
@@ -181,6 +197,7 @@ export function ScenePartsSection({
             characterId,
             axisValues: state.axisValues,
             outfitItemIds: state.outfitItemIds,
+            hair: state.hair,
           },
         }),
       )
@@ -248,10 +265,7 @@ export function ScenePartsSection({
     characterId: number,
     fn: (cur: OverrideState) => OverrideState,
   ) {
-    const cur = ovRef.current[characterId] ?? {
-      axisValues: {},
-      outfitItemIds: null,
-    }
+    const cur = ovRef.current[characterId] ?? EMPTY_OVERRIDE
     const next = { ...ovRef.current, [characterId]: fn(cur) }
     ovRef.current = next
     dirtyCharsRef.current.add(characterId)
@@ -273,6 +287,7 @@ export function ScenePartsSection({
       i.fragments.map((f) => f.areaIds),
     ]),
     library.data?.presets.map((p) => [p.id, p.entries]),
+    library.data?.characters.map((c) => [c.id, c.defaultHair]),
     // Chars tab edits: library character / default outfit / axis defaults
     slots.map((s) => [
       s.id,
@@ -294,6 +309,7 @@ export function ScenePartsSection({
 
   const items = library.data?.items ?? []
   const presets = library.data?.presets ?? []
+  const nameOf = (id: number) => items.find((i) => i.id === id)?.name ?? ''
   const hiddenBySlot = new Map(
     (preview.data?.characterPrompts ?? []).map((c) => [
       c.characterId,
@@ -303,11 +319,14 @@ export function ScenePartsSection({
   // Empty-item info per character (also drives the chip badges)
   const emptyInfo = new Map(
     (preview.data?.characterPrompts ?? []).map((c) => {
+      const hiddenIds = (c.hiddenItems ?? []).map((h) => h.itemId)
       const s = summarizeEmptyItems(
         (c.outfitEntries ?? []).map((e) => e.id),
-        (c.hiddenItems ?? []).map((h) => h.itemId),
+        hiddenIds,
         c.emptyItemIds ?? [],
       )
+      const hairId = c.hairEntry?.id
+      const hairEmpty = hairIsEmpty(hairId, hiddenIds, c.emptyItemIds ?? [])
       const values = globalAxes
         .map((a) => valueName(a, c.axisValues?.[String(a.id)]))
         .filter(Boolean)
@@ -317,11 +336,17 @@ export function ScenePartsSection({
         {
           name: c.name,
           ...s,
+          // the resolved hair gets the same badge as outfit items
+          emptyIds:
+            hairEmpty && hairId != null ? [hairId, ...s.emptyIds] : s.emptyIds,
           charEmpty: !!c.charEmpty,
           values,
-          items: s.emptyIds.map(
-            (id) => items.find((i) => i.id === id)?.name ?? '',
-          ),
+          // listed in the info line: the hair, then outfit items (unless the
+          // whole outfit is reported at once)
+          items: [
+            ...(hairEmpty && hairId != null ? [hairId] : []),
+            ...s.emptyIds,
+          ].map(nameOf),
         },
       ] as const
     }),
@@ -330,7 +355,7 @@ export function ScenePartsSection({
     const lines: Array<string> = []
     if (e.charEmpty) lines.push(t('sceneParts.charEmptyLine', { name: e.name }))
     if (e.allEmpty) lines.push(t('sceneParts.outfitAllEmpty', { name: e.name }))
-    else if (e.items.length > 0)
+    if (e.items.length > 0)
       lines.push(
         t('sceneParts.emptyItemsLine', {
           name: e.name,
@@ -380,6 +405,11 @@ export function ScenePartsSection({
             hidden={hiddenBySlot.get(slot.id)}
             partialItems={partialBySlot.get(slot.id)}
             empty={emptyInfo.get(slot.id)}
+            characterDefaultHair={
+              library.data?.characters.find(
+                (c) => c.id === slot.libraryCharacterId,
+              )?.defaultHair ?? null
+            }
             projectId={projectId}
             onAxis={(axisId, v) =>
               updateOverride(slot.id, (cur) => {
@@ -392,12 +422,10 @@ export function ScenePartsSection({
             onOutfit={(ids) =>
               updateOverride(slot.id, (cur) => ({ ...cur, outfitItemIds: ids }))
             }
-            onReset={() =>
-              updateOverride(slot.id, () => ({
-                axisValues: {},
-                outfitItemIds: null,
-              }))
+            onHair={(hair) =>
+              updateOverride(slot.id, (cur) => ({ ...cur, hair }))
             }
+            onReset={() => updateOverride(slot.id, () => EMPTY_OVERRIDE)}
           />
         ))}
       </div>
@@ -496,23 +524,20 @@ function CharacterRow({
   hidden,
   partialItems,
   empty,
+  characterDefaultHair,
   projectId,
   onAxis,
   onOutfit,
+  onHair,
   onReset,
 }: {
   slot: ScenePartsSlot
   state: OverrideState | undefined
   axes: Array<PartsAxis>
   globalAxes: Array<PartsAxis>
-  items: Array<{
-    id: number
-    name: string
-    projectId: number | null
-    areaIds?: Array<number>
-    variables?: Array<ItemVariable>
-    fragments?: Array<{ id: number; text: string }>
-  }>
+  items: Array<
+    OutfitItemInfo & { fragments?: Array<{ id: number; text: string }> }
+  >
   areas?: Array<{ id: number; name: string }>
   presets: Array<{ id: number; name: string; entries: Array<OutfitEntry> }>
   /** Items hidden by occlusion for this character in this scene */
@@ -526,16 +551,37 @@ function CharacterRow({
     | undefined
   /** Empty-item flags (outfit-wide "all empty" suppresses per-item badges) */
   empty: { emptyIds: Array<number>; values: string } | undefined
+  /** Linked library character's default hair */
+  characterDefaultHair: OutfitEntry | null
   projectId: number
   onAxis: (axisId: number, v: number | null) => void
   onOutfit: (entries: Array<OutfitEntry> | null) => void
+  onHair: (hair: SceneHair) => void
   onReset: () => void
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const cur: OverrideState = state ?? { axisValues: {}, outfitItemIds: null }
+  const cur: OverrideState = state ?? EMPTY_OVERRIDE
   const slotOutfit = parseOutfitEntries(slot.outfitItemIds ?? '[]')
-  const effectiveOutfit = (cur.outfitItemIds ?? slotOutfit).map((e) => e.id)
+  const isHair = (id: number) => {
+    const item = items.find((i) => i.id === id)
+    return !!item && isHairItem(item)
+  }
+  // Same priority as generation (scene > scene outfit > slot outfit > character)
+  const hair = resolveHair({
+    sceneHair: cur.hair,
+    sceneOutfit: cur.outfitItemIds,
+    slotOutfit,
+    characterDefault: characterDefaultHair,
+    isHair,
+  })
+  const slotOutfitOnly = splitHair(slotOutfit, isHair).outfit
+  const effectiveOutfit = [
+    ...(hair.entry ? [hair.entry.id] : []),
+    ...splitHair(cur.outfitItemIds ?? slotOutfit, isHair).outfit.map(
+      (e) => e.id,
+    ),
+  ]
   const localAxes = relevantAxes(
     axes,
     slot.libraryCharacterId ?? null,
@@ -552,8 +598,17 @@ function CharacterRow({
     ' · ' +
     (cur.outfitItemIds
       ? t('sceneParts.outfitReplaced')
-      : t('sceneParts.defaultOutfit'))
-  const modified = parts.length > 0 || cur.outfitItemIds !== null
+      : t('sceneParts.defaultOutfit')) +
+    (cur.hair === null
+      ? ''
+      : ' · ' +
+        (hair.entry
+          ? t('sceneParts.hairName', {
+              name: items.find((i) => i.id === hair.entry?.id)?.name ?? '',
+            })
+          : t('sceneParts.hairNone')))
+  const modified =
+    parts.length > 0 || cur.outfitItemIds !== null || cur.hair !== null
   const covered: Record<number, string> = {}
   for (const h of hidden ?? []) {
     const names = h.coveredBy
@@ -625,12 +680,33 @@ function CharacterRow({
             />
           ))}
 
+          <SceneHairRow
+            hair={hair}
+            sceneHair={cur.hair}
+            items={items}
+            projectId={projectId}
+            dimmed={!!hair.entry && covered[hair.entry.id] !== undefined}
+            badges={
+              hair.entry ? (
+                covered[hair.entry.id] !== undefined ? (
+                  <CoveredBadge by={covered[hair.entry.id]} />
+                ) : partial[hair.entry.id] ? (
+                  <PartlyCoveredBadge lines={partial[hair.entry.id]} />
+                ) : empty?.emptyIds.includes(hair.entry.id) ? (
+                  <EmptyBadge values={empty.values} />
+                ) : null
+              ) : null
+            }
+            onChange={onHair}
+          />
+
           <div className="space-y-1.5">
             <ToggleGroup.Root
               type="single"
               value={cur.outfitItemIds ? 'replace' : 'default'}
               onValueChange={(v) => {
-                if (v === 'replace') onOutfit([...slotOutfit])
+                // the hair keeps following the slot / character
+                if (v === 'replace') onOutfit([...slotOutfitOnly])
                 else if (v === 'default') onOutfit(null)
               }}
               aria-label={t('sceneParts.outfit')}
@@ -656,6 +732,7 @@ function CharacterRow({
                 areas={areas}
                 presets={presets}
                 projectId={projectId}
+                hairHint={t('parts.hairHintScene')}
                 covered={covered}
                 partial={partial}
                 empty={
@@ -666,8 +743,8 @@ function CharacterRow({
               />
             ) : (
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
-                {slotOutfit.length === 0 && t('parts.emptyOutfit')}
-                {slotOutfit.map(({ id }, i) => {
+                {slotOutfitOnly.length === 0 && t('parts.emptyOutfit')}
+                {slotOutfitOnly.map(({ id }, i) => {
                   const item = items.find((x) => x.id === id)
                   if (!item) return null
                   return (
@@ -684,7 +761,8 @@ function CharacterRow({
                         }
                       >
                         {item.name}
-                        {i < slotOutfit.length - 1 && covered[id] === undefined
+                        {i < slotOutfitOnly.length - 1 &&
+                        covered[id] === undefined
                           ? ','
                           : ''}
                       </span>

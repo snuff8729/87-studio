@@ -189,19 +189,18 @@ export function HairPicker({
             <button
               type="button"
               className="flex h-9 w-full min-w-0 items-center gap-1.5 rounded-lg border border-dashed border-border px-2 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-secondary/60 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              aria-label={`${t('parts.chooseHair')} (${placeholder})`}
+              title={t('parts.chooseHair')}
               data-hair-empty
             >
               <span className="min-w-0 flex-1 truncate" data-hair-hint>
                 {placeholder}
               </span>
-              <span className="flex shrink-0 items-center gap-1 text-xs">
-                <HugeiconsIcon
-                  icon={Add01Icon}
-                  strokeWidth={2}
-                  className="size-3.5"
-                />
-                {t('parts.chooseHair')}
-              </span>
+              <HugeiconsIcon
+                icon={Add01Icon}
+                strokeWidth={2}
+                className="size-4 shrink-0"
+              />
             </button>
           </PopoverTrigger>
         )}

@@ -18,6 +18,7 @@ import { AxisSegmented } from '@/components/parts/axis-segmented'
 import { CharacterLorasField } from '@/components/loras/character-loras-field'
 import { AI_POSITION } from '@/lib/character-positions'
 import { summarizeEmptyItems } from '@/lib/character-parts'
+import { hairIsEmpty } from '@/lib/hair'
 import {
   buildQuickPromptInput,
   quickCharHasParts,
@@ -240,11 +241,22 @@ function QuickPartsCard({
       by: d.coveredBy.map(nameOf).filter(Boolean).join(', '),
     }))
   }
+  const hiddenIds = (resolved?.hiddenItems ?? []).map((h) => h.itemId)
   const summary = summarizeEmptyItems(
     (resolved?.outfitEntries ?? []).map((e) => e.id),
-    (resolved?.hiddenItems ?? []).map((h) => h.itemId),
+    hiddenIds,
     resolved?.emptyItemIds ?? [],
   )
+  // The resolved hair gets the same "Empty" badge / line as outfit items
+  const hairId = resolved?.hairEntry?.id
+  const emptyIds =
+    hairId != null &&
+    hairIsEmpty(hairId, hiddenIds, resolved?.emptyItemIds ?? [])
+      ? [hairId, ...summary.emptyIds]
+      : summary.emptyIds
+  const listed = summary.allEmpty
+    ? emptyIds.filter((id) => id === hairId)
+    : emptyIds
   const values = globalAxes
     .map((a) => valueName(a, resolved?.axisValues?.[String(a.id)]))
     .filter(Boolean)
@@ -254,11 +266,11 @@ function QuickPartsCard({
     emptyLines.push(t('quickParts.charEmptyLine', { name: character.name }))
   if (summary.allEmpty)
     emptyLines.push(t('quickParts.outfitAllEmpty', { name: character.name }))
-  else if (summary.emptyIds.length > 0)
+  if (listed.length > 0)
     emptyLines.push(
       t('quickParts.emptyItemsLine', {
         name: character.name,
-        items: summary.emptyIds.map(nameOf).filter(Boolean).join(', '),
+        items: listed.map(nameOf).filter(Boolean).join(', '),
         values,
       }),
     )
@@ -279,7 +291,7 @@ function QuickPartsCard({
       outfitDecor={{
         covered,
         partial,
-        empty: { ids: summary.emptyIds, values },
+        empty: { ids: emptyIds, values },
       }}
     >
       {hasParts && (

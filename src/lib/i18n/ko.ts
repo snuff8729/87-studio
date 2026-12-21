@@ -207,6 +207,7 @@ const ko: DeepStringify<typeof en> = {
     characterChip: '캐릭터: {{name}}',
     presetChip: '프리셋: {{name}}',
     outfitChip: '의상: {{name}}',
+    hairChip: '헤어: {{name}}',
     axisFilterHint:
       '이번 업데이트 이후 생성한 이미지에만 구도/프레이밍 정보가 있어요.',
     applyFilter: '적용',
@@ -275,6 +276,7 @@ const ko: DeepStringify<typeof en> = {
     linkedParts: '연결된 항목',
     partCharacter: '캐릭터',
     partOutfit: '의상',
+    partHair: '헤어',
     partPreset: '코디',
     partBundle: '번들',
     partWildcard: '와일드카드',

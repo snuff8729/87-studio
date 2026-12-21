@@ -203,6 +203,7 @@ const en = {
     promptTagChip: 'Prompt: {{tag}}',
     characterChip: 'Character: {{name}}',
     outfitChip: 'Outfit: {{name}}',
+    hairChip: 'Hair: {{name}}',
     presetChip: 'Preset: {{name}}',
     axisFilterHint:
       'Only images generated after this update have view/framing info.',
@@ -271,6 +272,7 @@ const en = {
     linkedParts: 'Linked',
     partCharacter: 'Character',
     partOutfit: 'Outfit',
+    partHair: 'Hair',
     partPreset: 'Coordination',
     partBundle: 'Bundles',
     partWildcard: 'Wildcards',
