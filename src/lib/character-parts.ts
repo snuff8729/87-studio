@@ -192,6 +192,20 @@ export function resolveVarValues(
   return out
 }
 
+/** Entry with one variable value set (empty value = removed → item default). */
+export function withEntryVar(
+  entry: OutfitEntry,
+  name: string,
+  value: string,
+): OutfitEntry {
+  const next = { ...(entry.vars ?? {}) }
+  if (value) next[name] = value
+  else delete next[name]
+  return Object.keys(next).length > 0
+    ? { id: entry.id, vars: next }
+    : { id: entry.id }
+}
+
 /** `@{var:name}` → value (unknown → ''). */
 export function substituteVars(
   text: string,

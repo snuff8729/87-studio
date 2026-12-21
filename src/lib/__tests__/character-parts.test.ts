@@ -21,6 +21,7 @@ import {
   substituteVars,
   summarizeEmptyItems,
   visibleItems,
+  withEntryVar,
 } from '../character-parts'
 import type {
   CoverRule,
@@ -792,7 +793,11 @@ describe('hair parts', () => {
   it('applyParts appends hair to char', () => {
     expect(applyParts('smile', p)).toBe('1girl, ponytail, dress, smile')
     expect(
-      applyParts('x, @{char}, y', { char: '1girl', hair: 'ponytail', outfit: '' }),
+      applyParts('x, @{char}, y', {
+        char: '1girl',
+        hair: 'ponytail',
+        outfit: '',
+      }),
     ).toBe('x, 1girl, ponytail, y')
   })
 
@@ -803,7 +808,9 @@ describe('hair parts', () => {
   })
 
   it('applyParts hair token in free prompt', () => {
-    expect(applyParts('smile, @{hair}', p)).toBe('1girl, dress, smile, ponytail')
+    expect(applyParts('smile, @{hair}', p)).toBe(
+      '1girl, dress, smile, ponytail',
+    )
   })
 
   it('applyParts hair token in both', () => {
@@ -814,14 +821,18 @@ describe('hair parts', () => {
   })
 
   it('applyParts hair without char', () => {
-    expect(applyParts('smile', { char: '', hair: 'ponytail', outfit: 'dress' })).toBe(
-      'ponytail, dress, smile',
-    )
+    expect(
+      applyParts('smile', { char: '', hair: 'ponytail', outfit: 'dress' }),
+    ).toBe('ponytail, dress, smile')
   })
 
   it('applyParts empty hair removes token', () => {
     expect(
-      applyParts('smile', { char: '1girl, @{hair}', hair: '', outfit: 'dress' }),
+      applyParts('smile', {
+        char: '1girl, @{hair}',
+        hair: '',
+        outfit: 'dress',
+      }),
     ).toBe('1girl, dress, smile')
     expect(
       applyParts('x, @{hair}, y', { char: '', hair: '', outfit: '' }),
@@ -924,5 +935,20 @@ describe('hair parts', () => {
       areas: [1, HAIR_AREA],
     })
     expect(r.outfit).toBe('dress')
+  })
+})
+
+describe('withEntryVar', () => {
+  it('sets, replaces and removes a value', () => {
+    expect(withEntryVar({ id: 1 }, 'color', 'red')).toEqual({
+      id: 1,
+      vars: { color: 'red' },
+    })
+    expect(
+      withEntryVar({ id: 1, vars: { color: 'red', len: 'long' } }, 'color', ''),
+    ).toEqual({ id: 1, vars: { len: 'long' } })
+    expect(
+      withEntryVar({ id: 1, vars: { color: 'red' } }, 'color', ''),
+    ).toEqual({ id: 1 })
   })
 })

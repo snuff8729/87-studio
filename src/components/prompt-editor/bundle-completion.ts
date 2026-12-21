@@ -4,6 +4,7 @@ import type {
   CompletionContext,
   CompletionResult,
 } from '@codemirror/autocomplete'
+import type { PartsTokenMode } from './invalid-ref-highlight'
 import type { BundleDef } from '@/lib/wildcard'
 import { extractTagQuery } from '@/lib/tag-query'
 import {
@@ -86,21 +87,26 @@ export function setSlotNames(names: Array<string>) {
   slotNames = names
 }
 
-// Character-parts tokens (replaced by the linked library character / outfit)
-const PARTS_TOKENS = ['char', 'outfit'] as const
+// Character-parts tokens (replaced by the linked library character / outfit / hair)
+const PARTS_TOKENS: Record<PartsTokenMode, ReadonlyArray<string>> = {
+  none: [],
+  all: ['char', 'outfit', 'hair'],
+  hair: ['hair'],
+}
 
 function partsTokenOptions(
   query: string,
-  allowParts: boolean,
+  mode: PartsTokenMode,
 ): Array<Completion> {
-  if (!allowParts) return []
-  return PARTS_TOKENS.filter((t) => !query || t.includes(query)).map((t) => ({
-    label: t,
-    detail: 'parts',
-    type: 'keyword' as const,
-    apply: `${t}}`,
-    boost: 3,
-  }))
+  return PARTS_TOKENS[mode]
+    .filter((t) => !query || t.includes(query))
+    .map((t) => ({
+      label: t,
+      detail: 'parts',
+      type: 'keyword' as const,
+      apply: `${t}}`,
+      boost: 3,
+    }))
 }
 
 function slotCompletions(query: string): Array<Completion> {
@@ -129,23 +135,19 @@ function bundleCompletions(query: string): Array<Completion> {
     }))
 }
 
-/** Default completion: no @{char} / @{outfit} (only the workspace Chars tab prompt has them). */
-export function unifiedCompletion(
-  context: CompletionContext,
-): Promise<CompletionResult | null> {
-  return completeRefs(context, false)
-}
-
-/** Completion for the workspace character prompt (offers @{char} / @{outfit}). */
-export function partsCompletion(
-  context: CompletionContext,
-): Promise<CompletionResult | null> {
-  return completeRefs(context, true)
+/** Completion source per parts-token mode (`@{char}` / `@{outfit}` / `@{hair}`). */
+export const refCompletions: Record<
+  PartsTokenMode,
+  (context: CompletionContext) => Promise<CompletionResult | null>
+> = {
+  none: (context) => completeRefs(context, 'none'),
+  all: (context) => completeRefs(context, 'all'),
+  hair: (context) => completeRefs(context, 'hair'),
 }
 
 async function completeRefs(
   context: CompletionContext,
-  allowParts: boolean,
+  allowParts: PartsTokenMode,
 ): Promise<CompletionResult | null> {
   const beforeCursor = context.state.sliceDoc(0, context.pos)
 

@@ -38,6 +38,7 @@ export function FragmentRow({
   areas,
   areaIds,
   varNames,
+  hairToken = false,
 }: {
   id: number
   initialText: string
@@ -47,6 +48,8 @@ export function FragmentRow({
   areaIds?: Array<number>
   /** Outfit item fragments only: names of the item's variables */
   varNames?: Array<string>
+  /** Library character fragments: offer / accept `@{hair}` */
+  hairToken?: boolean
   axes: Array<PartsAxis>
   bundleNames: Array<{ name: string; content: string }>
   onTextChange: (id: number, text: string) => void
@@ -137,6 +140,7 @@ export function FragmentRow({
               placeholder={t('library.fragmentPlaceholder')}
               bundleNames={bundleNames}
               varNames={varNames}
+              partsTokens={hairToken ? 'hair' : false}
               minHeight="2.5rem"
             />
           </Suspense>

@@ -1,9 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { BookmarkAdd01Icon, Layers01Icon } from '@hugeicons/core-free-icons'
-import type { ItemVariable, OutfitEntry } from '@/lib/character-parts'
+import { HairPicker, isHairItem } from './hair-picker'
+import { VarInput } from './var-input'
+import type { OutfitItemInfo } from './hair-picker'
+import type { OutfitEntry } from '@/lib/character-parts'
+import { withEntryVar } from '@/lib/character-parts'
+import { splitHair } from '@/lib/hair'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
@@ -112,67 +117,7 @@ export function PartlyCoveredBadge({
   )
 }
 
-/** Variable value input: commits on blur / Enter; empty = use the item default. */
-function VarInput({
-  name,
-  placeholder,
-  value,
-  onCommit,
-}: {
-  name: string
-  placeholder: string
-  value: string
-  onCommit: (value: string) => void
-}) {
-  const [draft, setDraft] = useState(value)
-  // shortcuts are blocked only while typing here (Enter commits); a visible
-  // input alone must not block Generate / the scene palette
-  const [focused, setFocused] = useState(false)
-  useEffect(() => setDraft(value), [value])
-  const commit = () => {
-    const next = draft.trim()
-    if (next !== value) onCommit(next)
-  }
-  return (
-    <label className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
-      <span className="shrink-0">{name}</span>
-      <Input
-        value={draft}
-        placeholder={placeholder}
-        aria-label={name}
-        data-outfit-var={name}
-        data-block-shortcuts={focused || undefined}
-        onFocus={() => setFocused(true)}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => {
-          setFocused(false)
-          commit()
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            e.currentTarget.blur()
-          } else if (e.key === 'Escape') {
-            setDraft(value)
-            e.currentTarget.blur()
-          }
-        }}
-        className="h-6 w-28 px-1.5 text-xs"
-      />
-    </label>
-  )
-}
-
-interface OutfitItemInfo {
-  id: number
-  name: string
-  /** Variables of the item (an input per variable is shown in its row) */
-  variables?: Array<ItemVariable>
-  /** null = global library item */
-  projectId: number | null
-  /** Body areas the item occupies (shown small in the row) */
-  areaIds?: Array<number>
-}
+export type { OutfitItemInfo } from './hair-picker'
 
 interface OutfitPresetInfo {
   id: number
@@ -198,10 +143,15 @@ interface OutfitItemsEditorProps {
   empty?: { ids: Array<number>; values: string }
   /** Body areas (names for the small area labels) */
   areas?: Array<{ id: number; name: string }>
+  /** Grey text of the empty hair row (what applies instead) */
+  hairHint?: string
   className?: string
 }
 
-/** Ordered outfit item chips + add combobox + preset menu. */
+/**
+ * Hair row (one hair item, stored first in `entries`) + ordered outfit item
+ * rows + add combobox + preset menu.
+ */
 export function OutfitItemsEditor({
   entries,
   onChange,
@@ -213,9 +163,9 @@ export function OutfitItemsEditor({
   partial,
   empty,
   areas,
+  hairHint,
   className,
 }: OutfitItemsEditorProps) {
-  const itemIds = entries.map((e) => e.id)
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [addOpen, setAddOpen] = useState(false)
@@ -223,8 +173,19 @@ export function OutfitItemsEditor({
   const [presetName, setPresetName] = useState('')
 
   const byId = new Map(items.map((i) => [i.id, i]))
+  const isHair = (id: number) => {
+    const item = byId.get(id)
+    return !!item && isHairItem(item)
+  }
+  const { hair, outfit } = splitHair(entries, isHair)
+  const setOutfit = (next: Array<OutfitEntry>) =>
+    onChange(hair ? [hair, ...next] : next)
+  const setHair = (next: OutfitEntry | null) =>
+    onChange(next ? [next, ...outfit] : outfit)
+  const itemIds = outfit.map((e) => e.id)
   const selectable = items.filter(
     (i) =>
+      !isHairItem(i) &&
       !itemIds.includes(i.id) &&
       (i.projectId === null || i.projectId === projectId),
   )
@@ -255,7 +216,7 @@ export function OutfitItemsEditor({
       key={item.id}
       value={`${item.name} ${item.id}`}
       onSelect={() => {
-        onChange([...entries, { id: item.id }])
+        setOutfit([...outfit, { id: item.id }])
         setAddOpen(false)
       }}
     >
@@ -263,234 +224,260 @@ export function OutfitItemsEditor({
     </CommandItem>
   )
 
+  const badgesFor = (id: number) =>
+    covered?.[id] ? (
+      <CoveredBadge by={covered[id]} />
+    ) : partial?.[id] ? (
+      <PartlyCoveredBadge lines={partial[id]} />
+    ) : empty?.ids.includes(id) ? (
+      <EmptyBadge values={empty.values} />
+    ) : null
+
   return (
-    <div className={cn('flex max-w-[32rem] flex-col gap-1.5', className)}>
-      {itemIds.length === 0 ? (
-        <span className="px-1 text-xs text-muted-foreground">
-          {t('parts.emptyOutfit')}
+    <div className={cn('flex max-w-[32rem] flex-col gap-2', className)}>
+      <div className="flex items-start gap-2" data-hair-section>
+        <span className="flex h-9 w-10 shrink-0 items-center text-xs text-muted-foreground">
+          {t('parts.hair')}
         </span>
-      ) : (
-        <span className="px-1 text-[11px] text-muted-foreground">
-          {t('parts.outfitOrder')}
+        <HairPicker
+          className="flex-1"
+          value={hair}
+          onChange={setHair}
+          items={items}
+          projectId={projectId}
+          placeholder={hairHint ?? t('parts.hairHintSlot')}
+          badges={hair ? badgesFor(hair.id) : null}
+          dimmed={!!hair && !!covered?.[hair.id]}
+        />
+      </div>
+      <div className="flex items-start gap-2" data-outfit-section>
+        <span className="w-10 shrink-0 pt-px text-xs text-muted-foreground">
+          {t('parts.outfitLabel')}
         </span>
-      )}
-      <SortableList
-        ids={rowKeys}
-        onReorder={(keys) =>
-          onChange(keys.map((k) => entries[rowKeys.indexOf(String(k))]))
-        }
-      >
-        <div className="flex flex-col gap-1" data-outfit-list>
-          {entries.map((entry, index) => {
-            const id = entry.id
-            const item = byId.get(id)
-            const vars = item?.variables ?? []
-            const name = item ? item.name : t('parts.missingItem')
-            const areaNames = (item?.areaIds ?? [])
-              .map((a) => areaName.get(a))
-              .filter(Boolean)
-              .join(', ')
-            return (
-              <SortableRow
-                key={rowKeys[index]}
-                id={rowKeys[index]}
-                data-outfit-row
-                className="flex flex-col rounded-lg border border-border bg-input/20 pr-1 pl-0.5"
-              >
-                <div className="flex h-9 items-center gap-1.5">
-                  <DragHandle />
-                  <span
-                    className={cn(
-                      'min-w-0 truncate text-sm',
-                      !item && 'text-muted-foreground line-through',
-                      covered?.[id] && 'opacity-50',
-                    )}
-                    data-covered={covered?.[id] ? '' : undefined}
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          {itemIds.length === 0 ? (
+            <span className="px-1 text-xs text-muted-foreground">
+              {t('parts.emptyOutfit')}
+            </span>
+          ) : (
+            <span className="px-1 text-[11px] text-muted-foreground">
+              {t('parts.outfitOrder')}
+            </span>
+          )}
+          <SortableList
+            ids={rowKeys}
+            onReorder={(keys) =>
+              setOutfit(keys.map((k) => outfit[rowKeys.indexOf(String(k))]))
+            }
+          >
+            <div className="flex flex-col gap-1" data-outfit-list>
+              {outfit.map((entry, index) => {
+                const id = entry.id
+                const item = byId.get(id)
+                const vars = item?.variables ?? []
+                const name = item ? item.name : t('parts.missingItem')
+                const areaNames = (item?.areaIds ?? [])
+                  .map((a) => areaName.get(a))
+                  .filter(Boolean)
+                  .join(', ')
+                return (
+                  <SortableRow
+                    key={rowKeys[index]}
+                    id={rowKeys[index]}
+                    data-outfit-row
+                    className="flex flex-col rounded-lg border border-border bg-input/20 pr-1 pl-0.5"
                   >
-                    {name}
-                  </span>
-                  {areaNames && (
-                    <span
-                      className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground"
-                      data-item-areas-label
-                    >
-                      {areaNames}
-                    </span>
-                  )}
-                  {!areaNames && <span className="flex-1" />}
-                  {covered?.[id] && <CoveredBadge by={covered[id]} />}
-                  {!covered?.[id] && partial?.[id] && (
-                    <PartlyCoveredBadge lines={partial[id]} />
-                  )}
-                  {!covered?.[id] && empty?.ids.includes(id) && (
-                    <EmptyBadge values={empty.values} />
-                  )}
-                  {item?.projectId != null && (
-                    <Badge variant="outline" className="h-4 px-1 text-[10px]">
-                      {t('parts.projectOnly')}
-                    </Badge>
-                  )}
-                  <RowRemoveButton
-                    label={t('parts.removeItem', { name })}
-                    onClick={() =>
-                      onChange(entries.filter((_, i) => i !== index))
-                    }
-                  />
-                </div>
-                {vars.length > 0 && (
-                  <div
-                    className="flex flex-wrap gap-x-3 gap-y-1 pb-1.5 pl-6"
-                    data-outfit-vars
-                  >
-                    {vars.map((v) => (
-                      <VarInput
-                        key={v.name}
-                        name={v.name}
-                        placeholder={v.default || t('parts.varEmpty')}
-                        value={entry.vars?.[v.name] ?? ''}
-                        onCommit={(value) =>
-                          onChange(
-                            entries.map((e, i) => {
-                              if (i !== index) return e
-                              const next = { ...(e.vars ?? {}) }
-                              if (value) next[v.name] = value
-                              else delete next[v.name]
-                              return Object.keys(next).length > 0
-                                ? { id: e.id, vars: next }
-                                : { id: e.id }
-                            }),
-                          )
+                    <div className="flex h-9 items-center gap-1.5">
+                      <DragHandle />
+                      <span
+                        className={cn(
+                          'min-w-0 truncate text-sm',
+                          !item && 'text-muted-foreground line-through',
+                          covered?.[id] && 'opacity-50',
+                        )}
+                        data-covered={covered?.[id] ? '' : undefined}
+                      >
+                        {name}
+                      </span>
+                      {areaNames && (
+                        <span
+                          className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground"
+                          data-item-areas-label
+                        >
+                          {areaNames}
+                        </span>
+                      )}
+                      {!areaNames && <span className="flex-1" />}
+                      {badgesFor(id)}
+                      {item?.projectId != null && (
+                        <Badge
+                          variant="outline"
+                          className="h-4 px-1 text-[10px]"
+                        >
+                          {t('parts.projectOnly')}
+                        </Badge>
+                      )}
+                      <RowRemoveButton
+                        label={t('parts.removeItem', { name })}
+                        onClick={() =>
+                          setOutfit(outfit.filter((_, i) => i !== index))
                         }
                       />
-                    ))}
-                  </div>
-                )}
-              </SortableRow>
-            )
-          })}
-        </div>
-      </SortableList>
+                    </div>
+                    {vars.length > 0 && (
+                      <div
+                        className="flex flex-wrap gap-x-3 gap-y-1 pb-1.5 pl-6"
+                        data-outfit-vars
+                      >
+                        {vars.map((v) => (
+                          <VarInput
+                            key={v.name}
+                            name={v.name}
+                            placeholder={v.default || t('parts.varEmpty')}
+                            value={entry.vars?.[v.name] ?? ''}
+                            onCommit={(value) =>
+                              setOutfit(
+                                outfit.map((e, i) =>
+                                  i === index
+                                    ? withEntryVar(e, v.name, value)
+                                    : e,
+                                ),
+                              )
+                            }
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </SortableRow>
+                )
+              })}
+            </div>
+          </SortableList>
 
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Popover open={addOpen} onOpenChange={setAddOpen}>
-          <PopoverTrigger asChild>
-            <AddRowButton label={t('parts.addItem')} className="w-auto" />
-          </PopoverTrigger>
-          <PopoverContent align="start" className="w-64 p-0">
-            <Command>
-              <CommandInput placeholder={t('parts.searchItems')} />
-              <CommandList>
-                <CommandEmpty>{t('parts.noItemsFound')}</CommandEmpty>
-                {globalItems.length > 0 && (
-                  <CommandGroup heading={t('parts.groupGlobal')}>
-                    {globalItems.map(renderPick)}
-                  </CommandGroup>
-                )}
-                {projectItems.length > 0 && (
-                  <CommandGroup heading={t('parts.groupProject')}>
-                    {projectItems.map(renderPick)}
-                  </CommandGroup>
-                )}
-              </CommandList>
-            </Command>
-          </PopoverContent>
-        </Popover>
-
-        {showPresetMenu && (
-          <>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="text-sm"
-                >
-                  <HugeiconsIcon icon={Layers01Icon} strokeWidth={2} />
-                  {t('parts.loadPreset')}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
-                {presets.length === 0 && (
-                  <DropdownMenuItem disabled>
-                    {t('parts.noPresets')}
-                  </DropdownMenuItem>
-                )}
-                {presets.map((p) => (
-                  <DropdownMenuItem
-                    key={p.id}
-                    onClick={() => {
-                      onChange(
-                        p.entries
-                          .filter((e) => byId.has(e.id))
-                          .map((e) => ({
-                            ...e,
-                            ...(e.vars ? { vars: { ...e.vars } } : {}),
-                          })),
-                      )
-                      toast.success(t('parts.presetLoaded', { name: p.name }))
-                    }}
-                  >
-                    {p.name}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <Popover open={saveOpen} onOpenChange={setSaveOpen}>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Popover open={addOpen} onOpenChange={setAddOpen}>
               <PopoverTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="text-sm"
-                  disabled={entries.length === 0}
-                >
-                  <HugeiconsIcon icon={BookmarkAdd01Icon} strokeWidth={2} />
-                  {t('parts.savePreset')}
-                </Button>
+                <AddRowButton label={t('parts.addItem')} className="w-auto" />
               </PopoverTrigger>
-              <PopoverContent
-                align="start"
-                className="w-64 gap-2 p-3"
-                data-block-shortcuts
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && presetName.trim()) {
-                    e.preventDefault()
-                    savePreset.mutate(presetName.trim())
-                  }
-                }}
-              >
-                <Input
-                  value={presetName}
-                  onChange={(e) => setPresetName(e.target.value)}
-                  placeholder={t('parts.presetName')}
-                  aria-label={t('parts.presetName')}
-                  className="h-8 text-sm"
-                  autoFocus
-                />
-                <div className="flex justify-end gap-2">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setSaveOpen(false)}
-                  >
-                    {t('common.cancel')}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={!presetName.trim() || savePreset.isPending}
-                    onClick={() => savePreset.mutate(presetName.trim())}
-                  >
-                    {t('common.save')}
-                  </Button>
-                </div>
+              <PopoverContent align="start" className="w-64 p-0">
+                <Command>
+                  <CommandInput placeholder={t('parts.searchItems')} />
+                  <CommandList>
+                    <CommandEmpty>{t('parts.noItemsFound')}</CommandEmpty>
+                    {globalItems.length > 0 && (
+                      <CommandGroup heading={t('parts.groupGlobal')}>
+                        {globalItems.map(renderPick)}
+                      </CommandGroup>
+                    )}
+                    {projectItems.length > 0 && (
+                      <CommandGroup heading={t('parts.groupProject')}>
+                        {projectItems.map(renderPick)}
+                      </CommandGroup>
+                    )}
+                  </CommandList>
+                </Command>
               </PopoverContent>
             </Popover>
-          </>
-        )}
+
+            {showPresetMenu && (
+              <>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="text-sm"
+                    >
+                      <HugeiconsIcon icon={Layers01Icon} strokeWidth={2} />
+                      {t('parts.loadPreset')}
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    {presets.length === 0 && (
+                      <DropdownMenuItem disabled>
+                        {t('parts.noPresets')}
+                      </DropdownMenuItem>
+                    )}
+                    {presets.map((p) => (
+                      <DropdownMenuItem
+                        key={p.id}
+                        onClick={() => {
+                          onChange(
+                            p.entries
+                              .filter((e) => byId.has(e.id))
+                              .map((e) => ({
+                                ...e,
+                                ...(e.vars ? { vars: { ...e.vars } } : {}),
+                              })),
+                          )
+                          toast.success(
+                            t('parts.presetLoaded', { name: p.name }),
+                          )
+                        }}
+                      >
+                        {p.name}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+
+                <Popover open={saveOpen} onOpenChange={setSaveOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="text-sm"
+                      disabled={entries.length === 0}
+                    >
+                      <HugeiconsIcon icon={BookmarkAdd01Icon} strokeWidth={2} />
+                      {t('parts.savePreset')}
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="start"
+                    className="w-64 gap-2 p-3"
+                    data-block-shortcuts
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && presetName.trim()) {
+                        e.preventDefault()
+                        savePreset.mutate(presetName.trim())
+                      }
+                    }}
+                  >
+                    <Input
+                      value={presetName}
+                      onChange={(e) => setPresetName(e.target.value)}
+                      placeholder={t('parts.presetName')}
+                      aria-label={t('parts.presetName')}
+                      className="h-8 text-sm"
+                      autoFocus
+                    />
+                    <div className="flex justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setSaveOpen(false)}
+                      >
+                        {t('common.cancel')}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={!presetName.trim() || savePreset.isPending}
+                        onClick={() => savePreset.mutate(presetName.trim())}
+                      >
+                        {t('common.save')}
+                      </Button>
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              </>
+            )}
+          </div>
+        </div>
       </div>
     </div>
   )
