@@ -5,8 +5,13 @@
  * ignored, lines starting with `#` are comments). Each generated image gets one
  * option, picked randomly or sequentially (option = image index % count).
  *
+ * Inline choices `||a|b|c||` (NovelAI Prompt Randomizer shape) use the same
+ * engine: each becomes a random-mode entry flagged `inline`.
+ *
  * Synthesis leaves a marker `@{wc:N}` in the prompts and records the options in
- * `ResolvedPrompts.wildcards`; the generation loop picks per image.
+ * `ResolvedPrompts.wildcards`; the generation loop picks per image. An option
+ * may itself hold markers (an inline choice inside a bundle option line);
+ * rendering repeats until none are left.
  */
 export type BundleKind = 'text' | 'wildcard'
 export type WildcardMode = 'random' | 'sequential'
@@ -25,8 +30,12 @@ export interface BundleDef {
 export interface WildcardEntry {
   /** Marker number (`@{wc:N}`) */
   id: number
-  bundleId: number
+  /** Wildcard bundle id (absent for inline choices) */
+  bundleId?: number
+  /** Wildcard bundle name ('' for inline choices) */
   bundle: string
+  /** Inline `||a|b||` choice (always random) */
+  inline?: true
   mode: PickMode
   /** Fully resolved option texts (slots and text bundles already expanded) */
   options: Array<string>
@@ -35,11 +44,15 @@ export interface WildcardEntry {
 }
 
 export interface WildcardPick {
+  /** Wildcard bundle name ('' for inline choices) */
   bundle: string
   mode: PickMode
   option: string
   /** 0-based index into the options; -1 when the bundle has no options */
   index: number
+  /** Inline `||a|b||` choice: flagged, with all its options (for display) */
+  inline?: true
+  options?: Array<string>
 }
 
 export const MODE_SUFFIXES: Record<string, WildcardMode> = {
@@ -166,15 +179,33 @@ export function pickWildcards(
       mode: e.mode,
       option: index >= 0 ? e.options[index] : '',
       index,
+      ...(e.inline && { inline: true as const, options: e.options }),
     }
   })
 }
 
-function replaceMarkers(
+const MARKER_RE = /@\{wc:(\d+)\}/g
+/** Nesting depth limit for markers inside options */
+const MAX_MARKER_DEPTH = 8
+
+/**
+ * Replace markers (repeatedly: an option may hold markers itself). Unknown
+ * markers and anything left past the depth limit become ''. `used` collects
+ * the ids that were rendered.
+ */
+export function renderMarkers(
   text: string,
   render: (id: number) => string | undefined,
+  used?: Set<number>,
 ): string {
-  return text.replace(/@\{wc:(\d+)\}/g, (m, id) => render(Number(id)) ?? m)
+  let out = text
+  for (let d = 0; d < MAX_MARKER_DEPTH && out.includes('@{wc:'); d++) {
+    out = out.replace(MARKER_RE, (_m, id: string) => {
+      used?.add(Number(id))
+      return render(Number(id)) ?? ''
+    })
+  }
+  return out.replace(MARKER_RE, '')
 }
 
 /** Readable form of a wildcard for previews: `{a | b | c}` / `{seq: a | b}` */
@@ -194,8 +225,9 @@ interface PromptsLike {
 function mapPrompts<T extends PromptsLike>(
   prompts: T,
   render: (id: number) => string | undefined,
+  used?: Set<number>,
 ): T {
-  const f = (s: string) => replaceMarkers(s, render)
+  const f = (s: string) => renderMarkers(s, render, used)
   const { wildcards: _w, ...rest } = prompts
   return {
     ...rest,
@@ -209,14 +241,32 @@ function mapPrompts<T extends PromptsLike>(
   } as T
 }
 
-/** Final per-image prompts: markers replaced by the picked options */
+/**
+ * Final per-image prompts: markers replaced by the picked options (also
+ * markers inside picked options). `used` collects the rendered marker ids.
+ * Without wildcards and picks the prompts are returned as they are.
+ */
 export function applyWildcardPicks<T extends PromptsLike>(
   prompts: T,
   picks: ReadonlyArray<WildcardPick & { id: number }>,
+  used?: Set<number>,
 ): T {
-  if (!prompts.wildcards?.length) return prompts
+  if (!prompts.wildcards?.length && picks.length === 0) return prompts
   const byId = new Map(picks.map((p) => [p.id, p.option]))
-  return mapPrompts(prompts, (id) => byId.get(id) ?? '')
+  return mapPrompts(prompts, (id) => byId.get(id) ?? '', used)
+}
+
+/** One text with markers shown as `{a | b | c}` (nested ones too) */
+export function previewWildcardText(
+  text: string,
+  wildcards: ReadonlyArray<WildcardEntry> | undefined,
+): string {
+  if (!text.includes('@{wc:')) return text
+  const byId = new Map((wildcards ?? []).map((w) => [w.id, w]))
+  return renderMarkers(text, (id) => {
+    const w = byId.get(id)
+    return w ? previewWildcard(w) : ''
+  })
 }
 
 /** Preview prompts: markers replaced by `{a | b | c}` */
@@ -229,16 +279,81 @@ export function previewWildcardPrompts<T extends PromptsLike>(prompts: T): T {
   })
 }
 
-/** Strip the transient `id` for storage in image metadata */
+/**
+ * Picks for storage in image metadata: only those whose marker made it into
+ * the image (`used`, when given — an inline choice inside a bundle option that
+ * was not picked is left out), without the transient `id`.
+ */
 export function toStoredPicks(
   picks: ReadonlyArray<WildcardPick & { id: number }>,
+  used?: ReadonlySet<number>,
 ): Array<WildcardPick> {
-  return picks.map(({ bundle, mode, option, index }) => ({
-    bundle,
-    mode,
-    option,
-    index,
-  }))
+  return picks
+    .filter((p) => !used || used.has(p.id))
+    .map(({ bundle, mode, option, index, inline, options }) => ({
+      bundle,
+      mode,
+      option,
+      index,
+      ...(inline && { inline, options }),
+    }))
+}
+
+/** One inline `||a|b||` occurrence: `[start, end)` and its trimmed options */
+export interface InlineChoice {
+  start: number
+  end: number
+  options: Array<string>
+}
+
+/**
+ * Inline choices in a text: `||` opens, the next `||` closes, the inside split
+ * by `|` gives the options (trimmed; empty ones kept). No nesting; an opening
+ * `||` without a closing one is left alone; a single `|` is never touched.
+ */
+export function findInlineChoices(text: string): Array<InlineChoice> {
+  const out: Array<InlineChoice> = []
+  let from = 0
+  for (;;) {
+    const open = text.indexOf('||', from)
+    if (open < 0) break
+    const close = text.indexOf('||', open + 2)
+    if (close < 0) break
+    out.push({
+      start: open,
+      end: close + 2,
+      options: text
+        .slice(open + 2, close)
+        .split('|')
+        .map((o) => o.trim()),
+    })
+    from = close + 2
+  }
+  return out
+}
+
+/** Replace every inline choice with `render(options)` */
+export function replaceInlineChoices(
+  text: string,
+  render: (options: Array<string>) => string,
+): string {
+  if (!text.includes('||')) return text
+  const choices = findInlineChoices(text)
+  if (choices.length === 0) return text
+  let out = ''
+  let last = 0
+  for (const c of choices) {
+    out += text.slice(last, c.start) + render(c.options)
+    last = c.end
+  }
+  return out + text.slice(last)
+}
+
+/** Inline choices shown like wildcard previews (`{a | b}`) */
+export function previewInlineChoices(text: string): string {
+  return replaceInlineChoices(text, (options) =>
+    previewWildcard({ id: 0, bundle: '', mode: 'random', options }),
+  )
 }
 
 /**
@@ -273,7 +388,7 @@ export function resolveBundlesPreview(
     replaceBundleRefs(line, lookup, (ref) =>
       ref.bundle.kind === 'wildcard' ? '' : ref.bundle.content,
     )
-  return replaceBundleRefs(template, lookup, (ref) =>
+  const resolved = replaceBundleRefs(template, lookup, (ref) =>
     ref.bundle.kind !== 'wildcard'
       ? ref.bundle.content
       : previewWildcard({
@@ -284,7 +399,9 @@ export function resolveBundlesPreview(
           options: (ref.fixed
             ? [ref.fixed.option]
             : parseWildcardOptions(ref.bundle.content)
-          ).map(expandOption),
+          ).map((o) => previewInlineChoices(expandOption(o))),
         }),
   )
+  // Inline choices (also from text bundle content), outside wildcard previews
+  return previewInlineChoices(resolved)
 }

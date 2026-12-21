@@ -14,14 +14,8 @@ import { db } from '../db'
 import { generateImage } from './nai'
 import { NAI_MOCK } from './nai-mock'
 import { generateThumbnail, saveImage } from './image'
-import {
-  detectImageHasAlpha,
-  getPostprocessConfig,
-} from './postprocess'
-import {
-  isBgRemoveModelInstalled,
-  removeBackgroundForImage,
-} from './bg-remove'
+import { detectImageHasAlpha, getPostprocessConfig } from './postprocess'
+import { isBgRemoveModelInstalled, removeBackgroundForImage } from './bg-remove'
 import {
   getEnabledReferences,
   prepareComfySnapRefData,
@@ -933,18 +927,31 @@ async function processJob(jobId: number) {
 
       // Generate image via NAI API (with timing)
       const imageStart = Date.now()
-      // Wildcard bundles are picked per image; `i` is the image index within
-      // the job (restart-safe: the loop resumes from completedCount)
-      const wildcardPicks = pickWildcards(jobPrompts.wildcards ?? [], i)
-      const pickedPrompts = applyWildcardPicks(jobPrompts, wildcardPicks)
+      // Wildcard bundles and inline `||a|b||` choices are picked per image;
+      // `i` is the image index within the job (restart-safe: the loop resumes
+      // from completedCount). Only picks whose marker reaches the image are
+      // recorded (`usedMarkers`).
+      const allPicks = pickWildcards(jobPrompts.wildcards ?? [], i)
+      const usedMarkers = new Set<number>()
+      const pickedPrompts = applyWildcardPicks(
+        jobPrompts,
+        allPicks,
+        usedMarkers,
+      )
       // The image's style (picked from the style choice copy): its prompt goes
       // in front of the general prompt, its negative is appended and the
       // followed settings replace the project's
       const choiceStyle = resolveStyleForImage(jobStyleChoice, i, Math.random)
       const imageStyle = choiceStyle ? snapshotToStyleInfo(choiceStyle) : null
+      // Style texts may hold inline-choice markers: render them after
       const styledPrompts = choiceStyle
-        ? withChoiceStyle(pickedPrompts, choiceStyle)
+        ? applyWildcardPicks(
+            withChoiceStyle(pickedPrompts, choiceStyle),
+            allPicks,
+            usedMarkers,
+          )
         : pickedPrompts
+      const wildcardPicks = allPicks.filter((p) => usedMarkers.has(p.id))
       // LoRAs: ComfyUI gets keywords + the merged list; NAI only loses the
       // style markers; a workflow without a 87 LoRA node is treated like NAI
       const { prompts: resolvedPrompts, loras: appliedLoras } = applyImageLoras(

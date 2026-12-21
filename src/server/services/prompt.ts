@@ -60,7 +60,9 @@ import {
   normalizeMode,
   parseWildcardOptions,
   previewWildcardPrompts,
+  previewWildcardText,
   replaceBundleRefs,
+  replaceInlineChoices,
   wildcardMarker,
 } from '@/lib/wildcard'
 import { effectivePresence } from '@/lib/scene-characters'
@@ -157,17 +159,22 @@ export function previewResolvedPrompts<T extends ResolvedPrompts>(
   // single style's negative is appended to the final negative
   const choice = prompts.styleChoice
   if (choice && choice.styles.length > 0) {
+    // Style texts may hold inline-choice markers
+    const w = prompts.wildcards
     return {
       ...shown,
-      generalPrompt: prependStylePrompt(
-        shown.generalPrompt,
-        previewStylePrompt(choice),
+      generalPrompt: previewWildcardText(
+        prependStylePrompt(shown.generalPrompt, previewStylePrompt(choice)),
+        w,
       ),
       negativePrompt:
         choice.pick === 'single'
-          ? appendStyleNegative(
-              shown.negativePrompt,
-              snapshotToStyleInfo(choice.styles[0]),
+          ? previewWildcardText(
+              appendStyleNegative(
+                shown.negativePrompt,
+                snapshotToStyleInfo(choice.styles[0]),
+              ),
+              w,
             )
           : shown.negativePrompt,
     }
@@ -278,15 +285,42 @@ class BundleResolver {
     return wildcardMarker(id)
   }
 
+  /** An inline `||a|b||` choice: a random entry with already resolved options */
+  private addInline(options: Array<string>): string {
+    const id = this.wildcards.length
+    this.wildcards.push({
+      id,
+      bundle: '',
+      inline: true,
+      mode: 'random',
+      options,
+    })
+    return wildcardMarker(id)
+  }
+
   /**
-   * Resolve bundles, then (when given) `@{slot:...}` placeholders. Wildcard
-   * choice comes first so options can still hold slots. Slot values may hold
-   * wildcard refs too (their text-bundle refs stay literal, as before).
+   * Resolve bundles, then (when given) `@{slot:...}` placeholders, then inline
+   * `||a|b||` choices in the result (so choices coming from slot values, text
+   * bundles, bundle option lines or parts fragments all count; their options
+   * are already resolved). Wildcard choice comes first so options can still
+   * hold slots. Slot values may hold wildcard refs too (their text-bundle refs
+   * stay literal, as before).
    */
   resolve(
     template: string,
     placeholders?: Record<string, string>,
     allowWildcard = true,
+  ): string {
+    return replaceInlineChoices(
+      this.resolveRefs(template, placeholders, allowWildcard),
+      (options) => this.addInline(options),
+    )
+  }
+
+  private resolveRefs(
+    template: string,
+    placeholders: Record<string, string> | undefined,
+    allowWildcard: boolean,
   ): string {
     const onRef = (ref: ParsedBundleRef) => {
       if (ref.bundle.kind !== 'wildcard') {
@@ -337,14 +371,15 @@ class BundleResolver {
   /**
    * A style's prompt / negative (Params / scene style choice): text bundles
    * inlined, `@{slot:...}` filled with the scene values (text bundles in those
-   * values inlined too). Wildcard references resolve to '' — a style is one
-   * fixed text; the per-image pick happens between styles, not inside one.
+   * values inlined too). Wildcard bundle references resolve to ''; inline
+   * `||a|b||` choices become markers the generation loop picks per image
+   * after putting the picked style in.
    */
   resolveStyleText(
     text: string,
     placeholders?: Record<string, string>,
   ): string {
-    if (!text.includes('@{')) return text
+    if (!text.includes('@{') && !text.includes('||')) return text
     if (!placeholders) return this.resolve(text, undefined, false)
     const values = Object.fromEntries(
       Object.entries(placeholders).map(([k, v]) => [
