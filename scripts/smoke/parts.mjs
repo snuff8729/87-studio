@@ -18,10 +18,12 @@
 //  15-20. nested areas, fragment areas, item variables, presets <-> images,
 //      empty-item indicators
 //  21. hair: Hair tab items (kind=hair, no cover rules), library default hair
-//      + preview, preset with hair -> slot default outfit, scene hair line
+//      + preview, preset with hair -> slot default outfit (a hair-less preset
+//      keeps the hair), scene hair line
 //      (source, "Replace for this scene" keeps the hair, No hair / back to
 //      follow), generation hairEntry / item + preset links, image detail,
-//      gallery "Hair:" chip, 390px screenshot
+//      gallery "Hair:" chip, delete dialog of a default hair (not "unused"),
+//      390px screenshot
 // The DB is only opened read-only for cross-checks. Console / page errors fail.
 //
 // REFUSES to run unless the server shows the MOCK badge (NAI_MOCK=1) and the
@@ -2053,6 +2055,30 @@ try {
     (await page.locator(`[data-hair-section] [data-hair-row][data-hair-id="${ponyId}"]`).count()) === 1,
     'Chars tab hair row shows the ponytail',
   )
+  // Finding 2: a hair-less preset keeps the current hair
+  await page.getByRole('button', { name: 'Load preset' }).first().click()
+  await page.getByRole('menuitem', { name: 'Smoke Red' }).click()
+  await until(
+    () => {
+      const e = entriesOf(q1('select outfit_item_ids o from characters where id = ?', slotH.id).o)
+      return e.length === 2 && e[0].id === ponyId && e[1].id === teeId && e[1].vars?.colour === 'red'
+    },
+    8000,
+    'slot default outfit = [ponytail, tee colour=red]',
+  )
+  check(true, 'Load a hair-less preset (Smoke Red) keeps the slot hair: [ponytail, tee red] (DB)')
+  check(
+    (await page.locator(`[data-hair-section] [data-hair-row][data-hair-id="${ponyId}"]`).count()) === 1,
+    'Chars tab hair row still shows the ponytail',
+  )
+  // back to [ponytail, tee] for the next checks
+  await page.getByRole('button', { name: 'Load preset' }).first().click()
+  await page.getByRole('menuitem', { name: 'Smoke Hair Look' }).click()
+  await until(
+    () => JSON.stringify(entriesOf(q1('select outfit_item_ids o from characters where id = ?', slotH.id).o)) === JSON.stringify([{ id: ponyId }, { id: teeId }]),
+    8000,
+    'slot default outfit back to [ponytail, tee]',
+  )
 
   // D. scene Parts: hair line "Ponytail · Default outfit"
   await open(`/workspace/${PROJECT2}?scene=${S2}`)
@@ -2148,6 +2174,31 @@ try {
   const hchip = page.locator('[data-filter-chip="outfit-item"]')
   await hchip.waitFor({ timeout: 8000 })
   check(/Hair: Smoke Ponytail/.test(await hchip.innerText()), `gallery chip "${(await hchip.innerText()).trim()}"`)
+
+  // Finding 1: deleting a hair that is a library default hair / scene hair is
+  // not "unused" (dialog cancelled, nothing deleted)
+  await open(`/characters?tab=hair&id=${updoId}`)
+  const urow = page.locator('[data-list-row]').filter({ hasText: 'Smoke Half Updo' }).first()
+  await urow.waitFor({ timeout: 8000 })
+  await urow.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Delete' }).click()
+  const udlg = page.getByRole('alertdialog')
+  await udlg.waitFor()
+  const utxt = await until(
+    async () => {
+      const s = (await udlg.innerText()).replace(/\s+/g, ' ')
+      return /Default hair of 1 library characters/.test(s) ? s : null
+    },
+    6000,
+    'delete dialog mentions the default hair',
+  )
+  check(
+    !!utxt && !/not used anywhere/.test(utxt) && /Used by \d+ characters/.test(utxt),
+    `delete dialog for a default hair: "${(utxt ?? '').trim().slice(0, 240)}"`,
+  )
+  await udlg.getByRole('button', { name: 'Cancel' }).click()
+  await udlg.waitFor({ state: 'hidden', timeout: 5000 })
+  check(!!q1('select id from outfit_items where id = ?', updoId), 'cancelled: Half Updo still exists')
 
   // H. 390: scene Parts with the hair line
   const mp = await newPage(390, 844)
