@@ -32,6 +32,8 @@ export interface CoverRule {
 }
 export interface PartsItem {
   id: number
+  /** 'hair' = hair item (no cover rules, composed separately); absent = outfit */
+  kind?: 'outfit' | 'hair'
   conditions: Condition
   fragments: Array<PartsFragment>
   /** Body areas the item occupies (optional: absent = none) */
@@ -71,6 +73,7 @@ export interface AreaNode {
 
 export const CHAR_TOKEN = '@{char}'
 export const OUTFIT_TOKEN = '@{outfit}'
+export const HAIR_TOKEN = '@{hair}'
 const VAR_TOKEN_RE = /@\{var:([^}]*)\}/g
 
 // ─── Areas tree ─────────────────────────────────────────────────────────────
@@ -342,8 +345,8 @@ export function matchesCondition(
   return true
 }
 
-function cleanText(text: string): string {
-  return text
+function cleanText(text: string, keepHair: boolean): string {
+  return (keepHair ? text : text.split(HAIR_TOKEN).join(''))
     .split(CHAR_TOKEN)
     .join('')
     .split(OUTFIT_TOKEN)
@@ -356,9 +359,10 @@ function cleanText(text: string): string {
 /**
  * Fragment text -> output text. Item fragments substitute `@{var:name}` with the
  * resolved value (unknown -> ''); in character fragments the token is stripped.
+ * `@{hair}` stays in character fragments (hair placement), stripped in items.
  */
 function fragmentText(f: PartsFragment, vars: Record<string, string> | null) {
-  return cleanText(substituteVars(f.text, vars ?? undefined))
+  return cleanText(substituteVars(f.text, vars ?? undefined), vars === null)
 }
 
 function joinFragments(
@@ -474,12 +478,16 @@ export function composeParts(args: {
   axes: Array<PartsAxis>
   character: PartsCharacter | null
   items: Array<PartsItem>
+  /** Resolved hair item: innermost for occlusion, its text kept separate */
+  hair?: PartsItem | null
   values: AxisValues
   /** Library areas (parents enable child expansion); numbers = known ids only */
   areas?: Array<AreaNode> | Array<number>
 }): {
   char: string
   outfit: string
+  /** Hair item text ('' when none / hidden / empty) */
+  hair: string
   /** Fully hidden item ids */
   hiddenItemIds: Array<number>
   hidden: Array<HiddenItem>
@@ -493,7 +501,10 @@ export function composeParts(args: {
    */
   emptyItemIds: Array<number>
 } {
-  const { axes, character, items, values } = args
+  const { axes, character, values } = args
+  // Hair has no cover rules and is the innermost item
+  const hairItem = args.hair ? { ...args.hair, coverRules: [] } : null
+  const items = hairItem ? [hairItem, ...args.items] : args.items
   const char = character
     ? joinFragments(character.fragments, values, axes, null).join(', ')
     : ''
@@ -503,6 +514,7 @@ export function composeParts(args: {
     items: vis,
   } = visibleItems(items, values, axes, args.areas)
   const byItem = new Map(vis.map((v) => [v.itemId, v]))
+  const hairParts: Array<string> = []
   const outfitParts: Array<string> = []
   const contributingItemIds: Array<number> = []
   const partial: Array<PartialItem> = []
@@ -517,7 +529,7 @@ export function composeParts(args: {
       skip,
     )
     if (texts.length > 0) contributingItemIds.push(item.id)
-    outfitParts.push(...texts)
+    ;(item === hairItem ? hairParts : outfitParts).push(...texts)
     if (v && v.hiddenFragmentIds.length > 0) {
       partial.push({
         itemId: item.id,
@@ -530,6 +542,7 @@ export function composeParts(args: {
   return {
     char,
     outfit: outfitParts.join(', '),
+    hair: hairParts.join(', '),
     hiddenItemIds: hidden.map((h) => h.itemId),
     hidden,
     partial,
@@ -584,20 +597,45 @@ function replaceToken(prompt: string, token: string, part: string): string {
  * Place the composed parts into the slot's free prompt. Tokens are replaced in
  * place; a part whose token is absent is prepended (char, outfit, free).
  * Nothing to add and no tokens → the prompt is returned unchanged.
+ *
+ * Hair goes to `@{hair}` in the character text, else `@{hair}` in the free
+ * prompt, else the end of the character text (`char, hair`; hair alone when the
+ * character text is empty). Only one place receives it; other tokens are removed.
  */
 export function applyParts(
   freePrompt: string,
-  parts: { char: string; outfit: string },
+  parts: { char: string; outfit: string; hair?: string },
 ): string {
+  const hair = parts.hair ?? ''
   const hasChar = freePrompt.includes(CHAR_TOKEN)
   const hasOutfit = freePrompt.includes(OUTFIT_TOKEN)
-  if (!hasChar && !hasOutfit && !parts.char && !parts.outfit) return freePrompt
+  const freeHasHair = freePrompt.includes(HAIR_TOKEN)
+  if (
+    !hasChar &&
+    !hasOutfit &&
+    !freeHasHair &&
+    !parts.char &&
+    !parts.outfit &&
+    !hair
+  )
+    return freePrompt
 
-  let result = replaceToken(freePrompt, CHAR_TOKEN, parts.char)
+  let char = parts.char
+  let free = freePrompt
+  if (char.includes(HAIR_TOKEN)) {
+    char = replaceToken(char, HAIR_TOKEN, hair)
+    free = replaceToken(free, HAIR_TOKEN, '')
+  } else if (freeHasHair) {
+    free = replaceToken(free, HAIR_TOKEN, hair)
+  } else if (hair) {
+    char = char ? `${char}, ${hair}` : hair
+  }
+
+  let result = replaceToken(free, CHAR_TOKEN, char)
   result = replaceToken(result, OUTFIT_TOKEN, parts.outfit)
 
   const prepend: Array<string> = []
-  if (!hasChar && parts.char) prepend.push(parts.char)
+  if (!hasChar && char) prepend.push(char)
   if (!hasOutfit && parts.outfit) prepend.push(parts.outfit)
   if (prepend.length === 0) return result
 

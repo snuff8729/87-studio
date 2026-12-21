@@ -1,0 +1,180 @@
+import { describe, expect, it } from 'vitest'
+import {
+  normalizeHairEntries,
+  parseSceneHair,
+  presetMatchesOutfit,
+  resolveHair,
+  splitHair,
+} from '@/lib/hair'
+
+const HAIR = new Set([100, 101])
+const isHair = (id: number) => HAIR.has(id)
+const vars = () => undefined
+
+describe('parseSceneHair', () => {
+  it('parses none, entry, null', () => {
+    expect(parseSceneHair('"none"')).toBe('none')
+    expect(parseSceneHair('{"id":100,"vars":{"c":"x"}}')).toEqual({
+      id: 100,
+      vars: { c: 'x' },
+    })
+    expect(parseSceneHair(null)).toBeNull()
+    expect(parseSceneHair('garbage')).toBeNull()
+  })
+  it('accepts values as well as JSON strings', () => {
+    expect(parseSceneHair('none')).toBe('none')
+    expect(parseSceneHair({ id: 101 })).toEqual({ id: 101 })
+    expect(parseSceneHair({ id: 'x' })).toBeNull()
+    expect(parseSceneHair([{ id: 1 }])).toBeNull()
+  })
+})
+
+describe('splitHair', () => {
+  it('splitHair keeps first hair only', () => {
+    expect(
+      splitHair([{ id: 1 }, { id: 100 }, { id: 2 }, { id: 101 }], isHair),
+    ).toEqual({ hair: { id: 100 }, outfit: [{ id: 1 }, { id: 2 }] })
+  })
+  it('no hair → outfit unchanged', () => {
+    expect(splitHair([{ id: 1 }, { id: 2 }], isHair)).toEqual({
+      hair: null,
+      outfit: [{ id: 1 }, { id: 2 }],
+    })
+  })
+  it('normalize puts hair first', () => {
+    expect(normalizeHairEntries([{ id: 1 }, { id: 101 }], isHair)).toEqual([
+      { id: 101 },
+      { id: 1 },
+    ])
+  })
+})
+
+describe('resolveHair', () => {
+  const base = {
+    sceneHair: null,
+    sceneOutfit: null,
+    slotOutfit: [],
+    characterDefault: null,
+    isHair,
+  }
+  it('scene pick wins', () => {
+    expect(
+      resolveHair({
+        ...base,
+        sceneHair: { id: 101 },
+        slotOutfit: [{ id: 100 }],
+      }),
+    ).toEqual({ entry: { id: 101 }, source: 'scene' })
+  })
+  it('scene none', () => {
+    expect(
+      resolveHair({
+        ...base,
+        sceneHair: 'none',
+        characterDefault: { id: 100 },
+      }),
+    ).toEqual({ entry: null, source: 'none' })
+  })
+  it('scene outfit hair beats slot outfit', () => {
+    expect(
+      resolveHair({
+        ...base,
+        sceneOutfit: [{ id: 101 }],
+        slotOutfit: [{ id: 100 }],
+      }).source,
+    ).toBe('scene-outfit')
+  })
+  it('scene outfit without hair falls to slot outfit hair', () => {
+    expect(
+      resolveHair({
+        ...base,
+        sceneOutfit: [{ id: 1 }],
+        slotOutfit: [{ id: 100 }],
+      }),
+    ).toEqual({ entry: { id: 100 }, source: 'slot-outfit' })
+  })
+  it('character default last', () => {
+    expect(
+      resolveHair({
+        ...base,
+        slotOutfit: [{ id: 1 }],
+        characterDefault: { id: 100 },
+      }).source,
+    ).toBe('character')
+  })
+  it('nothing set → null source', () => {
+    expect(resolveHair(base)).toEqual({ entry: null, source: null })
+  })
+  it('resolveHair skips unknown ids', () => {
+    expect(
+      resolveHair({
+        ...base,
+        sceneHair: { id: 999 },
+        characterDefault: { id: 100 },
+      }),
+    ).toEqual({ entry: { id: 100 }, source: 'character' })
+    expect(resolveHair({ ...base, characterDefault: { id: 999 } })).toEqual({
+      entry: null,
+      source: null,
+    })
+  })
+})
+
+describe('presetMatchesOutfit', () => {
+  it('preset without hair ignores hair', () => {
+    expect(
+      presetMatchesOutfit([{ id: 1 }], [{ id: 1 }], { id: 100 }, isHair, vars),
+    ).toBe(true)
+  })
+  it('preset with hair requires same hair', () => {
+    expect(
+      presetMatchesOutfit(
+        [{ id: 100 }, { id: 1 }],
+        [{ id: 1 }],
+        { id: 101 },
+        isHair,
+        vars,
+      ),
+    ).toBe(false)
+    expect(
+      presetMatchesOutfit(
+        [{ id: 100 }, { id: 1 }],
+        [{ id: 1 }],
+        { id: 100 },
+        isHair,
+        vars,
+      ),
+    ).toBe(true)
+    expect(
+      presetMatchesOutfit(
+        [{ id: 100 }, { id: 1 }],
+        [{ id: 1 }],
+        null,
+        isHair,
+        vars,
+      ),
+    ).toBe(false)
+  })
+  it('preset hair compares resolved variable values', () => {
+    const itemVars = (id: number) =>
+      id === 100 ? [{ name: 'color', default: 'red' }] : undefined
+    const preset = [{ id: 100, vars: { color: 'red' } }, { id: 1 }]
+    expect(
+      presetMatchesOutfit(preset, [{ id: 1 }], { id: 100 }, isHair, itemVars),
+    ).toBe(true)
+    expect(
+      presetMatchesOutfit(
+        preset,
+        [{ id: 1 }],
+        { id: 100, vars: { color: 'blue' } },
+        isHair,
+        itemVars,
+      ),
+    ).toBe(false)
+  })
+  it('hair-only preset never matches', () => {
+    expect(
+      presetMatchesOutfit([{ id: 100 }], [], { id: 100 }, isHair, vars),
+    ).toBe(false)
+  })
+})
