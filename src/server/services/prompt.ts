@@ -12,6 +12,7 @@ import {
 import { createLogger } from './logger'
 import { loadLibraryData } from './parts'
 import type { AxisValues, OutfitEntry } from '@/lib/character-parts'
+import type { HairSource, SceneHair } from '@/lib/hair'
 import type { PositionSpec } from '@/lib/character-positions'
 import type { BundleDef, ParsedBundleRef, WildcardEntry } from '@/lib/wildcard'
 import type { StyleEngine } from '@/lib/style-bundles'
@@ -63,6 +64,7 @@ import {
   wildcardMarker,
 } from '@/lib/wildcard'
 import { effectivePresence } from '@/lib/scene-characters'
+import { parseSceneHair, resolveHair, splitHair } from '@/lib/hair'
 import { parseLoraOff, parseLoras, sanitizeLoras } from '@/lib/loras'
 
 const log = createLogger('prompt')
@@ -95,8 +97,12 @@ export interface ResolvedPrompts {
       coveredBy: Array<number>
       details: Array<{ fragmentId: number; coveredBy: Array<number> }>
     }>
-    /** Effective outfit entries before occlusion (parts slots only) */
+    /** Effective outfit entries before occlusion, hair excluded (parts slots only) */
     outfitEntries?: Array<OutfitEntry>
+    /** Resolved hair entry (parts slots only) */
+    hairEntry?: OutfitEntry
+    /** Where the hair came from (parts slots only; 'none' = scene "no hair") */
+    hairSource?: HairSource
     /** Linked library character (parts slots only) */
     libraryCharacterId?: number
     /** Outfit items that contributed at least one fragment (not hidden) */
@@ -356,7 +362,8 @@ type Library = ReturnType<typeof loadLibraryData>
 
 /**
  * Compose one character slot's library parts (rule 0): effective axis values,
- * occlusion and the `@{char}` / `@{outfit}` placement. `axisLayers` are merged
+ * hair priority, occlusion and the `@{char}` / `@{hair}` / `@{outfit}`
+ * placement. `axisLayers` are merged
  * in order on top of the axis defaults (later wins). A slot without a library
  * link and with an empty default outfit has parts off entirely.
  */
@@ -368,6 +375,8 @@ export function composeSlotParts(
     defaultOutfit: Array<OutfitEntry>
     /** Replaces the default outfit when set (scene override) */
     outfitOverride?: Array<OutfitEntry> | null
+    /** Scene hair (scene override): null/absent = follow */
+    sceneHair?: SceneHair
     axisLayers: Array<AxisValues>
   },
 ) {
@@ -378,25 +387,38 @@ export function composeSlotParts(
       : null
   const partsActive =
     input.libraryCharacterId != null || input.defaultOutfit.length > 0
+  const itemById = new Map(library.items.map((i) => [i.id, i]))
+  const isHair = (id: number) => itemById.get(id)?.kind === 'hair'
+  const hair = partsActive
+    ? resolveHair({
+        sceneHair: input.sceneHair ?? null,
+        sceneOutfit: input.outfitOverride ?? null,
+        slotOutfit: input.defaultOutfit,
+        characterDefault: libChar?.defaultHair ?? null,
+        isHair,
+      })
+    : { entry: null, source: null }
   const outfitEntries = !partsActive
     ? []
-    : (input.outfitOverride ?? input.defaultOutfit)
-  const outfit = outfitEntries.flatMap((e) => {
-    const item = library.items.find((i) => i.id === e.id)
+    : splitHair(input.outfitOverride ?? input.defaultOutfit, isHair).outfit
+  const toItem = (e: OutfitEntry) => {
+    const item = itemById.get(e.id)
     return item
-      ? [{ ...item, varValues: resolveVarValues(item.variables, e.vars) }]
-      : []
-  })
-  const axes = relevantAxes(
-    library.axes,
-    libChar?.id ?? null,
-    outfit.map((i) => i.id),
-  )
+      ? { ...item, varValues: resolveVarValues(item.variables, e.vars) }
+      : null
+  }
+  const outfit = outfitEntries.flatMap((e) => toItem(e) ?? [])
+  const hairItem = hair.entry ? toItem(hair.entry) : null
+  const axes = relevantAxes(library.axes, libChar?.id ?? null, [
+    ...(hairItem ? [hairItem.id] : []),
+    ...outfit.map((i) => i.id),
+  ])
   const values = effectiveAxisValues(axes, input.axisLayers)
   const parts = composeParts({
     axes,
     character: libChar,
     items: outfit,
+    hair: hairItem,
     values,
     areas: library.areas,
   })
@@ -404,6 +426,7 @@ export function composeSlotParts(
     libChar,
     partsActive,
     outfitEntries,
+    hair,
     values,
     parts,
     composedPrompt: applyParts(input.charPrompt, parts),
@@ -415,7 +438,7 @@ export function partsRecord(
   library: Library,
   s: ReturnType<typeof composeSlotParts>,
 ) {
-  const { libChar, parts, outfitEntries, values } = s
+  const { libChar, parts, outfitEntries, values, hair } = s
   return {
     axisValues: values,
     hiddenItems: parts.hidden,
@@ -425,6 +448,8 @@ export function partsRecord(
     outfitEntries: outfitEntries.filter((e) =>
       library.items.some((i) => i.id === e.id),
     ),
+    ...(hair.entry && { hairEntry: hair.entry }),
+    ...(hair.source && { hairSource: hair.source }),
     ...(libChar && { libraryCharacterId: libChar.id }),
     outfitItemIds: parts.contributingItemIds,
   }
@@ -546,6 +571,7 @@ export function synthesizePrompts(
         overrideRow?.outfitItemIds != null
           ? parseOutfitEntries(overrideRow.outfitItemIds)
           : null,
+      sceneHair: parseSceneHair(overrideRow?.hair),
       axisLayers: [
         parseAxisValues(char.axisValues),
         sceneAxisValues,

@@ -5,6 +5,7 @@ import { eq, max } from 'drizzle-orm'
 import { db } from '../../db'
 import { characterSceneOverrides, characters } from '../../db/schema'
 import { createLogger } from '../logger'
+import { normalizeOutfitForStorage } from './library'
 import type { PositionSpec } from '@/lib/character-positions'
 import type { OutfitEntry } from '@/lib/character-parts'
 import type { Appearance } from '@/lib/scene-characters'
@@ -87,7 +88,11 @@ export async function updateCharacter(
         ? { loras: JSON.stringify(sanitizeLoras(loras)) }
         : {}),
       ...(outfitItemIds !== undefined
-        ? { outfitItemIds: stringifyOutfitEntries(outfitItemIds) }
+        ? {
+            outfitItemIds: stringifyOutfitEntries(
+              normalizeOutfitForStorage(outfitItemIds),
+            ),
+          }
         : {}),
       ...(axisValues !== undefined
         ? { axisValues: JSON.stringify(axisValues) }

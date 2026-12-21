@@ -20,7 +20,9 @@ import {
   cleanConditions,
   copyOwnerContents,
   fragmentOut,
+  itemKind,
   remapAxisValues,
+  remapHairEntry,
   remapOutfitEntries,
   renameItemVariable,
 } from '../parts'
@@ -41,12 +43,64 @@ import {
   stringifyOutfitEntries,
 } from '@/lib/character-parts'
 import { sanitizeLoras } from '@/lib/loras'
+import {
+  normalizeHairEntries,
+  parseHairEntry,
+  parseSceneHair,
+} from '@/lib/hair'
 import { nextCopyName } from '@/lib/scene-templates'
 
 const outfitEntryIdsOf = (raw: string | null) =>
   parseOutfitEntries(raw).map((e) => e.id)
 
 const log = createLogger('fn.library')
+
+type Reader = Pick<typeof db, 'select'>
+
+/** Ids of hair items (kind = 'hair'). */
+export function hairItemIds(tx: Reader = db): Set<number> {
+  return new Set(
+    tx
+      .select({ id: outfitItems.id })
+      .from(outfitItems)
+      .where(eq(outfitItems.kind, 'hair'))
+      .all()
+      .map((r) => r.id),
+  )
+}
+
+/** Outfit entries in storage form: at most one hair, first (`[hair?, ...outfit]`). */
+export function normalizeOutfitForStorage(
+  entries: ReadonlyArray<OutfitEntry>,
+  tx: Reader = db,
+): Array<OutfitEntry> {
+  const hair = hairItemIds(tx)
+  return normalizeHairEntries(parseOutfitEntries(entries), (id) =>
+    hair.has(id),
+  )
+}
+
+/** Clean hair entry, or throws `NOT_A_HAIR_ITEM` when the id is not a hair item. */
+export function validHairEntry(
+  entry: OutfitEntry,
+  tx: Reader = db,
+): OutfitEntry {
+  const clean = parseHairEntry(entry)
+  if (!clean || !hairItemIds(tx).has(clean.id))
+    throw new Error('NOT_A_HAIR_ITEM')
+  return clean
+}
+
+/** Id of the seeded "Hair" body area (none → null). */
+function hairAreaId(): number | null {
+  return (
+    db
+      .select({ id: libraryAreas.id })
+      .from(libraryAreas)
+      .where(eq(libraryAreas.name, 'Hair'))
+      .get()?.id ?? null
+  )
+}
 
 export function nextSort(
   table:
@@ -90,14 +144,23 @@ export async function updateLibraryCharacter(data: {
   thumbnailImageId?: number | null
   /** Character LoRAs (follow every linked slot / Quick character) */
   loras?: Array<LoraEntry>
+  /** Default hair (a hair item entry); null = none */
+  defaultHair?: OutfitEntry | null
 }) {
-  const { id, loras, ...updates } = data
+  const { id, loras, defaultHair, ...updates } = data
+  const hair =
+    defaultHair === undefined
+      ? undefined
+      : defaultHair === null
+        ? null
+        : JSON.stringify(validHairEntry(defaultHair))
   db.update(libraryCharacters)
     .set({
       ...updates,
       ...(loras !== undefined
         ? { loras: JSON.stringify(sanitizeLoras(loras)) }
         : {}),
+      ...(hair !== undefined ? { defaultHair: hair } : {}),
       updatedAt: now(),
     })
     .where(eq(libraryCharacters.id, id))
@@ -129,16 +192,25 @@ export async function createOutfitItem(data: {
   areaIds?: Array<number>
   coverRules?: Array<CoverRule>
   variables?: Array<ItemVariable>
+  /** Fixed at creation. Hair: no cover rules, default area "Hair" */
+  kind?: 'outfit' | 'hair'
 }) {
+  const kind = itemKind(data.kind)
+  const hairArea = kind === 'hair' ? hairAreaId() : null
+  const areaIds =
+    data.areaIds ?? (kind === 'hair' && hairArea != null ? [hairArea] : [])
   return db
     .insert(outfitItems)
     .values({
       name: data.name,
       description: data.description ?? null,
       projectId: data.projectId ?? null,
+      kind,
       conditions: JSON.stringify(data.conditions ?? {}),
-      areaIds: JSON.stringify(data.areaIds ?? []),
-      coverRules: JSON.stringify(data.coverRules ?? []),
+      areaIds: JSON.stringify(areaIds),
+      coverRules: JSON.stringify(
+        kind === 'hair' ? [] : (data.coverRules ?? []),
+      ),
       variables: JSON.stringify(parseVariables(data.variables ?? [])),
       sortOrder: nextSort('outfit_items'),
     })
@@ -158,9 +230,24 @@ export async function updateOutfitItem(data: {
   /** Variable renames: fragment tokens + stored entry values follow */
   renames?: Array<{ from: string; to: string }>
 }) {
-  const { id, conditions, areaIds, coverRules, variables, renames, ...rest } =
-    data
+  const {
+    id,
+    conditions,
+    areaIds,
+    coverRules: inputCoverRules,
+    variables,
+    renames,
+    ...rest
+  } = data
   db.transaction((tx) => {
+    const row = tx
+      .select({ kind: outfitItems.kind })
+      .from(outfitItems)
+      .where(eq(outfitItems.id, id))
+      .get()
+    // Hair items never cover
+    const coverRules =
+      itemKind(row?.kind) === 'hair' ? undefined : inputCoverRules
     for (const r of renames ?? []) {
       if (r.from !== r.to) renameItemVariable(tx, id, r.from, r.to)
     }
@@ -195,9 +282,49 @@ export async function deleteOutfitItem(id: number) {
         ),
       )
       .run()
+    const row = tx
+      .select({ kind: outfitItems.kind })
+      .from(outfitItems)
+      .where(eq(outfitItems.id, id))
+      .get()
+    if (itemKind(row?.kind) === 'hair') clearHairReferences(tx, id)
     tx.delete(outfitItems).where(eq(outfitItems.id, id)).run()
   })
   return { success: true }
+}
+
+/** Library default hair / scene hair pointing at a deleted hair item → NULL. */
+function clearHairReferences(
+  tx: Pick<typeof db, 'select' | 'update'>,
+  itemId: number,
+): void {
+  for (const c of tx
+    .select({
+      id: libraryCharacters.id,
+      defaultHair: libraryCharacters.defaultHair,
+    })
+    .from(libraryCharacters)
+    .all()) {
+    if (parseHairEntry(c.defaultHair)?.id !== itemId) continue
+    tx.update(libraryCharacters)
+      .set({ defaultHair: null, updatedAt: now() })
+      .where(eq(libraryCharacters.id, c.id))
+      .run()
+  }
+  for (const o of tx
+    .select({
+      id: characterSceneOverrides.id,
+      hair: characterSceneOverrides.hair,
+    })
+    .from(characterSceneOverrides)
+    .all()) {
+    const h = parseSceneHair(o.hair)
+    if (!h || h === 'none' || h.id !== itemId) continue
+    tx.update(characterSceneOverrides)
+      .set({ hair: null })
+      .where(eq(characterSceneOverrides.id, o.id))
+      .run()
+  }
 }
 
 // ─── Fragments ──────────────────────────────────────────────────────────────
@@ -334,6 +461,7 @@ export async function duplicateLibraryCharacter(id: number) {
         thumbnailImageId: null,
         sortOrder: (src.sortOrder ?? 0) + 1,
         loras: src.loras,
+        defaultHair: src.defaultHair,
       })
       .returning()
       .get()
@@ -358,6 +486,7 @@ export async function duplicateOutfitItem(id: number) {
         description: src.description,
         projectId: src.projectId,
         thumbnailImageId: null,
+        kind: src.kind,
         conditions: '{}',
         areaIds: src.areaIds ?? '[]',
         variables: src.variables ?? '[]',
@@ -565,7 +694,7 @@ export async function createPreset(data: {
   /** Entries (item id + variable values) */
   itemIds?: Array<OutfitEntry>
 }) {
-  const entries = parseOutfitEntries(data.itemIds ?? [])
+  const entries = normalizeOutfitForStorage(data.itemIds ?? [])
   const row = db
     .insert(outfitPresets)
     .values({
@@ -591,7 +720,9 @@ export async function updatePreset(data: {
     .set({
       ...rest,
       ...(itemIds !== undefined
-        ? { itemIds: stringifyOutfitEntries(itemIds) }
+        ? {
+            itemIds: stringifyOutfitEntries(normalizeOutfitForStorage(itemIds)),
+          }
         : {}),
       updatedAt: now(),
     })
@@ -636,6 +767,8 @@ export async function detachCharacterSlot(data: { characterSlotId: number }) {
         values: new Map<number, number>(),
       }
       let libraryCharacterId = slot.libraryCharacterId
+      let libCopy: { id: number; defaultHair: string | null } | null = null
+      let libDefaultHairId: number | null = null
 
       // 1) character
       if (slot.libraryCharacterId != null) {
@@ -655,9 +788,12 @@ export async function detachCharacterSlot(data: { characterSlotId: number }) {
               thumbnailImageId: null,
               sortOrder: lib.sortOrder,
               loras: lib.loras,
+              defaultHair: lib.defaultHair,
             })
             .returning()
             .get()
+          libCopy = copy
+          libDefaultHairId = parseHairEntry(lib.defaultHair)?.id ?? null
           const r = copyOwnerContents(
             tx,
             { characterId: lib.id },
@@ -676,10 +812,13 @@ export async function detachCharacterSlot(data: { characterSlotId: number }) {
         .where(eq(characterSceneOverrides.characterId, slot.id))
         .all()
       const usedIds = new Set<number>(outfitEntryIdsOf(slot.outfitItemIds))
+      if (libDefaultHairId != null) usedIds.add(libDefaultHairId)
       for (const o of overrides) {
         if (o.outfitItemIds) {
           outfitEntryIdsOf(o.outfitItemIds).forEach((i) => usedIds.add(i))
         }
+        const h = parseSceneHair(o.hair)
+        if (h && h !== 'none') usedIds.add(h.id)
       }
       const itemMap = new Map<number, number>()
       const used = [...usedIds]
@@ -700,6 +839,7 @@ export async function detachCharacterSlot(data: { characterSlotId: number }) {
             projectId: slot.projectId,
             sourceId: item.id,
             thumbnailImageId: null,
+            kind: item.kind,
             conditions: '{}',
             areaIds: item.areaIds ?? '[]',
             variables: item.variables ?? '[]',
@@ -736,6 +876,15 @@ export async function detachCharacterSlot(data: { characterSlotId: number }) {
         charMap.set(slot.libraryCharacterId, libraryCharacterId)
       }
       const mapIds = (raw: string | null) => remapOutfitEntries(raw, itemMap)
+      const mapHair = (raw: string | null) => remapHairEntry(raw, itemMap)
+      if (libCopy && libCopy.defaultHair) {
+        const next = mapHair(libCopy.defaultHair)
+        if (next !== libCopy.defaultHair)
+          tx.update(libraryCharacters)
+            .set({ defaultHair: next })
+            .where(eq(libraryCharacters.id, libCopy.id))
+            .run()
+      }
       const mapAxes = (raw: string | null) =>
         JSON.stringify(remapAxisValues(parseAxisValues(raw), maps))
       const projectSlots = tx
@@ -776,10 +925,15 @@ export async function detachCharacterSlot(data: { characterSlotId: number }) {
         for (const o of slotOverrides) {
           const oOutfit = o.outfitItemIds ? mapIds(o.outfitItemIds) : null
           const oAxes = mapAxes(o.axisValues)
-          if (oOutfit === o.outfitItemIds && oAxes === (o.axisValues ?? '{}'))
+          const oHair = mapHair(o.hair)
+          if (
+            oOutfit === o.outfitItemIds &&
+            oAxes === (o.axisValues ?? '{}') &&
+            oHair === o.hair
+          )
             continue
           tx.update(characterSceneOverrides)
-            .set({ axisValues: oAxes, outfitItemIds: oOutfit })
+            .set({ axisValues: oAxes, outfitItemIds: oOutfit, hair: oHair })
             .where(eq(characterSceneOverrides.id, o.id))
             .run()
         }

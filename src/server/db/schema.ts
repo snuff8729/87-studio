@@ -40,6 +40,8 @@ export const libraryCharacters = sqliteTable(
     sortOrder: integer('sort_order').default(0),
     /** JSON LoraEntry[] (`@/lib/loras`) */
     loras: text('loras').notNull().default('[]'),
+    /** JSON OutfitEntry `{id, vars?}` of a hair item; NULL = no default hair */
+    defaultHair: text('default_hair'),
     createdAt: text('created_at').default(sql`(datetime('now'))`),
     updatedAt: text('updated_at').default(sql`(datetime('now'))`),
   },
@@ -65,6 +67,8 @@ export const outfitItems = sqliteTable(
     coverRules: text('cover_rules').default('[]'),
     /** JSON: Array<{ name: string; default: string }> (`@{var:name}` tokens) */
     variables: text('variables').default('[]'),
+    /** 'outfit' | 'hair' — fixed at creation */
+    kind: text('kind').notNull().default('outfit'),
     sortOrder: integer('sort_order').default(0),
     createdAt: text('created_at').default(sql`(datetime('now'))`),
     updatedAt: text('updated_at').default(sql`(datetime('now'))`),
@@ -300,6 +304,8 @@ export const characterSceneOverrides = sqliteTable(
     /** Prompt used instead of the character's own when presence = 'replace' */
     replacePrompt: text('replace_prompt'),
     replaceNegative: text('replace_negative'),
+    /** JSON SceneHair: NULL = follow, `{id, vars?}` = this scene's hair, `"none"` */
+    hair: text('hair'),
   },
   (table) => [
     uniqueIndex('char_scene_override_unique_idx').on(

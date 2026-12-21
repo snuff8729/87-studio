@@ -5,6 +5,7 @@ import {
   characterSceneOverrides,
   characters,
   generatedImages,
+  generationJobs,
   imageAxisValues,
   imageBundles,
   imageLibraryLinks,
@@ -24,6 +25,8 @@ import type {
   OutfitEntry,
 } from '@/lib/character-parts'
 import type { LoraEntry } from '@/lib/loras'
+import type { HairSource } from '@/lib/hair'
+import type { ResolvedPrompts } from '../services/prompt'
 import { parseOutfitEntries } from '@/lib/character-parts'
 
 // ─── Read ───────────────────────────────────────────────────────────────────
@@ -155,6 +158,16 @@ export type ImageLibraryInfo = {
   bundles: Array<{ id: number; name: string }>
   /** Wildcard picks stored with the image (metadata.wildcards) */
   wildcards: Array<{ bundle: string; mode: string; option: string }>
+  /**
+   * Resolved hair per parts character (job's resolved prompts; deleted hair
+   * items skipped). Absent hair / scene "no hair" → no row.
+   */
+  hair: Array<{
+    id: number
+    name: string
+    source: HairSource
+    characterName: string
+  }>
 }
 
 /** Library data an image was generated from (deleted library rows are skipped). */
@@ -221,8 +234,12 @@ export const getImageLibraryInfo = createServerFn({ method: 'GET' })
       .where(eq(imageBundles.imageId, data.imageId))
       .all()
     const row = db
-      .select({ metadata: generatedImages.metadata })
+      .select({
+        metadata: generatedImages.metadata,
+        resolvedPrompts: generationJobs.resolvedPrompts,
+      })
       .from(generatedImages)
+      .leftJoin(generationJobs, eq(generatedImages.jobId, generationJobs.id))
       .where(eq(generatedImages.id, data.imageId))
       .get()
     let wildcards: ImageLibraryInfo['wildcards'] = []
@@ -241,8 +258,48 @@ export const getImageLibraryInfo = createServerFn({ method: 'GET' })
     } catch {
       // unreadable metadata: no wildcard picks
     }
-    return { characters, items, presets, axes, bundles, wildcards }
+    return {
+      characters,
+      items,
+      presets,
+      axes,
+      bundles,
+      wildcards,
+      hair: imageHair(row?.resolvedPrompts),
+    }
   })
+
+function imageHair(raw: string | null | undefined): ImageLibraryInfo['hair'] {
+  let prompts: Partial<ResolvedPrompts> = {}
+  try {
+    prompts = JSON.parse(raw ?? '{}') as Partial<ResolvedPrompts>
+  } catch {
+    return []
+  }
+  const picks = (prompts.characterPrompts ?? []).flatMap((c) =>
+    c.hairEntry && c.hairSource
+      ? [{ id: c.hairEntry.id, source: c.hairSource, characterName: c.name }]
+      : [],
+  )
+  if (picks.length === 0) return []
+  const names = new Map(
+    db
+      .select({ id: outfitItems.id, name: outfitItems.name })
+      .from(outfitItems)
+      .where(
+        inArray(
+          outfitItems.id,
+          picks.map((p) => p.id),
+        ),
+      )
+      .all()
+      .map((r) => [r.id, r.name]),
+  )
+  return picks.flatMap((p) => {
+    const name = names.get(p.id)
+    return name === undefined ? [] : [{ ...p, name }]
+  })
+}
 
 // ─── Characters ─────────────────────────────────────────────────────────────
 
@@ -261,6 +318,8 @@ export const updateLibraryCharacter = createServerFn({ method: 'POST' })
       thumbnailImageId?: number | null
       /** Character LoRAs (follow every linked slot / Quick character) */
       loras?: Array<LoraEntry>
+      /** Default hair (hair item entry); null = none */
+      defaultHair?: OutfitEntry | null
     }) => data,
   )
   .handler(async ({ data }) => libraryWrites.updateLibraryCharacter(data))
@@ -285,6 +344,8 @@ export const createOutfitItem = createServerFn({ method: 'POST' })
       areaIds?: Array<number>
       coverRules?: Array<CoverRule>
       variables?: Array<ItemVariable>
+      /** Fixed at creation */
+      kind?: 'outfit' | 'hair'
     }) => data,
   )
   .handler(async ({ data }) => libraryWrites.createOutfitItem(data))

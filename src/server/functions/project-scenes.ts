@@ -11,6 +11,7 @@ import { deleteImageFiles } from '../services/image'
 import * as sceneWrites from '../services/writes/project-scenes'
 import type { ScenePositionSpec } from '@/lib/character-positions'
 import type { OutfitEntry } from '@/lib/character-parts'
+import type { SceneHair } from '@/lib/hair'
 import type { PresenceSetting } from '@/lib/scene-characters'
 import type { LoraEntry } from '@/lib/loras'
 import type { StyleChoice } from '@/lib/styles'
@@ -139,6 +140,8 @@ export const updateCharacterOverrideParts = createServerFn({ method: 'POST' })
       characterId: number
       axisValues?: Record<string, number>
       outfitItemIds?: Array<OutfitEntry> | null
+      /** Entry / 'none' = this scene's hair, null = follow */
+      hair?: SceneHair
     }) => data,
   )
   .handler(async ({ data }) => sceneWrites.updateCharacterOverrideParts(data))
@@ -260,6 +263,7 @@ export const duplicateProjectScene = createServerFn({ method: 'POST' })
             placeholders: override.placeholders,
             axisValues: override.axisValues,
             outfitItemIds: override.outfitItemIds,
+            hair: override.hair,
             position: override.position,
             presence: override.presence,
             replacePrompt: override.replacePrompt,
