@@ -14,6 +14,7 @@ import {
   replaceInlineChoices,
   resolveBundlesPreview,
   toStoredPicks,
+  usedPicks,
 } from '../wildcard'
 import type { BundleDef, WildcardEntry } from '../wildcard'
 
@@ -314,7 +315,10 @@ describe('inline picks and nested markers', () => {
     const out = applyWildcardPicks(p, picks, used)
     expect(out.generalPrompt).toBe('1girl, red y, q')
     expect(out.generalPrompt).not.toMatch(/@\{wc:|\|\|/)
-    expect([...used].sort()).toEqual([0, 1, 2])
+    // render order: top-level markers in prompt order, then nested ones
+    expect(usedPicks(picks, used).map((x) => x.id)).toEqual([1, 2, 0])
+    // the bundle pick shows the nested choice's pick, not the marker
+    expect(toStoredPicks(usedPicks(picks, used))[0].option).toBe('red y')
   })
   it('records only picks that reached the image', () => {
     const picks = pickWildcards(nested, 1, () => 0)
@@ -322,7 +326,7 @@ describe('inline picks and nested markers', () => {
     expect(applyWildcardPicks(p, picks, used).generalPrompt).toBe(
       '1girl, blue, p',
     )
-    const stored = toStoredPicks(picks, used)
+    const stored = toStoredPicks(usedPicks(picks, used))
     expect(stored.map((s) => s.option)).toEqual(['blue', 'p'])
     expect(stored[1]).toEqual({
       bundle: '',

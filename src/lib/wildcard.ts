@@ -280,23 +280,39 @@ export function previewWildcardPrompts<T extends PromptsLike>(prompts: T): T {
 }
 
 /**
- * Picks for storage in image metadata: only those whose marker made it into
- * the image (`used`, when given — an inline choice inside a bundle option that
- * was not picked is left out), without the transient `id`.
+ * The picks whose marker made it into the image, in render order (`used` from
+ * `applyWildcardPicks`: top-level markers in prompt order, then markers inside
+ * picked options). An inline choice inside a bundle option that was not
+ * picked is left out.
+ */
+export function usedPicks<TPick extends { id: number }>(
+  picks: ReadonlyArray<TPick>,
+  used: ReadonlySet<number>,
+): Array<TPick> {
+  const byId = new Map(picks.map((p) => [p.id, p]))
+  return [...used].flatMap((id) => byId.get(id) ?? [])
+}
+
+/**
+ * Picks for storage in image metadata, without the transient `id`. Markers
+ * inside an option (an inline choice in a bundle option line) are shown with
+ * the option picked for them (`…` in an inline choice's option list).
  */
 export function toStoredPicks(
   picks: ReadonlyArray<WildcardPick & { id: number }>,
-  used?: ReadonlySet<number>,
 ): Array<WildcardPick> {
-  return picks
-    .filter((p) => !used || used.has(p.id))
-    .map(({ bundle, mode, option, index, inline, options }) => ({
-      bundle,
-      mode,
-      option,
-      index,
-      ...(inline && { inline, options }),
-    }))
+  const byId = new Map(picks.map((p) => [p.id, p.option]))
+  const shown = (s: string) => renderMarkers(s, (id) => byId.get(id) ?? '')
+  return picks.map(({ bundle, mode, option, index, inline, options }) => ({
+    bundle,
+    mode,
+    option: shown(option),
+    index,
+    ...(inline && {
+      inline,
+      options: options?.map((o) => renderMarkers(o, () => '…')),
+    }),
+  }))
 }
 
 /** One inline `||a|b||` occurrence: `[start, end)` and its trimmed options */

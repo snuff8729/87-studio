@@ -83,6 +83,7 @@ import {
   applyWildcardPicks,
   pickWildcards,
   toStoredPicks,
+  usedPicks,
 } from '@/lib/wildcard'
 import {
   appendStyleNegative,
@@ -951,7 +952,7 @@ async function processJob(jobId: number) {
             usedMarkers,
           )
         : pickedPrompts
-      const wildcardPicks = allPicks.filter((p) => usedMarkers.has(p.id))
+      const wildcardPicks = usedPicks(allPicks, usedMarkers)
       // LoRAs: ComfyUI gets keywords + the merged list; NAI only loses the
       // style markers; a workflow without a 87 LoRA node is treated like NAI
       const { prompts: resolvedPrompts, loras: appliedLoras } = applyImageLoras(

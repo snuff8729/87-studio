@@ -195,7 +195,7 @@ function InlineChoiceRow({
       <Tooltip>
         <TooltipTrigger asChild>
           <span
-            className="min-w-0 max-w-[60%] truncate text-muted-foreground"
+            className="min-w-0 truncate text-muted-foreground"
             data-inline-options
           >
             ({all})
@@ -204,7 +204,7 @@ function InlineChoiceRow({
         <TooltipContent className="max-w-80 break-words">{all}</TooltipContent>
       </Tooltip>
       <span className="shrink-0 text-muted-foreground">→</span>
-      <span className="min-w-0 break-words" data-inline-option>
+      <span className="max-w-[50%] shrink-0 break-words" data-inline-option>
         {option || '—'}
       </span>
     </div>
