@@ -4,7 +4,7 @@ import {
   useNavigate,
   useRouter,
 } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -13,7 +13,6 @@ import {
   ArrowRight01Icon,
   DashboardSquare01Icon,
   Download04Icon,
-  FileImportIcon,
   PlayIcon,
 } from '@hugeicons/core-free-icons'
 import type { ReactNode } from 'react'
@@ -58,7 +57,6 @@ import {
   listProjectJobs,
 } from '@/server/functions/workspace'
 import {
-  assignScenePack,
   removeProjectScenePack,
   updateProject,
 } from '@/server/functions/projects'
@@ -101,15 +99,25 @@ import {
   useReferenceImages,
 } from '@/components/workspace/reference-panel'
 import { ParameterForm } from '@/components/workspace/parameter-popover'
+import { PostprocessDialog } from '@/components/postprocess/postprocess-dialog'
+import { PostprocessHeaderButton } from '@/components/postprocess/postprocess-controls'
+import {
+  POSTPROCESS_CONFIGS_KEY,
+  PostprocessConfigProvider,
+} from '@/components/postprocess/use-postprocess'
+import { postprocessFromProjectParams } from '@/lib/postprocess'
 import {
   GenerateBlockedReason,
-  RefsDisabledNote,
   editorPositions,
   isComfyEngine,
   toastComfyNotReady,
   useComfyGenerateBlock,
+  useSelectedWorkflow,
 } from '@/components/comfy/comfy-generate'
+import { ComfyReferencePanel } from '@/components/comfy/comfy-reference-panel'
+import { sanitizeComfyReference } from '@/lib/comfy-refs'
 import { useStyleMap } from '@/components/styles/use-styles'
+import { EditorStyleBar } from '@/components/styles/editor-style-bar'
 import {
   paramsEngine,
   parseSceneStyle,
@@ -117,7 +125,6 @@ import {
 } from '@/lib/styles'
 import { getLibrary } from '@/server/functions/library'
 import { ScenePackDialog } from '@/components/workspace/scene-pack-dialog'
-import { ImportDialog } from '@/components/workspace/import-dialog'
 import { GenerationProgress } from '@/components/workspace/generation-progress'
 import {
   SceneRail,
@@ -956,23 +963,8 @@ function WorkspacePage() {
     [projectId, router, t],
   )
 
-  // ── SD Studio import (imported pack is assigned to this project) ──
-  const [importOpen, setImportOpen] = useState(false)
-  const handleImported = useCallback(
-    async (packIds: Array<number>) => {
-      if (packIds.length === 0) return
-      try {
-        for (const packId of packIds) {
-          await assignScenePack({ data: { projectId, scenePackId: packId } })
-        }
-        toast.success(t('templates.templateApplied'))
-        router.invalidate()
-      } catch {
-        toast.error(t('templates.applyFailed'))
-      }
-    },
-    [projectId, router, t],
-  )
+  const [postprocessOpen, setPostprocessOpen] = useState(false)
+  const queryClient = useQueryClient()
 
   // ── Generation state ──
   const [countPerScene, setCountPerScene] = useState(0)
@@ -1709,14 +1701,19 @@ function WorkspacePage() {
   // ComfyUI: no workflow / workflow not ready → disabled + reason (spec §2.4)
   const comfyBlocked = useComfyGenerateBlock(params)
   const comfy = isComfyEngine(params)
+  const selectedComfyWorkflow = useSelectedWorkflow(params).workflow
+  const comfyRefConfig = sanitizeComfyReference(params.comfyReference)
   const canGenerate = summary.images > 0 && !comfyBlocked
   useGenerateShortcut(handleGenerateClick, canGenerate && !cooldown)
 
   // ── Tab badges ──
   const { data: references = [] } = useReferenceImages(projectId)
   const activeRefMode = params.referenceMode
-  const enabledRefCount =
-    activeRefMode === 'vibe' || activeRefMode === 'precise'
+  const enabledRefCount = comfy
+    ? comfyRefConfig.enabled
+      ? references.filter((r) => r.enabled && r.type === 'snapref').length
+      : 0
+    : activeRefMode === 'vibe' || activeRefMode === 'precise'
       ? references.filter((r) => r.enabled && r.type === activeRefMode).length
       : 0
 
@@ -1886,6 +1883,10 @@ function WorkspacePage() {
               projectLoras={projectLoras}
               projectStyle={projectStyle}
               engine={comfy ? 'comfyui' : 'nai'}
+              projectPrompts={{
+                generalPrompt: data.project.generalPrompt ?? '',
+                negativePrompt: data.project.negativePrompt ?? '',
+              }}
               getPrompts={getPrompts}
               onPlaceholdersChange={handlePlaceholdersChange}
               onRenameScene={handleRenameScene}
@@ -1907,8 +1908,14 @@ function WorkspacePage() {
     )
   }
 
+  const projectPostprocess = useMemo(
+    () => postprocessFromProjectParams(params),
+    [params],
+  )
+
   return (
     <PendingSavesProvider value={pendingSaves}>
+      <PostprocessConfigProvider config={projectPostprocess}>
       <ProjectPackProvider
         packs={packInfos}
         manualOrder={sceneSortBy === 'default'}
@@ -1942,17 +1949,10 @@ function WorkspacePage() {
                     open={packDialogOpen}
                     onOpenChange={setPackDialogOpen}
                   />
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setImportOpen(true)}
-                    title={t('import.title')}
-                  >
-                    <HugeiconsIcon icon={FileImportIcon} className="size-5" />
-                    <span className="hidden sm:inline">
-                      {t('workspace.importPreset')}
-                    </span>
-                  </Button>
+                  <PostprocessHeaderButton
+                    config={projectPostprocess}
+                    onClick={() => setPostprocessOpen(true)}
+                  />
                   <DownloadDialog
                     trigger={
                       <Button variant="ghost" size="sm">
@@ -1991,6 +1991,15 @@ function WorkspacePage() {
                   externalChanges={projectSync.conflicts}
                   onLoadExternal={projectSync.load}
                   onKeepExternal={keepPromptDraft}
+                  headerSlot={
+                    <EditorStyleBar
+                      value={sanitizeStyleChoice(params.style)}
+                      onChange={(next) =>
+                        setParam('style', next.mode === 'none' ? undefined : next)
+                      }
+                      engine={paramsEngine(params)}
+                    />
+                  }
                 />
               ),
             },
@@ -2012,9 +2021,14 @@ function WorkspacePage() {
               id: 'refs',
               label: t('editor.tabReferences'),
               badge: enabledRefCount,
-              inactive: comfy ? t('comfy.refsDisabled') : undefined,
               content: comfy ? (
-                <RefsDisabledNote />
+                <ComfyReferencePanel
+                  projectId={projectId}
+                  className="border-t-0 p-0"
+                  config={comfyRefConfig}
+                  onConfigChange={(next) => setParam('comfyReference', next)}
+                  workflow={selectedComfyWorkflow}
+                />
               ) : (
                 <ReferencePanel
                   projectId={projectId}
@@ -2038,6 +2052,8 @@ function WorkspacePage() {
                   localParams={params}
                   set={setParam}
                   hasOtherLoras={hasOtherLoras}
+                  postprocessConfig={projectPostprocess}
+                  onOpenPostprocess={() => setPostprocessOpen(true)}
                 />
               ),
             },
@@ -2108,10 +2124,22 @@ function WorkspacePage() {
             />
           }
         />
-        <ImportDialog
-          open={importOpen}
-          onOpenChange={setImportOpen}
-          onImported={handleImported}
+        <PostprocessDialog
+          open={postprocessOpen}
+          onOpenChange={setPostprocessOpen}
+          projectId={projectId}
+          config={projectPostprocess}
+          onSave={async (next) => {
+            const nextParams = { ...paramsRef.current, postprocess: next }
+            paramsRef.current = nextParams
+            setParams(nextParams)
+            await updateProject({
+              data: { id: projectId, parameters: JSON.stringify(nextParams) },
+            })
+            void queryClient.invalidateQueries({
+              queryKey: POSTPROCESS_CONFIGS_KEY,
+            })
+          }}
         />
         <Sheet open={scenesSheetOpen} onOpenChange={setScenesSheetOpen}>
           <SheetContent
@@ -2179,6 +2207,7 @@ function WorkspacePage() {
           }))}
         />
       </ProjectPackProvider>
+      </PostprocessConfigProvider>
     </PendingSavesProvider>
   )
 }

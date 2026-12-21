@@ -27,12 +27,14 @@ import { NumberStepper } from '@/components/ui/number-stepper'
 import { ParameterForm } from '@/components/workspace/parameter-popover'
 import {
   GenerateBlockedReason,
-  RefsDisabledNote,
   editorPositions,
   isComfyEngine,
   toastComfyNotReady,
   useComfyGenerateBlock,
+  useSelectedWorkflow,
 } from '@/components/comfy/comfy-generate'
+import { ComfyReferencePanel } from '@/components/comfy/comfy-reference-panel'
+import { sanitizeComfyReference } from '@/lib/comfy-refs'
 import {
   ReferencePanel,
   useReferenceImages,
@@ -40,6 +42,8 @@ import {
 import { GenerationProgress } from '@/components/workspace/generation-progress'
 import { QuickPromptTab } from '@/components/quick-generate/quick-prompt-tab'
 import { QuickCharactersTab } from '@/components/quick-generate/quick-characters-tab'
+import { EditorStyleBar } from '@/components/styles/editor-style-bar'
+import { paramsEngine, sanitizeStyleChoice } from '@/lib/styles'
 import { buildQuickPromptInput, setAxisValue } from '@/lib/quick-parts'
 import { ImageViewer } from '@/components/quick-generate/image-viewer'
 import { HistoryStrip } from '@/components/quick-generate/history-strip'
@@ -63,6 +67,10 @@ import {
   listQuickJobs,
 } from '@/server/functions/quick-generation'
 import { updateImage } from '@/server/functions/gallery'
+import { PostprocessDialog } from '@/components/postprocess/postprocess-dialog'
+import { PostprocessHeaderButton } from '@/components/postprocess/postprocess-controls'
+import { useQuickPostprocess } from '@/components/postprocess/use-postprocess'
+import type { CutoutChangeEventDetail } from '@/components/postprocess/image-detail-postprocess-bar'
 
 export const Route = createFileRoute('/generate/')({
   component: QuickGeneratePage,
@@ -164,6 +172,31 @@ function QuickGeneratePage() {
   })
   const [generating, setGenerating] = useState(false)
   const [mobilePane, setMobilePane] = useState<MobilePane>('edit')
+  const [postprocessOpen, setPostprocessOpen] = useState(false)
+  const quickPostprocess = useQuickPostprocess()
+
+  useEffect(() => {
+    const onCutout = (e: Event) => {
+      const updates = (e as CustomEvent<Array<CutoutChangeEventDetail>>).detail
+      if (!Array.isArray(updates) || updates.length === 0) return
+      const map = new Map(updates.map((u) => [u.id, u]))
+      setImages((prev) =>
+        prev.map((img) => {
+          const hit = map.get(img.id)
+          return hit
+            ? {
+                ...img,
+                cutoutPath: hit.cutoutPath,
+                cutoutThumbnailPath: hit.cutoutThumbnailPath,
+              }
+            : img
+        }),
+      )
+    }
+    window.addEventListener('postprocess:cutout-updated', onCutout)
+    return () =>
+      window.removeEventListener('postprocess:cutout-updated', onCutout)
+  }, [])
 
   // Image history
   const [images, setImages] = useState<Array<QuickImage>>([])
@@ -477,6 +510,33 @@ function QuickGeneratePage() {
     return id
   }
 
+  function addCharacterFromLibrary(libChar: {
+    id: number
+    name: string
+  }): string {
+    const id = newCharacterId()
+    setState((prev) => {
+      const taken = prev.characters.map((c) => c.name)
+      const name = taken.includes(libChar.name)
+        ? duplicateName(libChar.name, taken)
+        : libChar.name
+      return {
+        ...prev,
+        characters: [
+          ...prev.characters,
+          {
+            id,
+            name,
+            prompt: '',
+            negative: '',
+            libraryCharacterId: libChar.id,
+          },
+        ],
+      }
+    })
+    return id
+  }
+
   function duplicateCharacter(id: string): string | undefined {
     const source = state.characters.find((c) => c.id === id)
     if (!source) return undefined
@@ -558,9 +618,14 @@ function QuickGeneratePage() {
 
   // ── Tab badges ──
   const { data: references = [] } = useReferenceImages(null)
+  const selectedComfyWorkflow = useSelectedWorkflow(state.parameters).workflow
+  const comfyRefConfig = sanitizeComfyReference(state.parameters.comfyReference)
   const activeRefMode = state.parameters.referenceMode
-  const enabledRefCount =
-    activeRefMode === 'vibe' || activeRefMode === 'precise'
+  const enabledRefCount = comfy
+    ? comfyRefConfig.enabled
+      ? references.filter((r) => r.enabled && r.type === 'snapref').length
+      : 0
+    : activeRefMode === 'vibe' || activeRefMode === 'precise'
       ? references.filter((r) => r.enabled && r.type === activeRefMode).length
       : 0
 
@@ -657,6 +722,16 @@ function QuickGeneratePage() {
         />
       )}
 
+      <PostprocessDialog
+        open={postprocessOpen}
+        onOpenChange={setPostprocessOpen}
+        projectId={null}
+        config={quickPostprocess.config}
+        onSave={async (next) => {
+          await quickPostprocess.save(next)
+        }}
+      />
+
       <EditorShell
         id="quick-generate"
         mobilePane={mobilePane}
@@ -665,15 +740,21 @@ function QuickGeneratePage() {
           <EditorHeader
             title={t('quickGenerate.title')}
             actions={
-              <Button variant="ghost" size="sm" asChild>
-                <Link
-                  to="/gallery"
-                  search={{ quick: true, imageDetail: undefined }}
-                >
-                  <HugeiconsIcon icon={Image02Icon} className="size-5" />
-                  <span className="hidden sm:inline">{t('nav.gallery')}</span>
-                </Link>
-              </Button>
+              <>
+                <PostprocessHeaderButton
+                  config={quickPostprocess.config}
+                  onClick={() => setPostprocessOpen(true)}
+                />
+                <Button variant="ghost" size="sm" asChild>
+                  <Link
+                    to="/gallery"
+                    search={{ quick: true, imageDetail: undefined }}
+                  >
+                    <HugeiconsIcon icon={Image02Icon} className="size-5" />
+                    <span className="hidden sm:inline">{t('nav.gallery')}</span>
+                  </Link>
+                </Button>
+              </>
             }
           />
         }
@@ -689,6 +770,15 @@ function QuickGeneratePage() {
                 externalChanges={quickHeld}
                 onLoadExternal={loadQuickField}
                 onKeepExternal={keepQuickField}
+                headerSlot={
+                  <EditorStyleBar
+                    value={sanitizeStyleChoice(state.parameters.style)}
+                    onChange={(next) =>
+                      setParam('style', next.mode === 'none' ? undefined : next)
+                    }
+                    engine={paramsEngine(state.parameters)}
+                  />
+                }
               />
             ),
           },
@@ -708,6 +798,7 @@ function QuickGeneratePage() {
                 <QuickCharactersTab
                   state={state}
                   addCharacter={addCharacter}
+                  addCharacterFromLibrary={addCharacterFromLibrary}
                   duplicateCharacter={duplicateCharacter}
                   moveCharacter={moveCharacter}
                   reorderCharacters={reorderCharacters}
@@ -724,9 +815,19 @@ function QuickGeneratePage() {
             id: 'refs',
             label: t('editor.tabReferences'),
             badge: enabledRefCount,
-            inactive: comfy ? t('comfy.refsDisabled') : undefined,
             content: comfy ? (
-              <RefsDisabledNote />
+              <ComfyReferencePanel
+                projectId={null}
+                className="p-0 border-t-0"
+                config={comfyRefConfig}
+                onConfigChange={(next) => {
+                  setState((prev) => ({
+                    ...prev,
+                    parameters: { ...prev.parameters, comfyReference: next },
+                  }))
+                }}
+                workflow={selectedComfyWorkflow}
+              />
             ) : (
               <ReferencePanel
                 projectId={null}
@@ -758,6 +859,8 @@ function QuickGeneratePage() {
                 set={setParam}
                 loraScope="quick"
                 hasOtherLoras={quickHasOtherLoras}
+                postprocessConfig={quickPostprocess.config}
+                onOpenPostprocess={() => setPostprocessOpen(true)}
               />
             ),
           },
@@ -793,6 +896,7 @@ function QuickGeneratePage() {
           <QuickImageViewer
             image={selectedImage}
             imageParams={imageParams}
+            postprocessConfig={quickPostprocess.config}
             onToggleFavorite={handleToggleFavorite}
             onSetRating={handleSetRating}
             onPrev={
@@ -818,6 +922,7 @@ function QuickGeneratePage() {
             images={images}
             selectedImageId={selectedImageId}
             onSelect={handleHistorySelect}
+            postprocessConfig={quickPostprocess.config}
           />
         }
       />

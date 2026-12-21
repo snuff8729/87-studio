@@ -15,14 +15,29 @@ import { generateImage } from './nai'
 import { NAI_MOCK } from './nai-mock'
 import { generateThumbnail, saveImage } from './image'
 import {
+  detectImageHasAlpha,
+  getPostprocessConfig,
+} from './postprocess'
+import {
+  isBgRemoveModelInstalled,
+  removeBackgroundForImage,
+} from './bg-remove'
+import {
   getEnabledReferences,
+  prepareComfySnapRefData,
   preparePreciseData,
   prepareVibeData,
 } from './reference'
 import { createLogger } from './logger'
 import { recordImageAxisValues, recordImageLibraryLinks } from './parts'
 import { generateComfyImages } from './comfy-generate'
-import { ComfyError } from './comfy-client'
+import {
+  COMFY_MESSAGES,
+  ComfyError,
+  clearUploadedRefCache,
+  getComfyUrl,
+  getSnapRefStatus,
+} from './comfy-client'
 import {
   describeNotReady,
   isComfyParams,
@@ -33,9 +48,19 @@ import type { ResolvedPrompts } from './prompt'
 import type { ResolvedPositions } from '@/lib/character-positions'
 import type { StyleFollowKey, StyleInfo } from '@/lib/style-bundles'
 import type { WildcardPick } from '@/lib/wildcard'
-import type { ComfySnapshot, Studio87Values } from '@/lib/comfy-types'
+import type {
+  ComfySnapshot,
+  Studio87ReferencePayload,
+  Studio87Values,
+} from '@/lib/comfy-types'
+import type { StoredSnapRefMeta } from '@/lib/comfy-refs'
 import type { AppliedLora } from '@/lib/loras'
 import type { StyleSnapshot } from '@/lib/styles'
+import {
+  inspectApiRefNode,
+  resolveEffectiveBackend,
+  sanitizeComfyRefsSnapshot,
+} from '@/lib/comfy-refs'
 import {
   prependStylePrompt,
   resolveStyleForImage,
@@ -777,6 +802,43 @@ async function processJob(jobId: number) {
         },
       )
     }
+
+    // ComfyUI SnapRef: upload active reference images once per job (deduped by hash)
+    let comfySnapRef: {
+      payload: Studio87ReferencePayload
+      meta: StoredSnapRefMeta
+    } | null = null
+    if (isComfy) {
+      const refSnap = sanitizeComfyRefsSnapshot(resolvedParameters.comfyRefs)
+      if (refSnap) {
+        const refNodeInfo = inspectApiRefNode(resolvedParameters.comfy?.api)
+        if (!refNodeInfo.hasRefNode) {
+          log.warn(
+            'job.noRefNode',
+            'Workflow has no 87 Reference node; SnapRef references skipped',
+            {
+              jobId,
+              workflow: resolvedParameters.comfy?.name,
+            },
+          )
+        } else {
+          const snapStatus =
+            refNodeInfo.backendHint === 'unknown'
+              ? await getSnapRefStatus()
+              : null
+          const backend = resolveEffectiveBackend({
+            workflowHint: refNodeInfo.backendHint,
+            adapterOverride: refSnap.adapter,
+            status: snapStatus,
+          })
+          comfySnapRef = await prepareComfySnapRefData(
+            refSnap,
+            backend,
+            refNodeInfo.defaultAdapter,
+          )
+        }
+      }
+    }
     const totalCount = job.totalCount ?? 1
 
     // Prepare reference data (once per job, reused for all images)
@@ -919,6 +981,8 @@ async function processJob(jobId: number) {
           styleApplied: styled.applied,
           wildcardPicks,
           loras: appliedLoras,
+          snapRefPayload: comfySnapRef?.payload,
+          snapRefMeta: comfySnapRef?.meta,
           startedAt: imageStart,
         })
         // the next NAI request still waits the delay (it only protects NAI)
@@ -961,6 +1025,7 @@ async function processJob(jobId: number) {
         imageData,
       )
       await generateThumbnail(filePath, thumbnailPath)
+      const hasAlpha = (await detectImageHasAlpha(filePath)) ? 1 : 0
 
       // Record in DB
       const insertedImage = db
@@ -972,6 +1037,7 @@ async function processJob(jobId: number) {
           sourceSceneId: job.sourceSceneId,
           filePath,
           thumbnailPath,
+          hasAlpha,
           seed,
           metadata: JSON.stringify({
             prompts: resolvedPrompts,
@@ -1022,6 +1088,9 @@ async function processJob(jobId: number) {
           error: error instanceof Error ? error.message : String(error),
         })
       }
+
+      // Optional auto background removal (non-fatal: original image is already saved)
+      await maybeAutoRemoveBackground(job.projectId, insertedImage.id, hasAlpha)
 
       // Update progress
       db.update(generationJobs)
@@ -1082,6 +1151,8 @@ async function runComfyImage(args: {
   styleApplied: Array<StyleFollowKey>
   wildcardPicks: Array<WildcardPick & { id: number }>
   loras: Array<AppliedLora>
+  snapRefPayload?: Studio87ReferencePayload
+  snapRefMeta?: StoredSnapRefMeta
   startedAt: number
 }): Promise<boolean> {
   const { job, index: i, snap, prompts, parameters: p } = args
@@ -1112,6 +1183,7 @@ async function runComfyImage(args: {
     sampler,
     scheduler,
     loras: args.loras.map((l) => ({ name: l.name, strength: l.strength })),
+    references: args.snapRefPayload ?? null,
   }
 
   // Cancel (job/batch) or pause interrupts the ComfyUI run (spec §2.6, a
@@ -1128,6 +1200,12 @@ async function runComfyImage(args: {
         index: i + 1,
       })
       return false
+    }
+    if (
+      error instanceof ComfyError &&
+      error.message === COMFY_MESSAGES.snapRefImageMissing
+    ) {
+      clearUploadedRefCache(getComfyUrl())
     }
     throw error
   }
@@ -1162,6 +1240,7 @@ async function runComfyImage(args: {
     wildcards: toStoredPicks(args.wildcardPicks),
     style: args.style ? styleMeta(args.style, applied) : undefined,
     loras: args.loras,
+    snapRef: args.snapRefMeta,
   })
   const metadata = JSON.stringify(meta)
   // Generation info inside the PNG too (A1111 `parameters` + `87studio`)
@@ -1213,6 +1292,7 @@ async function runComfyImage(args: {
       n,
     )
     await generateThumbnail(filePath, thumbnailPath)
+    const hasAlpha = (await detectImageHasAlpha(filePath)) ? 1 : 0
     const inserted = db
       .insert(generatedImages)
       .values({
@@ -1222,6 +1302,7 @@ async function runComfyImage(args: {
         sourceSceneId: job.sourceSceneId,
         filePath,
         thumbnailPath,
+        hasAlpha,
         seed,
         metadata,
       })
@@ -1249,6 +1330,9 @@ async function runComfyImage(args: {
         error: error instanceof Error ? error.message : String(error),
       })
     }
+
+    // Optional auto background removal (skipped automatically when ComfyUI output already has alpha)
+    await maybeAutoRemoveBackground(job.projectId, inserted.id, hasAlpha)
   }
 
   // one run = one progress step
@@ -1374,6 +1458,38 @@ function applyImageLoras(
       }),
     },
     loras: applied.loras,
+  }
+}
+
+/**
+ * Run automatic ONNX background removal after saving an image when enabled for
+ * the project (or quick generate). Native RGBA outputs (`hasAlpha === 1`) skip
+ * ONNX; failures are logged and never fail the generation job.
+ */
+async function maybeAutoRemoveBackground(
+  projectId: number | null,
+  imageId: number,
+  hasAlpha: number,
+): Promise<void> {
+  if (hasAlpha === 1) return
+  const cfg = getPostprocessConfig(projectId)
+  if (!cfg.autoRemoveBackground) return
+  if (!isBgRemoveModelInstalled()) {
+    log.warn(
+      'job.autoBgRemove.noModel',
+      'Auto background removal skipped because model is not installed',
+      { projectId, imageId },
+    )
+    return
+  }
+  try {
+    await removeBackgroundForImage(imageId)
+  } catch (error) {
+    log.warn('job.autoBgRemove.failed', 'Auto background removal failed', {
+      projectId,
+      imageId,
+      error: error instanceof Error ? error.message : String(error),
+    })
   }
 }
 
