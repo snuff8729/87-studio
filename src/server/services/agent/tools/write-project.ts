@@ -479,7 +479,7 @@ const createCharacter = defineWriteTool({
 const updateCharacter = defineWriteTool({
   name: 'update_character',
   description:
-    "Change a project character's name, prompt, negative, scene appearance default ('all' = every scene, 'selected' = only scenes that turn it on), default position, and its parts: linked library character (null unlinks), default outfit (REPLACES the list; variable values of items already in it are kept unless changed), local-axis defaults (\"axes\", null = back to the axis default) and character LoRAs (REPLACES the list). Text REPLACES the current value.",
+    "Change a project character's name, prompt, negative, scene appearance default ('all' = every scene, 'selected' = only scenes that turn it on), default position, and its parts: linked library character (null unlinks), default outfit (REPLACES the list; variable values of items already in it are kept unless changed; a list without a hair item keeps the current hair), hair (\"hair\": a hair item, or null to remove it), local-axis defaults (\"axes\", null = back to the axis default) and character LoRAs (REPLACES the list). Text REPLACES the current value.",
   parameters: schema(
     {
       characterId: S.int('Character id'),

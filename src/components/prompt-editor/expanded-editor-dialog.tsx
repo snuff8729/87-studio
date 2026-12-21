@@ -28,7 +28,7 @@ interface ExpandedEditorDialogProps {
   value: string
   onChange: (value: string) => void
   bundleNames?: Array<EditorBundle>
-  partsTokens?: boolean
+  partsTokens?: boolean | 'hair'
 }
 
 /** Focus the CodeMirror editor inside `root` with the cursor at the end. */

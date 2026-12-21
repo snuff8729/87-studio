@@ -94,6 +94,8 @@ export interface SceneViewCharacterOverride {
   placeholders: string
   axisValues?: string | null
   outfitItemIds?: string | null
+  /** Raw JSON scene hair (entry / "none"); null = follow */
+  hair?: string | null
   position: string | null
   presence?: string | null
   replacePrompt?: string | null

@@ -25,7 +25,6 @@ import type {
 import type { LoraEntry } from '@/lib/loras'
 import {
   cleanCoverRuleConditions,
-  outfitEntriesMatch,
   parseCondition,
   parseCoverRules,
   parseIdList,
@@ -34,6 +33,7 @@ import {
   renameVarInText,
 } from '@/lib/character-parts'
 import { parseLoras } from '@/lib/loras'
+import { parseHairEntry, parseSceneHair, presetMatchesOutfit } from '@/lib/hair'
 
 export type Tx = Pick<typeof db, 'select' | 'insert' | 'update' | 'delete'>
 
@@ -68,9 +68,13 @@ export interface LibraryCharacterRow {
   fragments: Array<LibraryFragment>
   /** Character LoRAs (follow every linked slot / Quick character) */
   loras?: Array<LoraEntry>
+  /** Characters only: default hair entry (a hair item) */
+  defaultHair?: OutfitEntry | null
 }
 
 export interface LibraryItemRow extends LibraryCharacterRow {
+  /** 'hair' items are chosen by the hair priority, never as outfit */
+  kind: 'outfit' | 'hair'
   conditions: Condition
   areaIds: Array<number>
   coverRules: Array<CoverRule>
@@ -276,6 +280,7 @@ export function loadLibraryData(
       thumbnailPath: thumbOf('character', c.id, c.thumbnailImageId),
       fragments: fragsByChar.get(c.id) ?? [],
       loras: parseLoras(c.loras),
+      defaultHair: parseHairEntry(c.defaultHair),
     })),
     items: itemRows.map((i) => ({
       id: i.id,
@@ -285,6 +290,7 @@ export function loadLibraryData(
       sourceId: i.sourceId,
       thumbnailImageId: i.thumbnailImageId,
       sortOrder: i.sortOrder ?? 0,
+      kind: itemKind(i.kind),
       imageCount: linkCounts.get(`item:${i.id}`) ?? 0,
       thumbnailPath: thumbOf('item', i.id, i.thumbnailImageId),
       conditions: parseCondition(i.conditions),
@@ -310,6 +316,10 @@ export function loadLibraryData(
   }
 }
 
+export function itemKind(raw: string | null | undefined): 'outfit' | 'hair' {
+  return raw === 'hair' ? 'hair' : 'outfit'
+}
+
 /** Remap item ids of a stored outfit list; vars kept. */
 export function remapOutfitEntries(
   raw: string | null,
@@ -321,6 +331,17 @@ export function remapOutfitEntries(
       id: itemMap.get(e.id) ?? e.id,
     })),
   )
+}
+
+/** Remap the item id of a stored hair entry / scene hair (NULL, "none" kept). */
+export function remapHairEntry(
+  raw: string | null,
+  itemMap: Map<number, number>,
+): string | null {
+  const h = parseSceneHair(raw)
+  if (!h || h === 'none') return raw
+  const next = itemMap.get(h.id)
+  return next === undefined ? raw : JSON.stringify({ ...h, id: next })
 }
 
 /**
@@ -380,6 +401,36 @@ export function renameItemVariable(
       tx.update(outfitPresets)
         .set({ itemIds: n })
         .where(eq(outfitPresets.id, p.id))
+        .run()
+  }
+  // Single hair entries: library default hair, scene hair
+  const fixOne = (raw: string | null): string | null => {
+    const e = parseHairEntry(raw)
+    if (!e) return null
+    const n = fix(JSON.stringify([e]))
+    return n === null ? null : JSON.stringify(JSON.parse(n)[0])
+  }
+  for (const c of tx
+    .select({
+      id: libraryCharacters.id,
+      defaultHair: libraryCharacters.defaultHair,
+    })
+    .from(libraryCharacters)
+    .all()) {
+    const n = fixOne(c.defaultHair)
+    if (n !== null)
+      tx.update(libraryCharacters)
+        .set({ defaultHair: n })
+        .where(eq(libraryCharacters.id, c.id))
+        .run()
+  }
+  for (const o of tx.select().from(characterSceneOverrides).all()) {
+    if (parseSceneHair(o.hair) === 'none') continue
+    const n = fixOne(o.hair)
+    if (n !== null)
+      tx.update(characterSceneOverrides)
+        .set({ hair: n })
+        .where(eq(characterSceneOverrides.id, o.id))
         .run()
   }
 }
@@ -649,6 +700,8 @@ export function recordImageLibraryLinks(
       outfitItemIds?: Array<number>
       /** Effective outfit entries (before occlusion) */
       outfitEntries?: Array<OutfitEntry>
+      /** Resolved hair entry */
+      hairEntry?: OutfitEntry
     }>
   },
 ): void {
@@ -688,32 +741,47 @@ export function recordImageLibraryLinks(
 
 /**
  * Link an image to every outfit preset equal to a parts character's effective
- * outfit (same item sequence, same resolved variable values).
+ * outfit (same item sequence, same resolved variable values). A preset with a
+ * hair also requires the character's resolved hair to be the same.
  */
 export function recordImagePresetLinks(
   imageId: number,
   prompts: {
-    characterPrompts: Array<{ outfitEntries?: Array<OutfitEntry> }>
+    characterPrompts: Array<{
+      outfitEntries?: Array<OutfitEntry>
+      hairEntry?: OutfitEntry
+    }>
   },
 ): void {
-  const outfits = prompts.characterPrompts
-    .map((c) => c.outfitEntries ?? [])
-    .filter((e) => e.length > 0)
-  if (outfits.length === 0) return
+  const worn = prompts.characterPrompts
+    .filter((c) => (c.outfitEntries?.length ?? 0) > 0 || c.hairEntry)
+    .map((c) => ({ outfit: c.outfitEntries ?? [], hair: c.hairEntry ?? null }))
+  if (worn.length === 0) return
   const presets = db.select().from(outfitPresets).all()
   if (presets.length === 0) return
   const varsByItem = new Map<number, Array<ItemVariable>>()
+  const hairIds = new Set<number>()
   for (const r of db
-    .select({ id: outfitItems.id, variables: outfitItems.variables })
+    .select({
+      id: outfitItems.id,
+      variables: outfitItems.variables,
+      kind: outfitItems.kind,
+    })
     .from(outfitItems)
     .all()) {
     varsByItem.set(r.id, parseVariables(r.variables))
+    if (itemKind(r.kind) === 'hair') hairIds.add(r.id)
   }
   const itemVars = (id: number) => varsByItem.get(id)
+  const isHair = (id: number) => hairIds.has(id)
   for (const p of presets) {
     const entries = parseOutfitEntries(p.itemIds)
     if (entries.length === 0) continue
-    if (outfits.some((o) => outfitEntriesMatch(entries, o, itemVars))) {
+    if (
+      worn.some((w) =>
+        presetMatchesOutfit(entries, w.outfit, w.hair, isHair, itemVars),
+      )
+    ) {
       db.insert(imageLibraryLinks)
         .values({ imageId, kind: 'preset', refId: p.id })
         .onConflictDoNothing()

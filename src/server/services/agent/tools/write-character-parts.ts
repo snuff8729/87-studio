@@ -28,10 +28,12 @@ import {
   sceneSnapshot,
 } from '../undo/project-adapters'
 import {
+  HAIR_ENTRY_SCHEMA,
   LORAS_SCHEMA,
   OUTFIT_SCHEMA,
   axesArg,
   globalAxesOf,
+  hairEntryArg,
   libraryIn,
   localAxesOf,
   lorasArg,
@@ -74,6 +76,8 @@ import type { OwnedAxis } from '@/lib/agent/parts-args'
 import type { LoraEntry } from '@/lib/loras'
 import { parseOutfitEntries } from '@/lib/character-parts'
 import { loraDisplayName, parseLoraOff, parseLoras } from '@/lib/loras'
+import { parseSceneHair } from '@/lib/hair'
+import { sceneHairKeyword } from '@/lib/agent/parts-args'
 
 // ─── detach ─────────────────────────────────────────────────────────────────
 
@@ -95,13 +99,21 @@ const detachCharacter = defineWriteTool({
     const linked = lib.characters.find((x) => x.id === c.libraryCharacterId)
     const used = new Set(parseOutfitEntries(c.outfitItemIds).map((e) => e.id))
     for (const ov of db
-      .select({ o: characterSceneOverrides.outfitItemIds })
+      .select({
+        o: characterSceneOverrides.outfitItemIds,
+        h: characterSceneOverrides.hair,
+      })
       .from(characterSceneOverrides)
       .where(eq(characterSceneOverrides.characterId, id))
-      .all())
+      .all()) {
       if (ov.o) parseOutfitEntries(ov.o).forEach((e) => used.add(e.id))
-    const items = lib.items.filter((i) => used.has(i.id) && i.projectId == null)
+      const h = parseSceneHair(ov.h)
+      if (h && h !== 'none') used.add(h.id)
+    }
     const charGlobal = linked && linked.projectId == null ? linked : undefined
+    // The copied character's default hair is copied too
+    if (charGlobal?.defaultHair) used.add(charGlobal.defaultHair.id)
+    const items = lib.items.filter((i) => used.has(i.id) && i.projectId == null)
     if (!charGlobal && items.length === 0)
       throw new ToolError(
         'Nothing to detach: the character uses no global library character or outfit items',
@@ -189,6 +201,7 @@ const detachCharacter = defineWriteTool({
             (k) =>
               (k === 'libraryCharacterId' ||
                 k === 'outfit' ||
+                k === 'hair' ||
                 k.startsWith('axisValues.')) &&
               JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null),
           )
@@ -251,7 +264,7 @@ const detachCharacter = defineWriteTool({
 const setCharacterSceneParts = defineWriteTool({
   name: 'set_character_scene_parts',
   description:
-    "Set a project character's parts in one or more scenes (same project): \"outfit\" = \"default\" (use the character's default outfit) or a list of outfit items (with optional variable values) worn in these scenes only; \"axes\" = per-character axis values in these scenes ({\"View\": \"Back\", \"Zipper (Blazer)\": \"Open\"}; null = inherit the scene / slot value); \"reset\": true clears both first.",
+    "Set a project character's parts in one or more scenes (same project): \"outfit\" = \"default\" (use the character's default outfit) or a list of outfit items (with optional variable values) worn in these scenes only; \"hair\" = a hair item (name/id or {item, vars}) for these scenes, \"none\" = no hair in these scenes, \"default\" = follow (hair in the scene outfit > in the default outfit > the library character's default hair); \"axes\" = per-character axis values in these scenes ({\"View\": \"Back\", \"Zipper (Blazer)\": \"Open\"}; null = inherit the scene / slot value); \"reset\": true clears outfit, hair and axes first.",
   parameters: schema(
     {
       sceneIds: S.ints('Scene ids (same project)'),
@@ -263,10 +276,22 @@ const setCharacterSceneParts = defineWriteTool({
           OUTFIT_SCHEMA,
         ],
         description:
-          '"default" / null = the character\'s default outfit; or the outfit items list',
+          '"default" / null = the character\'s default outfit; or the outfit items list (a list without a hair item keeps a hair already in this scene outfit)',
+      },
+      hair: {
+        anyOf: [
+          { type: 'string', enum: ['default', 'none'] },
+          { type: 'null' },
+          HAIR_ENTRY_SCHEMA,
+        ],
+        description:
+          '"default" / null = follow, "none" = no hair, or a hair item (name / id / {item, vars})',
       },
       axes: AXES_SCHEMA,
-      reset: { type: 'boolean', description: 'Clear outfit and axes first' },
+      reset: {
+        type: 'boolean',
+        description: 'Clear outfit, hair and axes first',
+      },
     },
     ['sceneIds', 'characterId'],
   ),
@@ -277,8 +302,13 @@ const setCharacterSceneParts = defineWriteTool({
     const infos = scenesOrThrow(intList(o, 'sceneIds'), ctx)
     const projectId = infos[0].projectId
     const c = characterOfProject(reqInt(o, 'characterId'), projectId)
-    if (o.outfit === undefined && o.axes === undefined && o.reset !== true)
-      throw new ToolError('Nothing to change: pass outfit, axes or reset')
+    if (
+      o.outfit === undefined &&
+      o.hair === undefined &&
+      o.axes === undefined &&
+      o.reset !== true
+    )
+      throw new ToolError('Nothing to change: pass outfit, hair, axes or reset')
     const lib = libraryIn(projectId)
     const slotOutfit = parseOutfitEntries(c.outfitItemIds)
     const rows = infos.map((info) => {
@@ -286,6 +316,7 @@ const setCharacterSceneParts = defineWriteTool({
       const next: Record<string, Json> = {}
       if (o.reset === true) {
         next.outfit = null
+        next.hair = null
         for (const k of Object.keys(cur))
           if (k.startsWith('axisValues.')) next[k] = null
       }
@@ -300,14 +331,31 @@ const setCharacterSceneParts = defineWriteTool({
           outfit = null
           next.outfit = null
         } else {
-          outfit = outfitArg(o.outfit, lib, outfit ?? slotOutfit)
+          outfit = outfitArg(o.outfit, lib, outfit ?? slotOutfit, 'outfit', {
+            keepHairFrom: outfit ?? [],
+          })
           next.outfit = toJson(outfit)
         }
       }
+      if (o.hair !== undefined) {
+        const kw = sceneHairKeyword(o.hair)
+        if (kw !== undefined) next.hair = kw
+        else {
+          const h = 'hair' in next ? null : parseSceneHair(cur.hair ?? null)
+          next.hair = toJson(
+            hairEntryArg(o.hair, lib, h === 'none' ? null : h, 'hair'),
+          )
+        }
+      }
       if (o.axes !== undefined) {
+        // Local axes of a scene hair item count too
+        const h = parseSceneHair('hair' in next ? next.hair : (cur.hair ?? null))
         const axes: Array<OwnedAxis> = [
           ...globalAxesOf(lib),
-          ...localAxesOf(lib, c.libraryCharacterId, outfit ?? slotOutfit),
+          ...localAxesOf(lib, c.libraryCharacterId, [
+            ...(h && h !== 'none' ? [h] : []),
+            ...(outfit ?? slotOutfit),
+          ]),
         ]
         const { set, unset } = axesArg(o.axes, axes)
         Object.assign(next, flat('axisValues', set))
@@ -369,6 +417,9 @@ const setCharacterSceneParts = defineWriteTool({
                 r.after.outfit === null
                   ? null
                   : parseOutfitEntries(JSON.stringify(r.after.outfit)),
+            }),
+            ...('hair' in r.after && {
+              hair: parseSceneHair(r.after.hair),
             }),
           })
         }

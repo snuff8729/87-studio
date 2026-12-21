@@ -26,6 +26,7 @@ import {
 } from '../../prompt'
 import { getDanbooruDb, searchTagsFor } from '../../tag-index'
 import { bundleTagNames } from '../undo/library-text-adapters'
+import { promptsHair, slotHair } from '../hair-info'
 import { queryTool } from './query-tool'
 import { ToolError } from './types'
 import type { LibraryAxis, LibraryData } from '../../parts'
@@ -42,6 +43,8 @@ import {
   sanitizeStyleChoice,
 } from '@/lib/styles'
 import { parseStyleParams } from '@/lib/style-bundles'
+import { parseHairEntry, parseSceneHair } from '@/lib/hair'
+import { effectivePresence } from '@/lib/scene-characters'
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -253,14 +256,28 @@ function outfitOut(
   }))
 }
 
+/** Scene hair setting: 'follow' | 'none' | the entry by name. */
+function sceneHairOut(raw: unknown, lib: LibraryData) {
+  const h = parseSceneHair(raw)
+  return h === null ? 'follow' : h === 'none' ? 'none' : outfitOut([h], lib)[0]
+}
+
+/** One hair entry by name (`{item, id, vars?}`), null = none. */
+function hairEntryOut(raw: unknown, lib: LibraryData) {
+  const e = parseHairEntry(raw)
+  return e ? outfitOut([e], lib)[0] : null
+}
+
 function promptsOut(p: ResolvedPrompts) {
+  const hair = promptsHair(p.characterPrompts)
   return {
     generalPrompt: p.generalPrompt,
     negativePrompt: p.negativePrompt,
-    characters: p.characterPrompts.map((c) => ({
+    characters: p.characterPrompts.map((c, i) => ({
       name: c.name,
       prompt: c.prompt,
       negative: c.negative,
+      ...(hair[i] && { hair: hair[i] }),
       ...(c.hiddenItems?.length && {
         hiddenItemIds: c.hiddenItems.map((h) => h.itemId),
       }),
@@ -275,7 +292,7 @@ const getCurrentScreen: AgentTool = {
   name: 'get_current_screen',
   grade: 'read',
   description:
-    'Get what the user is looking at in the app right now: route, breadcrumb title, open project/scene ids, library tab/item, bundle, style, gallery filters, selected gallery image ids, open image id and (on Quick Generate) a summary of the Quick Generate prompts. Call this first when the user says "this", "here", "current" or "this screen".',
+    'Get what the user is looking at in the app right now: route, breadcrumb title, open project/scene ids, library tab/item, bundle, style, gallery filters, selected gallery image ids, open image id and (on Quick Generate) a summary of the Quick Generate prompts; "names" = names of those ids, "hair" = the hair each parts character on screen ends up with ({character, name, source}). Call this first when the user says "this", "here", "current" or "this screen".',
   parameters: schema({}),
   run: async (_args, ctx) => {
     const data = ctx.screen ?? { none: true }
@@ -412,7 +429,7 @@ const getScene: AgentTool = {
   name: 'get_scene',
   grade: 'read',
   description:
-    "Read one project scene (id from get_project / the current screen): placeholder values for the general prompt, global axis values (View, Framing…) by name, scene LoRAs, the scene's style choice, image count, and per-character overrides (presence Default/On/Off/Replace, position, placeholder values, axis values, outfit).",
+    "Read one project scene (id from get_project / the current screen): placeholder values for the general prompt, global axis values (View, Framing…) by name, scene LoRAs, the scene's style choice, image count, and per-character overrides (presence Default/On/Off/Replace, position, placeholder values, axis values, outfit, hair = follow | none | a hair item) and resolvedHair = the hair generation uses {name, source: scene | scene-outfit | slot-outfit | character | none} (null = no hair, also for Off / Replace characters).",
   parameters: schema(
     { sceneId: { type: 'integer', description: 'Project scene id' } },
     ['sceneId'],
@@ -483,6 +500,19 @@ const getScene: AgentTool = {
             o?.outfitItemIds != null
               ? outfitOut(o.outfitItemIds, lib)
               : 'default',
+          hair: sceneHairOut(o?.hair ?? null, lib),
+          // What generation uses (priority: scene > scene outfit > slot outfit > library default)
+          resolvedHair:
+            slotHair(lib, {
+              libraryCharacterId: c.libraryCharacterId,
+              slotOutfit: parseOutfitEntries(c.outfitItemIds),
+              sceneOutfit:
+                o?.outfitItemIds != null
+                  ? parseOutfitEntries(o.outfitItemIds)
+                  : null,
+              sceneHair: parseSceneHair(o?.hair ?? null),
+              presence: effectivePresence(c.appearance, o?.presence ?? null),
+            }) ?? null,
         }
       }),
     }
@@ -506,7 +536,7 @@ const getCharacter: AgentTool = {
   name: 'get_character',
   grade: 'read',
   description:
-    'Read one project character slot (id from get_project): name, prompt, negative, default position, appearance (all scenes / selected scenes), linked library character, default outfit items, local axis defaults and LoRAs.',
+    'Read one project character slot (id from get_project): name, prompt, negative, default position, appearance (all scenes / selected scenes), linked library character (with its default hair), default outfit items, hair (the hair it wears without scene settings: {name, source}), local axis defaults and LoRAs.',
   parameters: schema(
     { characterId: { type: 'integer', description: 'Project character id' } },
     ['characterId'],
@@ -529,8 +559,20 @@ const getCharacter: AgentTool = {
       negative: c.charNegative,
       position: parsePositionSpec(c.position) ?? { mode: 'ai' },
       appearance: c.appearance,
-      libraryCharacter: libChar ? { id: libChar.id, name: libChar.name } : null,
+      libraryCharacter: libChar
+        ? {
+            id: libChar.id,
+            name: libChar.name,
+            defaultHair: hairEntryOut(libChar.defaultHair, lib),
+          }
+        : null,
       outfit: outfitOut(c.outfitItemIds, lib),
+      // Without scene settings (a scene may pick another hair: get_scene)
+      hair:
+        slotHair(lib, {
+          libraryCharacterId: c.libraryCharacterId,
+          slotOutfit: parseOutfitEntries(c.outfitItemIds),
+        }) ?? null,
       axisValues: axisValueNames(parseAxisValues(c.axisValues), axes, lib),
       loras: parseLoras(c.loras),
     }
@@ -542,12 +584,12 @@ const listLibrary: AgentTool = {
   name: 'list_library',
   grade: 'read',
   description:
-    'List the character-parts library. kind = "characters" (library characters), "outfits" (outfit items with areas and variables), "presets" (outfit presets = ordered item lists with variable values), "axes" (global and local axes with value ids; the first value is the default; local axes are labelled "Name (Owner)") or "areas" (body areas as a tree: sub-areas under their parent). The global library always; with projectId (default: the project on screen) also that project\'s detached project-only copies (projectOnly = true).',
+    'List the character-parts library. kind = "characters" (library characters, with their default hair), "outfits" (outfit items with areas and variables; hair items are not in this list), "hair" (hair items: kind hair, at most one per character — see create_outfit_item), "presets" (outfit presets = ordered item lists with variable values), "axes" (global and local axes with value ids; the first value is the default; local axes are labelled "Name (Owner)") or "areas" (body areas as a tree: sub-areas under their parent). The global library always; with projectId (default: the project on screen) also that project\'s detached project-only copies (projectOnly = true).',
   parameters: schema(
     {
       kind: {
         type: 'string',
-        enum: ['characters', 'outfits', 'presets', 'axes', 'areas'],
+        enum: ['characters', 'outfits', 'hair', 'presets', 'axes', 'areas'],
       },
       projectId: {
         type: 'integer',
@@ -570,9 +612,13 @@ const listLibrary: AgentTool = {
         fragments: c.fragments.length,
         ...(c.projectId != null && { projectOnly: true }),
         ...(c.loras?.length && { loras: c.loras.length }),
+        ...(c.defaultHair && {
+          defaultHair: `${itemName(c.defaultHair.id)}#${c.defaultHair.id}`,
+        }),
       }))
-    } else if (kind === 'outfits') {
-      rows = lib.items.map((i) => ({
+    } else if (kind === 'outfits' || kind === 'hair') {
+      const want = kind === 'hair' ? 'hair' : 'outfit'
+      rows = lib.items.filter((i) => i.kind === want).map((i) => ({
         id: i.id,
         name: i.name,
         fragments: i.fragments.length,
@@ -591,7 +637,8 @@ const listLibrary: AgentTool = {
         items: p.entries
           .map((e) => {
             const vars = Object.entries(e.vars ?? {})
-            return `${itemName(e.id)}#${e.id}${
+            const hair = lib.items.some((i) => i.id === e.id && i.kind === 'hair')
+            return `${hair ? 'hair: ' : ''}${itemName(e.id)}#${e.id}${
               vars.length ? ` {${vars.map(([k, v]) => `${k}=${v}`).join(', ')}}` : ''
             }`
           })
@@ -615,7 +662,7 @@ const listLibrary: AgentTool = {
       ])
     } else {
       throw new ToolError(
-        'kind must be characters, outfits, presets, axes or areas',
+        'kind must be characters, outfits, hair, presets, axes or areas',
       )
     }
     return result(rows, table(rows))
@@ -658,6 +705,7 @@ const getPreset: AgentTool = {
         return {
           id: e.id,
           item: it?.name ?? `(missing item #${e.id})`,
+          ...(it?.kind === 'hair' && { kind: 'hair' }),
           ...(e.vars && Object.keys(e.vars).length > 0 && { vars: e.vars }),
           ...(it?.variables.length && { variables: it.variables }),
         }
@@ -735,7 +783,7 @@ const getLibraryCharacter: AgentTool = {
   name: 'get_library_character',
   grade: 'read',
   description:
-    'Read a library character: its fragments (prompt pieces) with conditions written as axis/value names (e.g. {"View": ["Front"]}; empty = always included), its local axes and LoRAs. Fragments whose conditions match the scene axis values are joined into @{char}.',
+    'Read a library character: its fragments (prompt pieces) with conditions written as axis/value names (e.g. {"View": ["Front"]}; empty = always included), its default hair (a hair item worn unless an outfit or scene picks another), its local axes and LoRAs. Fragments whose conditions match the scene axis values are joined into @{char}.',
   parameters: schema(
     { id: { type: 'integer', description: 'Library character id' } },
     ['id'],
@@ -754,6 +802,7 @@ const getLibraryCharacter: AgentTool = {
       name: c.name,
       description: c.description ?? undefined,
       projectOnly: c.projectId != null,
+      defaultHair: hairEntryOut(c.defaultHair, lib),
       fragments: fragmentsOut(c.fragments, axes, lib),
       localAxes: lib.axes
         .filter((a) => a.ownerCharacterId === c.id)
@@ -767,6 +816,7 @@ const getLibraryCharacter: AgentTool = {
       data,
       kv({
         name: data.name,
+        defaultHair: data.defaultHair ?? undefined,
         fragments: data.fragments,
         localAxes: data.localAxes.length ? data.localAxes : undefined,
         loras: data.loras.length ? data.loras : undefined,
@@ -779,7 +829,7 @@ const getOutfitItem: AgentTool = {
   name: 'get_outfit_item',
   grade: 'read',
   description:
-    'Read an outfit item: item-level conditions, body areas it occupies, cover rules (which areas it hides under which conditions), variables (@{var:name} with defaults) and its fragments with conditions as axis/value names (e.g. {"View": ["Back"]}).',
+    'Read an outfit item: kind (outfit | hair; a hair item never covers others and a character wears at most one), item-level conditions, body areas it occupies, cover rules (which areas it hides under which conditions), variables (@{var:name} with defaults) and its fragments with conditions as axis/value names (e.g. {"View": ["Back"]}).',
   parameters: schema(
     { id: { type: 'integer', description: 'Outfit item id' } },
     ['id'],
@@ -797,6 +847,7 @@ const getOutfitItem: AgentTool = {
       name: it.name,
       description: it.description ?? undefined,
       projectOnly: it.projectId != null,
+      kind: it.kind,
       conditions: conditionNames(it.conditions, axes),
       areas: areaNames(it.areaIds, lib),
       coverRules: it.coverRules.map((r) => ({
@@ -816,6 +867,7 @@ const getOutfitItem: AgentTool = {
       data,
       kv({
         name: data.name,
+        kind: data.kind === 'hair' ? 'hair' : undefined,
         conditions: Object.keys(data.conditions).length
           ? data.conditions
           : undefined,
@@ -917,7 +969,7 @@ const previewPrompts: AgentTool = {
   name: 'preview_prompts',
   grade: 'read',
   description:
-    'Final composed prompts for a project scene exactly as generation would build them (bundles and placeholders resolved, character parts composed, style prompt in front). Wildcards are shown as {a | b}.',
+    'Final composed prompts for a project scene exactly as generation would build them (bundles and placeholders resolved, character parts composed, style prompt in front). Wildcards are shown as {a | b}. Parts characters also show the hair used: {name, source: scene | scene-outfit | slot-outfit | character | none}.',
   parameters: schema(
     {
       projectId: { type: 'integer' },
@@ -941,7 +993,12 @@ const previewPrompts: AgentTool = {
         generalPrompt: data.generalPrompt,
         negativePrompt: data.negativePrompt,
         ...Object.fromEntries(
-          data.characters.map((c) => [`character · ${c.name}`, c.prompt]),
+          data.characters.flatMap((c) => [
+            [`character · ${c.name}`, c.prompt],
+            ...(c.hair
+              ? [[`hair · ${c.name}`, `${c.hair.name ?? '(none)'} (${c.hair.source})`]]
+              : []),
+          ]),
         ),
       }),
     )
@@ -952,7 +1009,7 @@ const previewQuick: AgentTool = {
   name: 'preview_quick',
   grade: 'read',
   description:
-    "Final composed prompts of the user's Quick Generate screen (from the latest screen report), with character parts and bundles resolved. Returns {none:true} when no Quick Generate state was reported.",
+    "Final composed prompts of the user's Quick Generate screen (from the latest screen report), with character parts and bundles resolved (parts characters show their hair {name, source}). Returns {none:true} when no Quick Generate state was reported.",
   parameters: schema({}),
   run: async (_args, ctx) => {
     const q = ctx.screen?.quick
@@ -992,7 +1049,12 @@ const previewQuick: AgentTool = {
         generalPrompt: data.generalPrompt,
         negativePrompt: data.negativePrompt,
         ...Object.fromEntries(
-          data.characters.map((c) => [`character · ${c.name}`, c.prompt]),
+          data.characters.flatMap((c) => [
+            [`character · ${c.name}`, c.prompt],
+            ...(c.hair
+              ? [[`hair · ${c.name}`, `${c.hair.name ?? '(none)'} (${c.hair.source})`]]
+              : []),
+          ]),
         ),
       }),
     )

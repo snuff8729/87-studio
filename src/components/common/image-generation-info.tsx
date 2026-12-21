@@ -23,10 +23,12 @@ export function ImageLinkedParts({ imageId }: { imageId: number }) {
     queryFn: () => getImageLibraryInfo({ data: { imageId } }),
   })
   if (!data) return null
-  const { characters, items, presets, axes, bundles, wildcards } = data
+  const { characters, items, presets, axes, bundles, wildcards, hair } = data
+  const outfitItems = items.filter((i) => i.kind !== 'hair')
   if (
     !characters.length &&
     !items.length &&
+    !hair.length &&
     !presets.length &&
     !axes.length &&
     !bundles.length &&
@@ -37,7 +39,7 @@ export function ImageLinkedParts({ imageId }: { imageId: number }) {
   const chip = (
     key: string,
     label: string,
-    tab: 'characters' | 'outfits' | 'presets',
+    tab: 'characters' | 'outfits' | 'hair' | 'presets',
     id: number,
     projectId?: number | null,
   ) => (
@@ -78,9 +80,26 @@ export function ImageLinkedParts({ imageId }: { imageId: number }) {
         )}
         {group(
           t('imageDetail.partOutfit'),
-          items.map((c) =>
+          outfitItems.map((c) =>
             chip(`i${c.id}`, c.name, 'outfits', c.id, c.projectId),
           ),
+        )}
+        {group(
+          t('imageDetail.partHair'),
+          hair.map((h, i) => (
+            <span
+              key={`h${i}`}
+              className="inline-flex items-center gap-1"
+              data-linked-hair={h.id}
+              data-hair-source={h.source}
+            >
+              {chip(`h${i}`, h.name, 'hair', h.id, h.projectId)}
+              <span className="text-xs text-muted-foreground">
+                {t(`sceneParts.hairSource.${h.source}`)}
+                {hair.length > 1 && ` · ${h.characterName}`}
+              </span>
+            </span>
+          )),
         )}
         {group(
           t('imageDetail.partPreset'),

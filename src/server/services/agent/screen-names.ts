@@ -5,11 +5,13 @@
  * `outfitItem`, `preset`, `style` and, for the Quick Generate summary,
  * `libraryCharacter:<id>`, `outfitItem:<id>`, `axis:<id>` (local axes as
  * `Name (Owner)`) and `axisValue:<id>` to names. Read-only; unknown ids are
- * left out.
+ * left out. `screen.hair` = the hair the parts characters on screen end up
+ * with (`{character, name, source}`).
  */
-import { eq } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { db } from '../../db'
 import {
+  characterSceneOverrides,
   characters,
   outfitPresets,
   projectScenes,
@@ -17,8 +19,13 @@ import {
   styles,
 } from '../../db/schema'
 import { loadLibraryData } from '../parts'
+import { slotHair } from './hair-info'
+import type { HairInfo } from './hair-info'
 import type { ScreenContext } from '@/lib/agent/types'
 import { axisLabel } from '@/lib/agent/parts-args'
+import { parseOutfitEntries } from '@/lib/character-parts'
+import { parseSceneHair } from '@/lib/hair'
+import { effectivePresence } from '@/lib/scene-characters'
 
 type Obj = Record<string, unknown>
 
@@ -130,8 +137,79 @@ export function enrichScreen(screen: ScreenContext): ScreenContext {
       if (g && typeof g === 'object' && !Array.isArray(g))
         for (const [k, v] of Object.entries(g)) axis(k, v)
     }
-    return Object.keys(names).length ? { ...screen, names } : screen
+    const hair = screenHair(screen, quickChars)
+    if (Object.keys(names).length === 0 && hair.length === 0) return screen
+    return {
+      ...screen,
+      ...(Object.keys(names).length > 0 && { names }),
+      ...(hair.length > 0 && { hair }),
+    }
   } catch {
     return screen
   }
+}
+
+/**
+ * Resolved hair of the parts characters on screen: every character of the
+ * open scene (scene settings applied), else the selected workspace character
+ * (no scene), and the Quick Generate characters.
+ */
+function screenHair(
+  screen: ScreenContext,
+  quickChars: Array<Obj>,
+): NonNullable<ScreenContext['hair']> {
+  const out: NonNullable<ScreenContext['hair']> = []
+  let lib: ReturnType<typeof loadLibraryData> | null = null
+  const library = () => (lib ??= loadLibraryData(screen.projectId ?? null))
+  const push = (character: string, h: HairInfo | null) => {
+    if (h) out.push({ character, name: h.name, source: h.source })
+  }
+  const parts = (c: { libraryCharacterId: number | null; outfitItemIds: string | null }) =>
+    c.libraryCharacterId != null || parseOutfitEntries(c.outfitItemIds).length > 0
+  if (screen.projectId && (screen.sceneId || screen.characterId)) {
+    const slots = db
+      .select()
+      .from(characters)
+      .where(eq(characters.projectId, screen.projectId))
+      .orderBy(asc(characters.slotIndex))
+      .all()
+      .filter(
+        (c) => parts(c) && (screen.sceneId || c.id === screen.characterId),
+      )
+    const overrides = screen.sceneId
+      ? db
+          .select()
+          .from(characterSceneOverrides)
+          .where(eq(characterSceneOverrides.projectSceneId, screen.sceneId))
+          .all()
+      : []
+    for (const c of slots) {
+      const o = overrides.find((x) => x.characterId === c.id)
+      push(
+        c.name,
+        slotHair(library(), {
+          libraryCharacterId: c.libraryCharacterId,
+          slotOutfit: parseOutfitEntries(c.outfitItemIds),
+          sceneOutfit:
+            o?.outfitItemIds != null ? parseOutfitEntries(o.outfitItemIds) : null,
+          sceneHair: parseSceneHair(o?.hair ?? null),
+          // In a scene: Off / Replace characters get no hair
+          ...(screen.sceneId && {
+            presence: effectivePresence(c.appearance, o?.presence ?? null),
+          }),
+        }),
+      )
+    }
+  }
+  for (const c of quickChars) {
+    const outfit = Array.isArray(c.outfit) ? parseOutfitEntries(c.outfit) : []
+    const linked =
+      typeof c.libraryCharacterId === 'number' ? c.libraryCharacterId : null
+    if (linked == null && outfit.length === 0) continue
+    push(
+      typeof c.name === 'string' ? c.name : '',
+      slotHair(library(), { libraryCharacterId: linked, slotOutfit: outfit }),
+    )
+  }
+  return out
 }

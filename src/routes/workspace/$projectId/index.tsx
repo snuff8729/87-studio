@@ -741,6 +741,7 @@ function WorkspacePage() {
           placeholders: o.placeholders ?? '{}',
           axisValues: o.axisValues,
           outfitItemIds: o.outfitItemIds,
+          hair: o.hair,
           position: o.position,
           presence: o.presence,
           replacePrompt: o.replacePrompt,

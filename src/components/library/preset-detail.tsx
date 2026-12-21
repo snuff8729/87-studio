@@ -4,7 +4,8 @@ import { toast } from 'sonner'
 import { useDebouncedSave } from './use-debounced-save'
 import { useSerialSave } from './use-serial-save'
 import { LibraryImagesSection } from './library-images-section'
-import type { ItemVariable, OutfitEntry } from '@/lib/character-parts'
+import type { OutfitEntry } from '@/lib/character-parts'
+import type { OutfitItemInfo } from '@/components/parts/hair-picker'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -28,13 +29,7 @@ export function PresetDetail({
   areas,
 }: {
   preset: PresetRow
-  items: Array<{
-    id: number
-    name: string
-    projectId: number | null
-    areaIds?: Array<number>
-    variables?: Array<ItemVariable>
-  }>
+  items: Array<OutfitItemInfo>
   areas?: Array<{ id: number; name: string }>
 }) {
   const { t } = useTranslation()
@@ -105,6 +100,7 @@ export function PresetDetail({
           items={items}
           areas={areas}
           showPresetMenu={false}
+          hairHint={t('parts.hairHintPreset')}
         />
       </section>
 

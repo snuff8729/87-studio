@@ -36,7 +36,9 @@ import {
   unflat,
 } from '../tools/write-helpers'
 import { registerUndoAdapter } from './registry'
+import { liveHair } from './parts-adapters'
 import type { Json, Obj } from '../tools/write-helpers'
+import type { SceneHair } from '@/lib/hair'
 import type { ScenePositionSpec } from '@/lib/character-positions'
 import type { ReserveSnapshot } from '@/lib/agent/client-actions'
 import type { StyleChoice } from '@/lib/styles'
@@ -46,6 +48,12 @@ import { parseSceneStyle, sanitizeStyleChoice } from '@/lib/styles'
 import { parseAxisValues, parseOutfitEntries } from '@/lib/character-parts'
 import { parsePositionSpec } from '@/lib/character-positions'
 import { parseLoraOff, parseLoras } from '@/lib/loras'
+import { parseSceneHair } from '@/lib/hair'
+
+/** Scene hair with a hair item deleted since → follow (null). */
+function liveSceneHair(h: SceneHair): SceneHair {
+  return h === 'none' ? h : liveHair(h)
+}
 
 type Snap = Record<string, Json>
 
@@ -283,6 +291,7 @@ async function restoreOverrides(
         o.outfitItemIds === null
           ? null
           : liveOutfit(parseOutfitEntries(o.outfitItemIds)),
+      hair: liveSceneHair(parseSceneHair(o.hair)),
     })
     if (o.position !== null) {
       await sceneWrites.setCharacterPositionOverride({
@@ -359,6 +368,7 @@ export function characterInUse(id: number): string | null {
       o.presence !== null ||
       o.position !== null ||
       o.outfitItemIds !== null ||
+      o.hair !== null ||
       Object.keys(parseAxisValues(o.axisValues)).length > 0,
   )
   return used
@@ -609,6 +619,8 @@ export function sceneOverridesDigest(id: number): Json {
       axisValues: parseAxisValues(o.axisValues),
       outfitItemIds:
         o.outfitItemIds === null ? null : parseOutfitEntries(o.outfitItemIds),
+      // Only when set, so digests recorded before hair existed still match
+      ...(o.hair !== null && { hair: parseSceneHair(o.hair) }),
     }))
     // An empty row says nothing (e.g. created by opening the scene)
     .filter(
@@ -619,7 +631,8 @@ export function sceneOverridesDigest(id: number): Json {
         o.replacePrompt !== null ||
         o.replaceNegative !== null ||
         Object.keys(o.axisValues).length > 0 ||
-        o.outfitItemIds !== null,
+        o.outfitItemIds !== null ||
+        'hair' in o,
     )
     .sort((a, b) => a.characterId - b.characterId)
   return toJson(rows)
@@ -702,6 +715,8 @@ export function overrideSnapshot(
       o?.outfitItemIds == null
         ? null
         : toJson(parseOutfitEntries(o.outfitItemIds)),
+    // entry / 'none' = this scene's hair, null = follow
+    hair: toJson(parseSceneHair(o?.hair ?? null)),
     ...flat('axisValues', parseAxisValues(o?.axisValues)),
     presence: o?.presence ?? null,
     replacePrompt: o?.replacePrompt ?? null,
@@ -742,7 +757,7 @@ async function restoreOverride(id: string, b: Obj): Promise<void> {
   if (Object.keys(presence).length > 2)
     await sceneWrites.setCharacterPresence(presence)
   const axes = unflat('axisValues', b)
-  if ('outfit' in b || axes) {
+  if ('outfit' in b || 'hair' in b || axes) {
     const o = db
       .select({ axisValues: characterSceneOverrides.axisValues })
       .from(characterSceneOverrides)
@@ -766,6 +781,7 @@ async function restoreOverride(id: string, b: Obj): Promise<void> {
           ? liveOutfit(parseOutfitEntries(JSON.stringify(b.outfit)))
           : null,
       }),
+      ...('hair' in b && { hair: liveSceneHair(parseSceneHair(b.hair)) }),
     })
   }
   if ('position' in b) {

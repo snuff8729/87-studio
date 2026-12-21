@@ -13,17 +13,11 @@ import { darkTheme } from './theme'
 import { placeholderHighlight } from './placeholder-highlight'
 import { bundleHighlight, refreshBundleRefs } from './bundle-highlight'
 import { weightHighlight } from './weight-highlight'
+import { invalidRefExtensions } from './invalid-ref-highlight'
 import {
-  invalidRefHighlight,
-  invalidRefHighlightParts,
-  invalidRefTooltip,
-  invalidRefTooltipParts,
-} from './invalid-ref-highlight'
-import {
-  partsCompletion,
+  refCompletions,
   setBundleNames,
   setSlotNames,
-  unifiedCompletion,
 } from './bundle-completion'
 import { bundleTooltip } from './bundle-tooltip'
 import { refreshVarRefs, varCompletionSource, varRefExtension } from './var-ref'
@@ -32,6 +26,7 @@ import { tagCaretInfo } from './tag-caret-info'
 import { isSdPasteConvertEnabled } from './sd-paste-pref'
 import { EditorContextMenu, detectTokenAt } from './editor-context-menu'
 import type { EditorBundle } from './bundle-completion'
+import type { PartsTokenMode } from './invalid-ref-highlight'
 import type { ContextMenuTarget } from './editor-context-menu'
 import type { ViewUpdate } from '@codemirror/view'
 import {
@@ -76,8 +71,12 @@ interface PromptEditorProps {
   minHeight?: string
   bundleNames?: Array<EditorBundle>
   slotNames?: Array<string>
-  /** Offer / accept @{char} and @{outfit} (workspace character prompt only) */
-  partsTokens?: boolean
+  /**
+   * Offer / accept parts tokens: true = `@{char}` / `@{outfit}` / `@{hair}`
+   * (slot character prompt), 'hair' = `@{hair}` only (library character
+   * fragments)
+   */
+  partsTokens?: boolean | 'hair'
   /**
    * Outfit item fragments: names of the item's variables for `@{var:name}`
    * highlighting / completion (unknown names are flagged).
@@ -96,6 +95,8 @@ export function PromptEditor({
   varNames,
 }: PromptEditorProps) {
   const { t } = useTranslation()
+  const tokenMode: PartsTokenMode =
+    partsTokens === 'hair' ? 'hair' : partsTokens ? 'all' : 'none'
   const tRef = useRef(t)
   tRef.current = t
   const varNamesRef = useRef<Array<string>>(varNames ?? [])
@@ -179,14 +180,13 @@ export function PromptEditor({
         placeholderHighlight,
         bundleHighlight,
         weightHighlight,
-        partsTokens ? invalidRefHighlightParts : invalidRefHighlight,
-        partsTokens ? invalidRefTooltipParts : invalidRefTooltip,
+        ...invalidRefExtensions[tokenMode],
         bundleTooltip,
         varRefExtension(() => varNamesRef.current),
         tooltips({ parent: getTooltipHost() }),
         autocompletion({
           override: [
-            partsTokens ? partsCompletion : unifiedCompletion,
+            refCompletions[tokenMode],
             varCompletionSource(() => varNamesRef.current),
           ],
           activateOnTyping: true,

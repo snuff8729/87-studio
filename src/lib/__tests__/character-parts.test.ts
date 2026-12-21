@@ -21,6 +21,7 @@ import {
   substituteVars,
   summarizeEmptyItems,
   visibleItems,
+  withEntryVar,
 } from '../character-parts'
 import type {
   CoverRule,
@@ -165,6 +166,7 @@ describe('composeParts', () => {
     ).toEqual({
       char: '1girl, silver hair, ponytail, red eyes',
       outfit: 'black jacket, zipped up, pleated skirt',
+      hair: '',
       hiddenItemIds: [],
       hidden: [],
       partial: [],
@@ -182,6 +184,7 @@ describe('composeParts', () => {
     ).toEqual({
       char: '1girl, silver hair, loose hair, red eyes',
       outfit: '',
+      hair: '',
       hiddenItemIds: [],
       hidden: [],
       partial: [],
@@ -222,6 +225,7 @@ describe('composeParts', () => {
     ).toEqual({
       char: '',
       outfit: '',
+      hair: '',
       hiddenItemIds: [],
       hidden: [],
       partial: [],
@@ -771,5 +775,180 @@ describe('summarizeEmptyItems', () => {
       allEmpty: false,
       emptyIds: [],
     })
+  })
+})
+
+describe('hair parts', () => {
+  const p = { char: '1girl', hair: 'ponytail', outfit: 'dress' }
+
+  it('applyParts unchanged without hair', () => {
+    const a = applyParts('smile', { char: 'a', outfit: 'b' })
+    expect(a).toBe('a, b, smile')
+    expect(applyParts('smile', { char: 'a', outfit: 'b', hair: '' })).toBe(a)
+    for (const s of ['', 'x, y', '  spaced , ', 'a,,b\n c']) {
+      expect(applyParts(s, { char: '', outfit: '', hair: '' })).toBe(s)
+    }
+  })
+
+  it('applyParts appends hair to char', () => {
+    expect(applyParts('smile', p)).toBe('1girl, ponytail, dress, smile')
+    expect(
+      applyParts('x, @{char}, y', {
+        char: '1girl',
+        hair: 'ponytail',
+        outfit: '',
+      }),
+    ).toBe('x, 1girl, ponytail, y')
+  })
+
+  it('applyParts hair token in char', () => {
+    expect(
+      applyParts('smile', { ...p, char: '1girl, @{hair}, red eyes' }),
+    ).toBe('1girl, ponytail, red eyes, dress, smile')
+  })
+
+  it('applyParts hair token in free prompt', () => {
+    expect(applyParts('smile, @{hair}', p)).toBe(
+      '1girl, dress, smile, ponytail',
+    )
+  })
+
+  it('applyParts hair token in both', () => {
+    const r = applyParts('@{hair}, smile', { ...p, char: '1girl, @{hair}' })
+    expect(r).toBe('1girl, ponytail, dress, smile')
+    expect(r.split('ponytail').length - 1).toBe(1)
+    expect(r).not.toMatch(/,\s*,/)
+  })
+
+  it('applyParts hair without char', () => {
+    expect(
+      applyParts('smile', { char: '', hair: 'ponytail', outfit: 'dress' }),
+    ).toBe('ponytail, dress, smile')
+  })
+
+  it('applyParts empty hair removes token', () => {
+    expect(
+      applyParts('smile', {
+        char: '1girl, @{hair}',
+        hair: '',
+        outfit: 'dress',
+      }),
+    ).toBe('1girl, dress, smile')
+    expect(
+      applyParts('x, @{hair}, y', { char: '', hair: '', outfit: '' }),
+    ).toBe('x, y')
+  })
+
+  const HAIR_AREA = 9
+  const ponytail: PartsItem = {
+    id: 50,
+    kind: 'hair',
+    conditions: {},
+    areaIds: [HAIR_AREA],
+    fragments: [frag(500, 'ponytail')],
+  }
+  const dress: PartsItem = {
+    id: 51,
+    conditions: {},
+    areaIds: [1],
+    fragments: [frag(510, 'dress')],
+  }
+
+  it('composeParts hair text separate', () => {
+    const r = composeParts({
+      axes,
+      character: { id: 5, fragments: [frag(1, '1girl, @{hair}')] },
+      items: [dress],
+      hair: ponytail,
+      values: effectiveAxisValues(axes, []),
+    })
+    expect(r.hair).toBe('ponytail')
+    expect(r.outfit).toBe('dress')
+    expect(r.char).toBe('1girl, @{hair}')
+    expect(r.contributingItemIds).toEqual([50, 51])
+  })
+
+  it('composeParts without hair returns empty hair', () => {
+    const r = composeParts({
+      axes,
+      character: null,
+      items: [dress],
+      values: effectiveAxisValues(axes, []),
+    })
+    expect(r.hair).toBe('')
+    expect(r.outfit).toBe('dress')
+  })
+
+  it('composeParts strips @{hair} from item fragments', () => {
+    const r = composeParts({
+      axes,
+      character: null,
+      items: [{ ...dress, fragments: [frag(510, 'dress, @{hair}')] }],
+      values: effectiveAxisValues(axes, []),
+    })
+    expect(r.outfit).toBe('dress')
+  })
+
+  it('composeParts hair empty/hidden', () => {
+    const backOnly: PartsItem = {
+      ...ponytail,
+      fragments: [frag(500, 'ponytail from behind', { '1': [12] })],
+    }
+    const r = composeParts({
+      axes,
+      character: null,
+      items: [dress],
+      hair: backOnly,
+      values: effectiveAxisValues(axes, [{ '1': 10 }]),
+    })
+    expect(r.hair).toBe('')
+    expect(r.emptyItemIds).toContain(50)
+
+    const hoodie: PartsItem = {
+      id: 52,
+      conditions: {},
+      areaIds: [1],
+      coverRules: [{ conditions: {}, areaIds: [HAIR_AREA] }],
+      fragments: [frag(520, 'hoodie, hood up')],
+    }
+    const h = composeParts({
+      axes,
+      character: null,
+      items: [hoodie],
+      hair: ponytail,
+      values: effectiveAxisValues(axes, []),
+      areas: [1, HAIR_AREA],
+    })
+    expect(h.hiddenItemIds).toContain(50)
+    expect(h.hair).toBe('')
+    expect(h.outfit).toBe('hoodie, hood up')
+    expect(h.emptyItemIds).not.toContain(50)
+  })
+
+  it('hair item cover rules are ignored', () => {
+    const r = composeParts({
+      axes,
+      character: null,
+      items: [dress],
+      hair: { ...ponytail, coverRules: [{ conditions: {}, areaIds: [1] }] },
+      values: effectiveAxisValues(axes, []),
+      areas: [1, HAIR_AREA],
+    })
+    expect(r.outfit).toBe('dress')
+  })
+})
+
+describe('withEntryVar', () => {
+  it('sets, replaces and removes a value', () => {
+    expect(withEntryVar({ id: 1 }, 'color', 'red')).toEqual({
+      id: 1,
+      vars: { color: 'red' },
+    })
+    expect(
+      withEntryVar({ id: 1, vars: { color: 'red', len: 'long' } }, 'color', ''),
+    ).toEqual({ id: 1, vars: { len: 'long' } })
+    expect(
+      withEntryVar({ id: 1, vars: { color: 'red' } }, 'color', ''),
+    ).toEqual({ id: 1 })
   })
 })

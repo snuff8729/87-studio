@@ -9,6 +9,7 @@ import type {
   ItemVariable,
   OutfitEntry,
 } from '@/lib/character-parts'
+import { normalizeHairEntries } from '@/lib/hair'
 
 const norm = (s: string) => s.trim().toLowerCase()
 
@@ -41,6 +42,38 @@ export function mergeOutfitEntries(
     }
     return Object.keys(vars).length > 0 ? { id: r.id, vars } : { id: r.id }
   })
+}
+
+// ─── hair ───────────────────────────────────────────────────────────────────
+
+/**
+ * An outfit list may hold one hair item: it moves to the front (storage
+ * form). Two or more hair items are an error (`name` labels them).
+ */
+export function hairFirst(
+  entries: ReadonlyArray<OutfitEntry>,
+  isHair: (id: number) => boolean,
+  name: (id: number) => string = (id) => `#${id}`,
+): { ok: true; entries: Array<OutfitEntry> } | { ok: false; error: string } {
+  const hairs = entries.filter((e) => isHair(e.id))
+  if (hairs.length > 1)
+    return {
+      ok: false,
+      error: `Only one hair item per outfit (got ${hairs
+        .map((e) => `"${name(e.id)}"`)
+        .join(', ')}). Keep one; a scene's hair can also be set with set_character_scene_parts "hair".`,
+    }
+  return { ok: true, entries: normalizeHairEntries([...entries], isHair) }
+}
+
+/**
+ * Scene hair keyword: `"default"` / null = follow (null), `"none"` = no hair
+ * in the scene; anything else (`undefined` here) is an item entry to resolve.
+ */
+export function sceneHairKeyword(raw: unknown): null | 'none' | undefined {
+  if (raw === null || raw === 'default') return null
+  if (raw === 'none') return 'none'
+  return undefined
 }
 
 // ─── item variables ─────────────────────────────────────────────────────────

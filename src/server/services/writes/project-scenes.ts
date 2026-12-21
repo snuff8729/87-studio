@@ -10,11 +10,13 @@ import {
   projectScenes,
 } from '../../db/schema'
 import { deleteImageFiles } from '../image'
+import { normalizeOutfitForStorage, sceneHairEntryOrNull } from './library'
 import type { ScenePositionSpec } from '@/lib/character-positions'
 import type { OutfitEntry } from '@/lib/character-parts'
 import type { PresenceSetting } from '@/lib/scene-characters'
 import type { LoraEntry } from '@/lib/loras'
 import type { StyleChoice } from '@/lib/styles'
+import type { SceneHair } from '@/lib/hair'
 import { sanitizeStyleChoice } from '@/lib/styles'
 import { parseAxisValues, stringifyOutfitEntries } from '@/lib/character-parts'
 import { encodePosition } from '@/lib/character-positions'
@@ -152,15 +154,21 @@ export async function bulkSetSceneAxisValues(data: {
 /**
  * Upsert the per-scene parts of a character override. `axisValues` replaces
  * the map; `outfitItemIds`: array = replace outfit for this scene, null =
- * reset to the slot default. Omitted fields are untouched.
+ * reset to the slot default; `hair`: entry (a hair item) / 'none' = this
+ * scene's hair, null = follow. Omitted fields are untouched.
  */
 export async function updateCharacterOverrideParts(data: {
   sceneId: number
   characterId: number
   axisValues?: Record<string, number>
   outfitItemIds?: Array<OutfitEntry> | null
+  hair?: SceneHair
 }) {
-  const patch: { axisValues?: string; outfitItemIds?: string | null } = {}
+  const patch: {
+    axisValues?: string
+    outfitItemIds?: string | null
+    hair?: string | null
+  } = {}
   if (data.axisValues !== undefined) {
     patch.axisValues = JSON.stringify(data.axisValues)
   }
@@ -168,7 +176,17 @@ export async function updateCharacterOverrideParts(data: {
     patch.outfitItemIds =
       data.outfitItemIds === null
         ? null
-        : stringifyOutfitEntries(data.outfitItemIds)
+        : stringifyOutfitEntries(normalizeOutfitForStorage(data.outfitItemIds))
+  }
+  if (data.hair !== undefined) {
+    // A hair item deleted meanwhile (or not a hair item) = follow; the editor
+    // re-sends its hair on every save, so this must not block the save.
+    // (Agent tools validate the hair before calling this.)
+    const entry =
+      data.hair === null || data.hair === 'none'
+        ? data.hair
+        : sceneHairEntryOrNull(data.hair)
+    patch.hair = entry === null ? null : JSON.stringify(entry)
   }
   db.insert(characterSceneOverrides)
     .values({
@@ -317,6 +335,7 @@ export async function addProjectScene(data: {
             placeholders: override.placeholders,
             axisValues: override.axisValues,
             outfitItemIds: override.outfitItemIds,
+            hair: override.hair,
             position: override.position,
             presence: override.presence,
             replacePrompt: override.replacePrompt,

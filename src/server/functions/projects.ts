@@ -18,6 +18,7 @@ import { deleteImageFiles } from '../services/image'
 import {
   copyOwnerContents,
   remapAxisValues,
+  remapHairEntry,
   remapOutfitEntries,
 } from '../services/parts'
 import * as projectWrites from '../services/writes/projects'
@@ -289,6 +290,7 @@ export const duplicateProject = createServerFn({ method: 'POST' })
           thumbnailImageId: null,
           sortOrder: lc.sortOrder,
           loras: lc.loras,
+          defaultHair: lc.defaultHair,
         })
         .returning()
         .get()
@@ -314,6 +316,7 @@ export const duplicateProject = createServerFn({ method: 'POST' })
           projectId: newProject.id,
           sourceId: it.sourceId,
           thumbnailImageId: null,
+          kind: it.kind,
           conditions: '{}',
           areaIds: it.areaIds ?? '[]',
           variables: it.variables ?? '[]',
@@ -340,6 +343,20 @@ export const duplicateProject = createServerFn({ method: 'POST' })
       itemMap.set(it.id, copy.id)
     }
     const remapIdList = (raw: string | null) => remapOutfitEntries(raw, itemMap)
+    // Copied characters' default hair → copied hair items
+    for (const newId of libCharMap.values()) {
+      const row = db
+        .select({ defaultHair: libraryCharacters.defaultHair })
+        .from(libraryCharacters)
+        .where(eq(libraryCharacters.id, newId))
+        .get()
+      const next = remapHairEntry(row?.defaultHair ?? null, itemMap)
+      if (next !== (row?.defaultHair ?? null))
+        db.update(libraryCharacters)
+          .set({ defaultHair: next })
+          .where(eq(libraryCharacters.id, newId))
+          .run()
+    }
 
     const charIdMap = new Map<number, number>()
     for (const ch of sourceChars) {
@@ -432,6 +449,7 @@ export const duplicateProject = createServerFn({ method: 'POST' })
                 outfitItemIds: ovr.outfitItemIds
                   ? remapIdList(ovr.outfitItemIds)
                   : null,
+                hair: remapHairEntry(ovr.hair, itemMap),
                 position: ovr.position,
                 presence: ovr.presence,
                 replacePrompt: ovr.replacePrompt,

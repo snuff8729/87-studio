@@ -52,8 +52,17 @@ import {
   updatePreset,
 } from '@/server/functions/library'
 
-type Tab = 'characters' | 'outfits' | 'presets' | 'axes'
-const TABS: ReadonlyArray<Tab> = ['characters', 'outfits', 'presets', 'axes']
+type Tab = 'characters' | 'outfits' | 'hair' | 'presets' | 'axes'
+const TABS: ReadonlyArray<Tab> = [
+  'characters',
+  'outfits',
+  'hair',
+  'presets',
+  'axes',
+]
+/** Tabs whose rows are outfit items (kind fixed by the tab) */
+const isItemTab = (tab: Tab): tab is 'outfits' | 'hair' =>
+  tab === 'outfits' || tab === 'hair'
 
 function toId(v: unknown): number | undefined {
   const n = Number(v)
@@ -112,6 +121,8 @@ function CharactersPage() {
 
   const characters = lib?.characters ?? []
   const items = lib?.items ?? []
+  const outfitItems = items.filter((i) => i.kind !== 'hair')
+  const hairItems = items.filter((i) => i.kind === 'hair')
   const presets = lib?.presets ?? []
   const areas = lib?.areas ?? []
   const globalAxes = (lib?.axes ?? []).filter(
@@ -120,7 +131,8 @@ function CharactersPage() {
 
   const counts: Record<Tab, number> = {
     characters: characters.length,
-    outfits: items.length,
+    outfits: outfitItems.length,
+    hair: hairItems.length,
     presets: presets.length,
     axes: globalAxes.length,
   }
@@ -153,7 +165,10 @@ function CharactersPage() {
     mutationFn: async (v: { name: string; values?: Array<string> }) => {
       if (tab === 'characters')
         return createLibraryCharacter({ data: { name: v.name } })
-      if (tab === 'outfits') return createOutfitItem({ data: { name: v.name } })
+      if (isItemTab(tab))
+        return createOutfitItem({
+          data: { name: v.name, kind: tab === 'hair' ? 'hair' : 'outfit' },
+        })
       return createPreset({ data: { name: v.name } })
     },
     onSuccess: async (row) => {
@@ -167,7 +182,7 @@ function CharactersPage() {
     mutationFn: async (v: { tab: Tab; id: number; name: string }) => {
       if (v.tab === 'characters')
         return updateLibraryCharacter({ data: { id: v.id, name: v.name } })
-      if (v.tab === 'outfits')
+      if (isItemTab(v.tab))
         return updateOutfitItem({ data: { id: v.id, name: v.name } })
       if (v.tab === 'presets')
         return updatePreset({ data: { id: v.id, name: v.name } })
@@ -181,7 +196,7 @@ function CharactersPage() {
     mutationFn: async (v: { tab: Tab; id: number }) => {
       if (v.tab === 'characters')
         return duplicateLibraryCharacter({ data: v.id })
-      if (v.tab === 'outfits') return duplicateOutfitItem({ data: v.id })
+      if (isItemTab(v.tab)) return duplicateOutfitItem({ data: v.id })
       const src = presets.find((p) => p.id === v.id)
       if (!src) throw new Error(t('library.notFound'))
       return createPreset({
@@ -205,7 +220,7 @@ function CharactersPage() {
   const remove = useMutation({
     mutationFn: async (v: DeleteTarget) => {
       if (v.tab === 'characters') return deleteLibraryCharacter({ data: v.id })
-      if (v.tab === 'outfits') return deleteOutfitItem({ data: v.id })
+      if (isItemTab(v.tab)) return deleteOutfitItem({ data: v.id })
       if (v.tab === 'presets') return deletePreset({ data: v.id })
       return deleteAxis({ data: v.id })
     },
@@ -224,7 +239,7 @@ function CharactersPage() {
 
   async function askDelete(entry: ListEntry) {
     const target: DeleteTarget = { tab, id: entry.id, name: entry.title }
-    if (tab === 'characters' || tab === 'outfits') {
+    if (tab === 'characters' || isItemTab(tab)) {
       try {
         const u = await getLibraryUsage({
           data: {
@@ -232,10 +247,18 @@ function CharactersPage() {
             id: entry.id,
           },
         })
-        target.usage =
-          u.slots > 0
-            ? t('library.deleteUsed', { slots: u.slots, projects: u.projects })
-            : t('library.deleteUnused')
+        const parts: Array<string> = []
+        if (u.slots > 0)
+          parts.push(
+            t('library.deleteUsed', { slots: u.slots, projects: u.projects }),
+          )
+        if (u.characters > 0)
+          parts.push(t('library.deleteHairDefault', { count: u.characters }))
+        if (u.scenes > 0)
+          parts.push(t('library.deleteHairScenes', { count: u.scenes }))
+        target.usage = parts.length
+          ? parts.join(' ')
+          : t('library.deleteUnused')
       } catch {
         // fall through without usage info
       }
@@ -311,8 +334,8 @@ function CharactersPage() {
           hasThumb: true,
           thumbnailPath: c.thumbnailPath,
         }))
-      : tab === 'outfits'
-        ? items.map((c) => ({
+      : isItemTab(tab)
+        ? (tab === 'hair' ? hairItems : outfitItems).map((c) => ({
             id: c.id,
             title: c.name,
             subtitle: t('library.fragmentCount', {
@@ -339,30 +362,35 @@ function CharactersPage() {
   const tabLabels: Record<Tab, string> = {
     characters: t('library.tabCharacters'),
     outfits: t('library.tabOutfits'),
+    hair: t('library.tabHair'),
     presets: t('library.tabPresets'),
     axes: t('library.tabAxes'),
   }
   const searchPlaceholders: Record<Tab, string> = {
     characters: t('library.searchCharacters'),
     outfits: t('library.searchOutfits'),
+    hair: t('library.searchHair'),
     presets: t('library.searchPresets'),
     axes: t('library.searchAxes'),
   }
   const emptyTexts: Record<Tab, string> = {
     characters: t('library.emptyCharacters'),
     outfits: t('library.emptyOutfits'),
+    hair: t('library.emptyHair'),
     presets: t('library.emptyPresets'),
     axes: t('library.emptyAxes'),
   }
   const newTitles: Record<Tab, string> = {
     characters: t('library.newCharacter'),
     outfits: t('library.newOutfit'),
+    hair: t('library.newHair'),
     presets: t('library.newPreset'),
     axes: t('library.newAxis'),
   }
   const selectTexts: Record<Tab, string> = {
     characters: t('library.selectCharacter'),
     outfits: t('library.selectOutfit'),
+    hair: t('library.selectHair'),
     presets: t('library.selectPreset'),
     axes: t('library.selectAxis'),
   }
@@ -370,7 +398,7 @@ function CharactersPage() {
   const header = (
     <div className="space-y-2">
       <Tabs value={tab} onValueChange={(v) => select(null, v as Tab)}>
-        <TabsList className="grid w-full grid-cols-4">
+        <TabsList className="grid w-full grid-cols-5">
           {TABS.map((id) => (
             <TabsTrigger
               key={id}
@@ -438,10 +466,14 @@ function CharactersPage() {
 
   let detail: React.ReactNode = null
   if (selectedId !== undefined && lib) {
-    if (tab === 'characters' || tab === 'outfits') {
-      const row = (tab === 'characters' ? characters : items).find(
-        (r) => r.id === selectedId,
-      )
+    if (tab === 'characters' || isItemTab(tab)) {
+      const row = (
+        tab === 'characters'
+          ? characters
+          : tab === 'hair'
+            ? hairItems
+            : outfitItems
+      ).find((r) => r.id === selectedId)
       detail = row ? (
         <OwnerDetail
           key={`${tab}-${row.id}`}
@@ -449,6 +481,7 @@ function CharactersPage() {
           row={row}
           axes={lib.axes}
           areas={areas}
+          items={items}
         />
       ) : null
     } else if (tab === 'presets') {
@@ -460,6 +493,7 @@ function CharactersPage() {
           items={items.map((i) => ({
             id: i.id,
             name: i.name,
+            kind: i.kind,
             projectId: i.projectId,
             areaIds: i.areaIds,
             variables: i.variables,

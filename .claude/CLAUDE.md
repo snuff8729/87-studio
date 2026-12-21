@@ -25,7 +25,7 @@ NAI(NovelAI) 4/4.5를 활용하여 캐릭터 이미지 세트를 효율적으로
 
 - **SQLite** (better-sqlite3) — 로컬 파일 DB (`data/studio.db`)
 - **Drizzle ORM** 0.45.1 — 타입 세이프 ORM
-  - drizzle-kit 0.31.9으로 마이그레이션 관리 (0000~0031)
+  - drizzle-kit 0.31.9으로 마이그레이션 관리 (0000~0032)
   - 스키마 파일에서 TypeScript 타입 자동 추론
 
 ### UI
@@ -120,7 +120,7 @@ src/
 │   │   ├── index.tsx          # 갤러리 (필터링, 즐겨찾기, 다운로드)
 │   │   └── $imageId.tsx       # 이미지 상세
 │   ├── characters/
-│   │   └── index.tsx          # 캐릭터 파츠 라이브러리 (?tab=characters|outfits|presets|axes&id=&projectId=)
+│   │   └── index.tsx          # 캐릭터 파츠 라이브러리 (?tab=characters|outfits|hair|presets|axes&id=&projectId=)
 │   ├── bundles/
 │   │   └── index.tsx          # 프롬프트 번들 관리 (종류 Text·Wildcard)
 │   ├── styles/
@@ -227,7 +227,7 @@ src/
 │   ├── db/
 │   │   ├── schema.ts          # Drizzle 스키마 정의 (37개 테이블)
 │   │   ├── index.ts           # DB 연결 (better-sqlite3)
-│   │   └── migrations/        # drizzle-kit 마이그레이션 파일 (0000~0031)
+│   │   └── migrations/        # drizzle-kit 마이그레이션 파일 (0000~0032)
 │   ├── services/
 │   │   ├── prompt.ts          # 프롬프트 합성 로직
 │   │   ├── nai.ts             # NAI API 클라이언트 (모델 선택 지원)
@@ -320,8 +320,8 @@ scripts/smoke/scene-characters.mjs  # 씬별 등장 캐릭터 스모크 (NAI_MOC
 scripts/smoke/positions.mjs    # 캐릭터 위치 스모크 (NAI_MOCK 서버 전용, 실제 쓰기: 기본/씬 오버라이드/일괄/터치 드래그/생성 metadata 검증, DB 읽기전용 교차검증)
 scripts/smoke/browse.mjs       # 브라우즈 페이지 스모크 (대시보드/갤러리/번들/태그/큐/설정/메타데이터, 갤러리 승률 필터·일괄 태그·북마크 추가, server fn 응답 목업, 1440·390, 쓰기 차단)
 scripts/smoke/sd-paste.mjs     # SD→NAI 붙여넣기 변환 스모크 (NAI_MOCK 서버 전용, 쓰기 없음: 변환·토스트 되돌리기·Ctrl+Z·NAI 텍스트 무변환·설정 토글 OFF)
-scripts/smoke/quick-parts.mjs  # Quick Generate 파츠 스모크 (NAI_MOCK 서버 전용, 새 seed 필요: 라이브러리 데이터는 DB에 직접 삽입, 연결·의상·글로벌 축·미리보기·Empty 배지·생성 resolved_prompts·image_axis_values/links·라이브러리 Images(N)·새로고침 유지·연결 끊김·일반 캐릭터)
-scripts/smoke/parts.mjs        # 캐릭터 파츠 스모크 (중첩 부위·조각 부위·변수·코디 이미지 포함; NAI_MOCK 서버 전용, 새로 seed한 DB 필요: 라이브러리 CRUD·조건·미리보기·Chars 탭 연결·씬 Parts·일괄 축·생성 resolved_prompts·분리)
+scripts/smoke/quick-parts.mjs  # Quick Generate 파츠 스모크 (NAI_MOCK 서버 전용, 새 seed 필요: 라이브러리 데이터는 DB에 직접 삽입, 연결·의상·글로벌 축·미리보기·Empty 배지·생성 resolved_prompts·image_axis_values/links·라이브러리 Images(N)·새로고침 유지·헤어 줄(캐릭터 기본 헤어 → 의상 목록 헤어 교체·미리보기·새로고침 유지)·연결 끊김·일반 캐릭터)
+scripts/smoke/parts.mjs        # 캐릭터 파츠 스모크 (중첩 부위·조각 부위·변수·코디 이미지·헤어 포함; NAI_MOCK 서버 전용, 새로 seed한 DB 필요: 라이브러리 CRUD·조건·미리보기·Chars 탭 연결·씬 Parts·일괄 축·생성 resolved_prompts·분리; 헤어 = 헤어 탭 CRUD(kind·Hair 부위·가림 없음)·캐릭터 기본 헤어 미리보기·코디 헤어 → 기본 의상 불러오기·씬 헤어 줄 출처·의상만 바꿔도 헤어 유지·헤어 없음/되돌리기·생성 hairEntry·헤어 item/코디 링크·이미지 상세·갤러리 "Hair:" 칩·390)
 scripts/smoke/queue.mjs        # 생성 큐 스모크 (NAI_MOCK 서버 전용, 실제 쓰기: 배치 생성·진행 카드·일시정지·드래그 재정렬·취소·실패/재시도·결과 이미지 검증, DB 읽기전용 교차검증)
 scripts/smoke/styles.mjs       # 그림체 스모크 (NAI_MOCK 서버 전용, 새 seed 필요(시작 시 그림체 sm-water/sm-oil/sm-ink·프로젝트/씬 선택·미리보기·image_styles를 DB에 직접 넣음), 실제 쓰기: /styles ＋ New 엔진 선택(NovelAI/ComfyUI)·엔진 전환 확인·다른 엔진 그림체 안 보임/"다른 엔진용" 표시 + 생성에서 건너뜀·생성/이름 중복/자동 저장/A→B→A/복제/삭제(사용처 안내)·Params 하나 → 생성 prompt/negative/설정/metadata.style/image_styles·여러 개 순서대로·씬 "이 씬만"/되돌리기/고르기 전 하나·여러 개는 따름 유지·일괄 "그림체…"·그림체로 저장(갤러리/메타데이터 업로드/텍스트 번들 전환)·갤러리 ?style=·이미지 상세·/styles에서 연 오버레이 detailStyle 순회·Quick 여러 개 순서대로, 1440/390)
 scripts/smoke/wildcard.mjs     # 와일드카드 번들 스모크 (NAI_MOCK 서버 전용, 실제 쓰기: 번들 에디터(스위치·모드·개수·배지·Add bundle)·워크스페이스 순차 4장·Quick :random/:seq/고정 옵션/번들 참조 줄·갤러리 promptTag, DB 읽기전용 교차검증)
@@ -417,15 +417,22 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 - 축: 글로벌(View: Front·Side·Back, Framing: Full body·Upper body·Face 시드, 편집 가능) + 로컬(캐릭터/아이템 소유, 예: Zipper). **첫 값이 기본값**. 값 삭제로 허용 목록이 비면 그 조각은 "절대 포함 안 됨"(경고 칩), 축 삭제 시 조건 키 제거
 - 프로젝트 캐릭터 슬롯: `library_character_id`(실시간 연결), 기본 의상 `outfit_item_ids`, 로컬 축 기본값 `axis_values`. **분리**(`detachCharacterSlot`) = 프로젝트 전용 복사본(`project_id` 설정, 글로벌 목록에 안 보임)으로 프로젝트 전체 재연결
 - 씬: `project_scenes.axis_values`(글로벌 축), 캐릭터별 `character_scene_overrides.axis_values` / `outfit_item_ids`(null = 기본 의상). 글로벌 씬 템플릿 `scenes.axis_values`는 적용 시 스냅샷 복사
-- **가림(occlusion)**: 부위(`library_areas`, Axes 탭 "Body areas", 시드 Top·Bottom·Outerwear·Shoes·Headwear·Accessory) + 아이템 `area_ids` / `cover_rules`(`{conditions, areaIds}`). 의상 순서 = 안→밖. 바깥(뒤쪽) 아이템의 통과한 규칙이 안쪽 아이템의 **모든** 부위를 가리면 숨김. 아이템 조건 미통과 아이템은 가리지 않음, 숨겨진 겉옷도 가림. 축 삭제 시 그 축을 쓰던 가림 규칙은 삭제. 씬 Parts에 "가려짐" 배지
+- **가림(occlusion)**: 부위(`library_areas`, Axes 탭 "Body areas", 시드 Top·Bottom·Outerwear·Shoes·Headwear·Accessory·Hair(0032)) + 아이템 `area_ids` / `cover_rules`(`{conditions, areaIds}`). 의상 순서 = 안→밖. 바깥(뒤쪽) 아이템의 통과한 규칙이 안쪽 아이템의 **모든** 부위를 가리면 숨김. 아이템 조건 미통과 아이템은 가리지 않음, 숨겨진 겉옷도 가림. 축 삭제 시 그 축을 쓰던 가림 규칙은 삭제. 씬 Parts에 "가려짐" 배지
 - **이미지 기록**: 생성 이미지마다 `image_axis_values`(글로벌 축), `image_library_links`(연결 캐릭터 + 실제로 조각이 들어간 아이템). 이전 이미지는 기록 없음. 갤러리 `?axis=<axisId>:<valueId>,…`, `?libraryCharacter=`, `?outfitItem=` 필터(내보내기에도 적용). 라이브러리 상세 "Images (N)" + 썸네일 지정/초기화(자동 = 최신 연결 이미지)
-- `@{char}` / `@{outfit}` 토큰은 워크스페이스 캐릭터 프롬프트 에디터에서만 자동완성·유효 처리 (`partsTokens` prop)
+- `@{char}` / `@{outfit}` / `@{hair}` 토큰은 워크스페이스·Quick 캐릭터 프롬프트 에디터에서만 자동완성·유효 처리 (`partsTokens` prop; 라이브러리 캐릭터 조각은 `@{hair}`만)
 - **중첩 부위 + 조각 부위**: `library_areas.parent_id`(한 단계만, 시드 Neck·Chest·Arms ⊂ Top). 부모를 가리면 자식도 가려짐(반대는 아님). `fragments.area_ids`(의상 조각만, 비면 아이템 부위 상속) — 조각의 유효 부위가 모두 가려지면 그 조각만 숨김. 아이템은 맞는 조각이 모두 숨겨졌을 때만 "가려짐", 일부면 "일부 가려짐"(툴팁에 조각 — 가린 아이템). 부위 삭제 시 자식은 최상위로
 - **의상 변수**: `outfit_items.variables` `[{name, default}]`, 조각 텍스트의 `@{var:name}`(캐릭터 조각에서는 제거). 의상 목록은 **엔트리** `[{id, vars?}]`(`characters.outfit_item_ids`, `character_scene_overrides.outfit_item_ids`, `outfit_presets.item_ids`). 값 = 엔트리 값 → 아이템 기본값 → ''. 합성 안에서 번들/슬롯보다 먼저 치환. 이름 변경 시 조각 토큰과 저장된 엔트리 값 키도 함께 변경. 프롬프트 에디터: `@{var:…}` 하이라이트·자동완성·미지정 변수 경고(`var-ref.ts`, `varNames` prop)
 - **코디 ↔ 이미지**: `image_library_links` kind `'preset'` — 생성 시 캐릭터의 유효 의상(가림 전)이 코디와 아이템 순서·변수 값(기본값 해석 후)까지 같으면 연결. `outfit_presets.thumbnail_image_id`, 갤러리 `?outfitPreset=`(내보내기 포함), 오버레이 `detailPreset`
 - **비어 있음 표시**: 아이템이 의상에 있고 완전히 가려지지 않았는데 현재 축 값에서 조각이 하나도 안 나오면(아이템 조건 불통과 / 맞는 조각 없음 / 내용이 빈 조각만) "비어 있음". `composeParts`가 `emptyItemIds` 반환, `summarizeEmptyItems`가 "가려지지 않은 아이템이 전부 비면 의상 전체 비어 있음 한 줄"로 합침. `synthesizePrompts` 슬롯 결과에 `emptyItemIds`/`charEmpty`(연결 캐릭터 조각 없음) 추가(생성 동작 무변화). 씬 Parts: 칩에 회색 점선 "Empty" 배지(`EmptyBadge`, 툴팁에 씬 축 값) + 최종 프롬프트 위 안내 줄(`parts-empty-info`). 라이브러리 상세: 조합 확인 그리드(`combination-grid.tsx`, 조건이 참조하는 전역 축 1개 = 한 줄, 2개 이상 = 첫 축 행 × 둘째 축 열, 칸 클릭 = 미리보기 선택, 현재 칸 강조) + 빈 미리보기 문구에 선택 값 표시
-- **Quick Generate 파츠**: 로컬 캐릭터(localStorage)가 `libraryCharacterId`(실시간 연결)·`outfit`(엔트리 `[{id, vars?}]`)·`axisValues`(로컬 축)를 가질 수 있고, 글로벌 축(View·Framing…)은 상태의 `globalAxisValues`(모든 캐릭터 공통, Chars 탭 상단 `AxisSegmented`, 파츠 캐릭터가 있을 때만 표시). 분리(detach) 없음. 삭제된 라이브러리 캐릭터/아이템은 "연결 끊김" 표시 + 합성에서 무시. 합성은 서버 `composeQuickPrompts`(`prompt.ts`, 워크스페이스와 같은 `composeSlotParts` 공유, 글로벌 라이브러리만) — 생성 시 `createQuickGenerationJob`, 미리보기 `previewQuickPrompts`. 이미지 기록(`image_axis_values`/`image_library_links` 캐릭터·아이템·글로벌 코디)은 워크스페이스와 같은 경로. UI는 `CharacterPartsView`(`character-parts-panel.tsx`, 저장 방식과 무관)를 워크스페이스(`CharacterPartsPanel`, DB 저장)와 공유하고 `quick-characters-tab.tsx`가 최종 프롬프트 미리보기 + Covered/Partly covered/Empty 배지를 붙임. 순수 로직 `src/lib/quick-parts.ts`
-- 순수 로직 `src/lib/character-parts.ts`(테스트 있음), 서버 `src/server/functions/library.ts`, `src/server/services/parts.ts`, UI `src/components/library/`, `src/components/parts/`(AxisSegmented, OutfitItemsEditor), 워크스페이스 `character-parts-panel.tsx`, `scene-parts-section.tsx`(Parts 섹션 + 최종 프롬프트 미리보기), `scene-axes-dialog.tsx`(선택 모드 일괄 View/Framing)
+- **Quick Generate 파츠**: 로컬 캐릭터(localStorage)가 `libraryCharacterId`(실시간 연결)·`outfit`(엔트리 `[{id, vars?}]`)·`axisValues`(로컬 축)를 가질 수 있고, 글로벌 축(View·Framing…)은 상태의 `globalAxisValues`(모든 캐릭터 공통, Chars 탭 상단 `AxisSegmented`, 파츠 캐릭터가 있을 때만 표시). 분리(detach) 없음. 삭제된 라이브러리 캐릭터/아이템은 "연결 끊김" 표시 + 합성에서 무시. 합성은 서버 `composeQuickPrompts`(`prompt.ts`, 워크스페이스와 같은 `composeSlotParts` 공유, 글로벌 라이브러리만) — 생성 시 `createQuickGenerationJob`, 미리보기 `previewQuickPrompts`. 이미지 기록(`image_axis_values`/`image_library_links` 캐릭터·아이템·글로벌 코디)은 워크스페이스와 같은 경로. UI는 `CharacterPartsView`(`character-parts-panel.tsx`, 저장 방식과 무관)를 워크스페이스(`CharacterPartsPanel`, DB 저장)와 공유하고 `quick-characters-tab.tsx`가 최종 프롬프트 미리보기 + Covered/Partly covered/Empty 배지(결정된 헤어 포함)를 붙임. 순수 로직 `src/lib/quick-parts.ts`
+- **헤어** (스펙 `docs/superpowers/specs/2026-12-21-hair-parts-design.md`, 마이그레이션 0032): 헤어 = 의상 아이템의 종류 `outfit_items.kind` `'outfit'|'hair'`(만들 때 고정, 변경 API 없음, 기존 데이터 변환 없음). 헤어 아이템은 가림 규칙 없음(서버가 `cover_rules = []` 강제), 새 헤어의 기본 부위 = 시드 "Hair"(0032가 이름이 없을 때만 추가). 컬럼: `library_characters.default_hair`(엔트리 `{id, vars?}`, NULL = 없음), `character_scene_overrides.hair`(NULL = 따름 | 엔트리 | `"none"`). 의상 목록(슬롯·씬·코디·Quick `outfit`)의 헤어는 배열 **맨 앞** 엔트리로 저장, 여럿이면 첫 번째만 헤어(나머지 헤어는 버림 — 헤어로도 의상으로도 안 씀)
+  - **결정 순서** (캐릭터당 0~1개, 순수 `src/lib/hair.ts` `resolveHair`, 테스트 있음): 씬 직접(`"none"` 포함) > 씬 의상 목록 안 헤어 > 슬롯 기본 의상 안 헤어 > 라이브러리 캐릭터 `default_hair`. 씬 의상에 헤어가 없으면 기본 의상 헤어로 내려감(옷만 바꿔도 헤어 유지). 삭제된 아이템 id는 건너뜀. Off = 헤어 없음, Replace = replace 프롬프트(헤어 없음). Quick은 씬 단계 없음
+  - **합성**: 헤어는 가림 계산에서 가장 안쪽 아이템(후드 등이 Hair 부위를 가리면 숨김, Empty/가려짐/일부 가려짐 동일). 결과 `char`·`hair`·`outfit` 세 덩어리(`outfit`엔 헤어 없음). 배치(`applyParts`): 캐릭터 조각 안 `@{hair}` > 슬롯 프롬프트 안 `@{hair}` > 없으면 char 끝(`char, hair`), char가 비면 헤어가 char 자리 → 토큰 없으면 `char, hair, outfit, 자유 프롬프트`. 헤어가 없으면 `@{hair}`는 구분자째 제거. 헤어 설정이 하나도 없으면 프롬프트는 문자 단위로 그대로. `@{hair}`는 슬롯 캐릭터 프롬프트(워크스페이스·Quick)와 라이브러리 캐릭터 조각 에디터에서 하이라이트·자동완성(`partsTokens: true | 'hair'`)
+  - **기록**: `ResolvedPrompts.characterPrompts[].hairEntry`/`hairSource`(`scene|scene-outfit|slot-outfit|character|none`), `outfitEntries`엔 헤어 없음. 조각이 들어간 헤어는 `image_library_links` kind `'item'`(헤어 상세 Images(N), 갤러리 `?outfitItem=` 칩 "Hair: 이름"). 코디 판정(`presetMatchesOutfit`): 코디의 의상 부분이 유효 의상과 같고, 코디에 헤어가 있으면 결정된 헤어(id + 변수 값)도 같아야 연결(헤어 없는 코디는 헤어 무관). 이미지 상세 "Hair" 줄(출처 포함, `data-linked-hair`)
+  - **UI**: `/characters` 탭 캐릭터 · 의상 · **헤어**(`?tab=hair`) · 코디 · 축 — 헤어 상세 = 의상 상세에서 가림 섹션만 숨김, 의상 탭·의상 ＋ 선택기에는 헤어가 안 보임. 라이브러리 캐릭터 상세 "기본 헤어"(`default-hair-field.tsx`, 미리보기·조합 그리드에 포함). `OutfitItemsEditor` = 헤어 줄(`HairPicker`, `components/parts/hair-picker.tsx`, 하나만, 빈 줄은 문맥별 회색 안내: 슬롯 "캐릭터 기본: 이름"/"헤어 없음", 씬 "기본 의상의 헤어 / 캐릭터 기본 헤어", 코디 "헤어 없음 — 캐릭터 헤어 유지") + 의상 줄, 코디 불러오기/저장은 헤어 포함 — 헤어 없는 코디를 불러오면 지금 헤어는 유지(`replaceOutfitKeepHair`), 헤어 있는 코디는 헤어도 교체. Chars 탭 로컬 축은 실제로 쓰이는 헤어(의상 목록 헤어, 없으면 캐릭터 기본 헤어)의 축만. 씬 Parts(펼친 캐릭터 안) `scene-hair-row.tsx` "Hair: 이름 · 출처" + [바꾸기 ▾](따름 · 헤어 없음 · 헤어 목록), 씬 지정이면 "이 씬만" 배지 + "따름으로 되돌리기", 배지는 의상 칩과 같음. 씬 의상 "이 씬만 바꾸기"는 슬롯 의상을 **헤어 빼고** 복사(헤어는 계속 슬롯/캐릭터를 따름), 씬에서 코디 불러오기는 헤어 포함(→ 씬 의상, 헤어 없는 코디면 씬 의상에 있던 헤어 유지). 씬 Parts 저장은 그사이 삭제된 헤어를 따름(NULL)으로 저장(막지 않음). 씬 일괄 헤어·씬 템플릿 헤어 없음
+  - 복사/정리: 씬 복제·"현재 씬 값 복사"·프로젝트/캐릭터 복제는 `hair`, 라이브러리 캐릭터 복제·분리는 `default_hair` 복사. 헤어 아이템 삭제 = 기본 헤어·씬 헤어·의상/코디 엔트리에서 제거(삭제 확인 문구에 기본 헤어로 쓰는 라이브러리 캐릭터 수·헤어로 고른 씬 수, 그 캐릭터에 연결된 슬롯도 사용 중으로 셈 — `getLibraryUsage`의 `characters`/`scenes`), 연결 해제 + 빈 기본 의상이면 씬 의상과 함께 씬 헤어도 비움(에이전트는 기록·되돌리기), 변수 이름 변경은 기본 헤어·씬 헤어 값 키도 변경(`renameItemVariable`). 에이전트: `create_outfit_item` `kind`, 라이브러리 캐릭터 `defaultHair`, `set_character_scene_parts` `hair`(엔트리 | `"none"` | `"default"`), outfit 인자에 헤어 2개면 오류·1개는 맨 앞으로, 헤어 없는 outfit 목록은 지금 헤어 유지(슬롯·Quick = 그 의상의 헤어, 씬 = 그 씬 의상의 헤어; 코디 `items`는 그대로 교체), `create_character`/`update_character`/`quick_add_character`/`quick_update_character`의 `hair`(엔트리 | null = 의상 목록에서 헤어 제거, outfit 뒤에 적용), 읽기·화면 보고·`preview_prompts`에 결정된 헤어와 출처(Off/Replace 캐릭터는 헤어 없음 = null)
+  - 선택자(스모크): `data-hair-picker`/`-section`/`-row`+`data-hair-id`/`-change`/`-remove`/`-empty`/`-hint`/`-popover`/`-option=<id>`, `data-default-hair`, 씬 `data-scene-hair="follow|scene"`·`-name`·`-source=<출처>`·`-own`·`-reset`·`-change`·`-popover`·`-follow`·`-none`, 이미지 상세 `data-linked-hair=<id>` + `data-hair-source`
+- 순수 로직 `src/lib/character-parts.ts`·`src/lib/hair.ts`(테스트 있음), 서버 `src/server/functions/library.ts`, `src/server/services/parts.ts`, UI `src/components/library/`, `src/components/parts/`(AxisSegmented, OutfitItemsEditor, HairPicker), 워크스페이스 `character-parts-panel.tsx`, `scene-parts-section.tsx`(Parts 섹션 + 최종 프롬프트 미리보기), `scene-axes-dialog.tsx`(선택 모드 일괄 View/Framing)
 
 ### Prompt Bundle (프롬프트 번들)
 
@@ -486,7 +493,7 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 
 - 프로젝트/씬 설정 없이 직접 이미지 생성하는 간소화 워크플로우
 - 참조 이미지 지원
-- 캐릭터 파츠 지원 (라이브러리 캐릭터 연결·기본 의상·글로벌 축 — "캐릭터 파츠" 절의 Quick Generate 파츠)
+- 캐릭터 파츠 지원 (라이브러리 캐릭터 연결·기본 의상·헤어·글로벌 축 — "캐릭터 파츠" 절의 Quick Generate 파츠)
 - 프로젝트 기반 플로우의 대안
 
 ### SD Studio 임포트

@@ -31,6 +31,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { parseAxisValues, parseOutfitEntries } from '@/lib/character-parts'
+import { splitHair } from '@/lib/hair'
 import { useTranslation } from '@/lib/i18n'
 import { updateCharacter } from '@/server/functions/characters'
 import {
@@ -124,16 +125,29 @@ export function CharacterPartsView({
   const globalChars = library?.characters.filter((c) => c.projectId === null)
   const projectChars = library?.characters.filter((c) => c.projectId !== null)
 
+  // Library character's default hair (hint of the empty hair row)
+  const defaultHairItem = linked?.defaultHair
+    ? library?.items.find(
+        (i) => i.id === linked.defaultHair?.id && i.kind === 'hair',
+      )
+    : undefined
+
   const localAxes = useMemo(() => {
     if (!library) return []
-    const itemIds = new Set(state.outfitItemIds.map((e) => e.id))
+    const isHair = (id: number) =>
+      library.items.some((i) => i.id === id && i.kind === 'hair')
+    // The hair that applies: the outfit's own hair, else the default hair
+    const { hair, outfit } = splitHair(state.outfitItemIds, isHair)
+    const itemIds = new Set(outfit.map((e) => e.id))
+    const hairId = hair?.id ?? defaultHairItem?.id
+    if (hairId !== undefined) itemIds.add(hairId)
     return library.axes.filter(
       (a) =>
         (a.ownerCharacterId !== null &&
           a.ownerCharacterId === state.libraryCharacterId) ||
         (a.ownerItemId !== null && itemIds.has(a.ownerItemId)),
     )
-  }, [library, state.libraryCharacterId, state.outfitItemIds])
+  }, [library, state.libraryCharacterId, state.outfitItemIds, defaultHairItem])
 
   async function createInLibrary() {
     try {
@@ -306,6 +320,11 @@ export function CharacterPartsView({
           presets={library?.presets}
           projectId={projectId}
           showPresetMenu
+          hairHint={
+            defaultHairItem
+              ? t('parts.hairHintCharacter', { name: defaultHairItem.name })
+              : t('parts.hairHintNone')
+          }
           {...outfitDecor}
         />
       </div>

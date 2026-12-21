@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { CombinationGrid } from './combination-grid'
+import { DefaultHairField } from './default-hair-field'
 import { ConditionEditor } from './condition-editor'
 import { ItemVariables } from './item-variables'
 import { FragmentRow } from './fragment-row'
@@ -16,13 +17,16 @@ import type {
   Condition,
   CoverRule,
   ItemVariable,
+  OutfitEntry,
   PartsAxis,
+  PartsItem,
 } from '@/lib/character-parts'
 import type { LoraEntry } from '@/lib/loras'
 import { useSortableOrder } from '@/components/common/sortable-list/use-sortable-order'
 import { SortableList } from '@/components/common/sortable-list/sortable-list'
 import { AddRowButton } from '@/components/common/sortable-list/add-row'
 import {
+  applyParts,
   composeParts,
   effectiveAxisValues,
   relevantAxes,
@@ -58,6 +62,10 @@ export interface OwnerRow {
   thumbnailImageId: number | null
   /** Library character LoRAs */
   loras?: Array<LoraEntry>
+  /** Items: 'hair' = hair item (no occlusion section) */
+  kind?: 'outfit' | 'hair'
+  /** Characters: default hair entry */
+  defaultHair?: OutfitEntry | null
   fragments: Array<{
     id: number
     text: string
@@ -72,11 +80,14 @@ export function OwnerDetail({
   row,
   axes,
   areas,
+  items = [],
 }: {
   kind: 'character' | 'item'
   row: OwnerRow
   axes: Array<PartsAxis>
   areas: Array<AreaOption>
+  /** Library items (characters: default hair picker + preview) */
+  items?: Array<OwnerRow>
 }) {
   const { t } = useTranslation()
   const qc = useQueryClient()
@@ -146,6 +157,35 @@ export function OwnerDetail({
     () => toast.error(t('library.saveFailed')),
   )
 
+  // Default hair (characters): draft drives the preview, saved debounced
+  const [defaultHair, setDefaultHair] = useDraftSave<OutfitEntry | null>(
+    row.defaultHair ?? null,
+    async (next) => {
+      try {
+        await updateLibraryCharacter({
+          data: { id: row.id, defaultHair: next },
+        })
+        await refresh()
+      } catch {
+        toast.error(t('library.saveFailed'))
+      }
+    },
+  )
+  const hairRow =
+    kind === 'character' && defaultHair
+      ? items.find((i) => i.id === defaultHair.id && i.kind === 'hair')
+      : undefined
+  const hairItem: PartsItem | null = hairRow
+    ? {
+        id: hairRow.id,
+        kind: 'hair',
+        conditions: hairRow.conditions ?? {},
+        fragments: hairRow.fragments,
+        areaIds: hairRow.areaIds,
+        varValues: resolveVarValues(hairRow.variables, defaultHair?.vars),
+      }
+    : null
+
   const ownerAxes = axes.filter((a) =>
     kind === 'character'
       ? a.ownerCharacterId === row.id
@@ -156,9 +196,9 @@ export function OwnerDetail({
       relevantAxes(
         axes,
         kind === 'character' ? row.id : null,
-        kind === 'item' ? [row.id] : [],
+        kind === 'item' ? [row.id] : hairItem ? [hairItem.id] : [],
       ),
-    [axes, kind, row.id],
+    [axes, kind, row.id, hairItem?.id],
   )
 
   // Text drafts (lifted from the rows) so the preview is live before saving
@@ -209,9 +249,13 @@ export function OwnerDetail({
               },
             ]
           : [],
+      hair: hairItem,
       values,
     })
-    return kind === 'character' ? composed.char : composed.outfit
+    // Character text may hold `@{hair}`: place the hair like generation does
+    return kind === 'character'
+      ? applyParts('', { char: composed.char, outfit: '', hair: composed.hair })
+      : composed.outfit
   }
   const previewText = composeFor(effective)
 
@@ -221,6 +265,11 @@ export function OwnerDetail({
   )
   if (kind === 'item')
     for (const k of Object.keys(itemCond.value)) referenced.add(k)
+  if (hairItem) {
+    for (const k of Object.keys(hairItem.conditions)) referenced.add(k)
+    for (const f of hairItem.fragments)
+      for (const k of Object.keys(f.conditions)) referenced.add(k)
+  }
   const referencedAxes = relevant.filter(
     (a) => referenced.has(String(a.id)) && a.values.length > 0,
   )
@@ -304,7 +353,7 @@ export function OwnerDetail({
         </section>
       )}
 
-      {kind === 'item' && (
+      {kind === 'item' && row.kind !== 'hair' && (
         <ItemOcclusion
           itemId={row.id}
           areas={areas}
@@ -347,6 +396,7 @@ export function OwnerDetail({
                     ? (row.variables ?? []).map((v) => v.name)
                     : []
                 }
+                hairToken={kind === 'character'}
                 onTextChange={(id, text) =>
                   setDrafts((d) => ({ ...d, [id]: text }))
                 }
@@ -361,6 +411,15 @@ export function OwnerDetail({
           onClick={() => void addFragment()}
         />
       </section>
+
+      {kind === 'character' && (
+        <DefaultHairField
+          value={defaultHair}
+          onChange={setDefaultHair}
+          items={items}
+          projectId={row.projectId ?? undefined}
+        />
+      )}
 
       {kind === 'character' && (
         <LibraryCharacterLoras id={row.id} stored={row.loras ?? []} />

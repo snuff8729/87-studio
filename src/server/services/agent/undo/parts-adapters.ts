@@ -29,6 +29,7 @@ import type { Json, Obj } from '../tools/write-helpers'
 import type {
   Condition,
   CoverRule,
+  OutfitEntry,
 } from '@/lib/character-parts'
 import {
   parseAxisValues,
@@ -40,8 +41,20 @@ import {
 } from '@/lib/character-parts'
 import { parseLoras } from '@/lib/loras'
 import { insertAt } from '@/lib/agent/parts-args'
+import { parseHairEntry, parseSceneHair } from '@/lib/hair'
 
 type Snap = Record<string, Json>
+
+/** A hair entry whose item still exists and is a hair item, else null. */
+export function liveHair(entry: OutfitEntry | null): OutfitEntry | null {
+  if (!entry) return null
+  const row = db
+    .select({ kind: outfitItems.kind })
+    .from(outfitItems)
+    .where(eq(outfitItems.id, entry.id))
+    .get()
+  return row?.kind === 'hair' ? entry : null
+}
 const locale = () => (lastLocale() === 'ko' ? 'ko' : 'en')
 
 function condOf(v: Json | undefined): Condition {
@@ -94,6 +107,7 @@ export function libraryCharacterSnapshot(id: number): Snap | null {
     name: c.name,
     description: c.description ?? null,
     loras: toJson(parseLoras(c.loras)),
+    defaultHair: toJson(parseHairEntry(c.defaultHair)),
     thumbnailImageId: c.thumbnailImageId ?? null,
   }
 }
@@ -140,6 +154,10 @@ registerUndoAdapter('library-character', {
         description: b.description == null ? null : String(b.description),
       }),
       ...('loras' in b && { loras: parseLoras(JSON.stringify(b.loras ?? [])) }),
+      // A hair item deleted since: back to no default hair
+      ...('defaultHair' in b && {
+        defaultHair: liveHair(parseHairEntry(b.defaultHair)),
+      }),
       ...('thumbnailImageId' in b && {
         thumbnailImageId:
           typeof b.thumbnailImageId === 'number' ? b.thumbnailImageId : null,
@@ -164,6 +182,7 @@ export function outfitItemSnapshot(id: number): Snap | null {
   return {
     name: it.name,
     description: it.description ?? null,
+    kind: it.kind === 'hair' ? 'hair' : 'outfit',
     conditions: toJson(parseCondition(it.conditions)),
     areaIds: parseIdList(it.areaIds),
     coverRules: toJson(parseCoverRules(it.coverRules)),
@@ -191,7 +210,37 @@ function itemInOutfits(id: number): boolean {
       .all()
       .map((r) => r.v),
   ]
-  return lists.some((raw) => parseOutfitEntries(raw).some((e) => e.id === id))
+  if (lists.some((raw) => parseOutfitEntries(raw).some((e) => e.id === id)))
+    return true
+  const hair = hairUsers(id)
+  return hair.characters.length > 0 || hair.overrides.length > 0
+}
+
+/** Library default hair / scene hair entries naming a hair item. */
+function hairUsers(id: number): {
+  characters: Array<{ id: number; entry: OutfitEntry }>
+  overrides: Array<{ id: number; entry: OutfitEntry }>
+} {
+  return {
+    characters: db
+      .select({ id: libraryCharacters.id, v: libraryCharacters.defaultHair })
+      .from(libraryCharacters)
+      .where(isNotNull(libraryCharacters.defaultHair))
+      .all()
+      .flatMap((r) => {
+        const e = parseHairEntry(r.v)
+        return e?.id === id ? [{ id: r.id, entry: e }] : []
+      }),
+    overrides: db
+      .select({ id: characterSceneOverrides.id, v: characterSceneOverrides.hair })
+      .from(characterSceneOverrides)
+      .where(isNotNull(characterSceneOverrides.hair))
+      .all()
+      .flatMap((r) => {
+        const e = parseSceneHair(r.v)
+        return e && e !== 'none' && e.id === id ? [{ id: r.id, entry: e }] : []
+      }),
+  }
 }
 
 function outfitItemInUse(id: number, after?: Json | null): string | null {
@@ -199,8 +248,8 @@ function outfitItemInUse(id: number, after?: Json | null): string | null {
   if (itemInOutfits(id))
     return tr(
       l,
-      'it is in an outfit or preset now',
-      '이후에 의상 목록이나 코디에 들어가서',
+      'it is in an outfit, preset or hair setting now',
+      '이후에 의상 목록·코디·헤어 설정에 들어가서',
     )
   if (linkedImages('item', id) > 0)
     return tr(l, 'images were generated since', '이후에 이미지가 생겨서')
@@ -625,6 +674,8 @@ export function ownerFull(kind: OwnerKind, id: number): Snap | null {
     fragments: frags,
     axes: localAxesOf(kind, id),
     slots,
+    // The delete clears default / scene hair naming a hair item; put back on recreate
+    ...(kind === 'item' && { hairUsers: hairUsers(id) }),
   }) as Snap
 }
 
@@ -677,6 +728,7 @@ async function recreateOwner(kind: OwnerKind, before: Obj): Promise<string> {
           name,
           description,
           projectId,
+          kind: row.kind === 'hair' ? 'hair' : 'outfit',
           areaIds: parseIdList(row.areaIds),
           variables: parseVariables(row.variables),
         })
@@ -711,6 +763,7 @@ async function recreateOwner(kind: OwnerKind, before: Obj): Promise<string> {
       await libraryWrites.updateLibraryCharacter({
         id: newId,
         loras: parseLoras(typeof row.loras === 'string' ? row.loras : '[]'),
+        defaultHair: liveHair(parseHairEntry(row.defaultHair)),
         thumbnailImageId:
           typeof row.thumbnailImageId === 'number' ? row.thumbnailImageId : null,
       })
@@ -820,6 +873,38 @@ function repointOwnerUses(
             ...(av !== null && { axisValues: av }),
           })
           .where(eq(characterSceneOverrides.id, o.id))
+          .run()
+    }
+    if (kind === 'item') {
+      // Default / scene hair the delete cleared (still unset) → the new item
+      const users = isObj(before.hairUsers) ? before.hairUsers : {}
+      const list = (k: string) =>
+        (Array.isArray(users[k]) ? (users[k] as Array<Json>) : []).flatMap(
+          (u) => {
+            if (!isObj(u) || typeof u.id !== 'number') return []
+            const e = parseHairEntry(u.entry)
+            return e ? [{ id: u.id, entry: { ...e, id: newId } }] : []
+          },
+        )
+      for (const u of list('characters'))
+        tx.update(libraryCharacters)
+          .set({ defaultHair: JSON.stringify(u.entry) })
+          .where(
+            and(
+              eq(libraryCharacters.id, u.id),
+              sql`${libraryCharacters.defaultHair} IS NULL`,
+            ),
+          )
+          .run()
+      for (const u of list('overrides'))
+        tx.update(characterSceneOverrides)
+          .set({ hair: JSON.stringify(u.entry) })
+          .where(
+            and(
+              eq(characterSceneOverrides.id, u.id),
+              sql`${characterSceneOverrides.hair} IS NULL`,
+            ),
+          )
           .run()
     }
     if (kind === 'item')

@@ -187,6 +187,40 @@ describe('repointRow: library ids inside snapshots', () => {
       )?.after,
     ).toEqual({ entries: [{ id: 9 }] })
   })
+  it('outfit item: library default hair and scene hair entries', () => {
+    expect(
+      repointRow(
+        r(
+          'library-character',
+          { defaultHair: { id: 5, vars: { c: 'x' } } },
+          { defaultHair: null },
+        ),
+        'outfit-item',
+        '5',
+        '9',
+      ),
+    ).toEqual({
+      targetId: '1',
+      before: { defaultHair: { id: 9, vars: { c: 'x' } } },
+      after: { defaultHair: null },
+    })
+    expect(
+      repointRow(
+        r('override', { hair: 'none' }, { hair: { id: 5 } }),
+        'outfit-item',
+        '5',
+        '9',
+      )?.after,
+    ).toEqual({ hair: { id: 9 } })
+    expect(
+      repointRow(
+        r('override', { hair: { id: 6 } }, { hair: 'none' }),
+        'outfit-item',
+        '5',
+        '9',
+      ),
+    ).toBeNull()
+  })
   it('axis and axis value: conditions, flat axis values, axis value rows', () => {
     const frag = r('fragment', null, {
       text: 't',

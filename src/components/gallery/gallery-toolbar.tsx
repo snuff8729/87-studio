@@ -46,7 +46,8 @@ export type GalleryLibrary = {
     values: Array<Option>
   }>
   characters: Array<Option>
-  items: Array<Option>
+  /** 'hair' items get a "Hair: name" chip */
+  items: Array<Option & { kind?: string }>
   presets: Array<Option>
 }
 
@@ -125,7 +126,7 @@ export function GalleryToolbar({
   /** Names for the active character/outfit filter ids (may be outside this project's library) */
   libraryNames?: {
     characters: Array<Option>
-    items: Array<Option>
+    items: Array<Option & { kind?: string }>
     presets: Array<Option>
   }
   gridSize: GridSize
@@ -158,10 +159,12 @@ export function GalleryToolbar({
         ?.name ??
       `#${filters.libraryCharacter}`)
     : undefined
+  const itemRow = filters.outfitItem
+    ? (library.items.find((c) => c.id === filters.outfitItem) ??
+      libraryNames?.items.find((c) => c.id === filters.outfitItem))
+    : undefined
   const itemName = filters.outfitItem
-    ? (library.items.find((c) => c.id === filters.outfitItem)?.name ??
-      libraryNames?.items.find((c) => c.id === filters.outfitItem)?.name ??
-      `#${filters.outfitItem}`)
+    ? (itemRow?.name ?? `#${filters.outfitItem}`)
     : undefined
 
   const presetName = filters.outfitPreset
@@ -229,7 +232,9 @@ export function GalleryToolbar({
       {filters.lora && (
         <Chip
           kind="lora"
-          label={t('loras.galleryChip', { name: loraDisplayName(filters.lora) })}
+          label={t('loras.galleryChip', {
+            name: loraDisplayName(filters.lora),
+          })}
           onRemove={() => onChange({ lora: undefined })}
         />
       )}
@@ -273,7 +278,12 @@ export function GalleryToolbar({
       {itemName && (
         <Chip
           kind="outfit-item"
-          label={t('gallery.outfitChip', { name: itemName })}
+          label={t(
+            itemRow?.kind === 'hair'
+              ? 'gallery.hairChip'
+              : 'gallery.outfitChip',
+            { name: itemName },
+          )}
           onRemove={() => onChange({ outfitItem: undefined })}
         />
       )}

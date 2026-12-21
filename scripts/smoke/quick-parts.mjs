@@ -10,6 +10,8 @@
 //      parts text; image_axis_values / image_library_links rows exist
 //   3. Library item "Images (N)" counts the Quick Generate images
 //   4. reload keeps the Quick Generate parts state
+//   4h. hair: library default hair (inserted) shown in the empty hair row +
+//      preview, picking an outfit-list hair replaces it, reload keeps it
 //   5. 390px layout
 //   6. deleting the library character -> "Link broken", item text still composed
 //   7. a plain character (no parts) still works; no global axes / preview
@@ -396,6 +398,70 @@ try {
   check(true, 'preview recomputed after reload')
 } catch (e) {
   check(false, `exception: ${e.message.slice(0, 900)}`)
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+step = '4h' // hair: character default hair -> outfit-list hair, reload keeps it
+try {
+  const braidId = Number(insert(`insert into outfit_items (name, kind) values ('QP Braid', 'hair')`))
+  frag('item_id', braidId, 'qp_braid')
+  const bobId = Number(insert(`insert into outfit_items (name, kind) values ('QP Bob', 'hair')`))
+  frag('item_id', bobId, 'qp_bob')
+  wdb
+    .prepare('update library_characters set default_hair = ? where id = ?')
+    .run(JSON.stringify({ id: braidId }), heroId)
+  const quickOutfit = async () =>
+    page.evaluate(
+      () => JSON.parse(localStorage.getItem('87studio-quick-generate') ?? '{}').characters?.[0]?.outfit ?? [],
+    )
+
+  await open('/generate')
+  await charsTab().click()
+  const hint = page.locator('[data-hair-section] [data-hair-hint]').first()
+  await until(async () => /Character default: QP Braid/.test(await hint.innerText()), 10000, 'empty hair row names the character default')
+  check(true, 'empty hair row: "Character default: QP Braid"')
+  const p1 = await until(
+    async () => {
+      const t = await previewText()
+      return /qp_braid/.test(t) ? t : null
+    },
+    10000,
+    'preview includes the default hair',
+  )
+  console.log(`  preview (default hair): ${p1}`)
+  check(
+    /qp_back_hair, qp_braid, qp_jacket_back/.test(p1 ?? ''),
+    'character default hair sits between the character and the outfit',
+  )
+
+  await page.locator('[data-hair-section] [data-hair-empty]').first().click()
+  await page.locator(`[data-hair-popover] [data-hair-option="${bobId}"]`).click()
+  await until(async () => (await quickOutfit())[0]?.id === bobId, 8000, 'local outfit[0] = bob')
+  const o = await quickOutfit()
+  check(
+    JSON.stringify(o.map((e) => e.id)) === JSON.stringify([bobId, jacketId, badgeId]),
+    `local outfit = [hair, ...outfit] (${JSON.stringify(o.map((e) => e.id))})`,
+  )
+  const p2 = await until(
+    async () => {
+      const t = await previewText()
+      return /qp_bob/.test(t) && !/qp_braid/.test(t) ? t : null
+    },
+    10000,
+    'preview switches to the outfit-list hair',
+  )
+  check(!!p2, `outfit-list hair beats the character default ("${p2}")`)
+  await shot('1440-hair')
+
+  await open('/generate')
+  await charsTab().click()
+  await page.locator(`[data-hair-section] [data-hair-row][data-hair-id="${bobId}"]`).first().waitFor({ timeout: 10000 })
+  check(true, 'reload keeps the hair row (QP Bob)')
+  await until(async () => /qp_bob/.test(await previewText()) && !/qp_braid/.test(await previewText()), 10000, 'preview after reload has qp_bob')
+  check(true, 'preview after reload still uses QP Bob')
+} catch (e) {
+  check(false, `exception: ${e.message.slice(0, 900)}`)
+  await shot('4h-error').catch(() => {})
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
