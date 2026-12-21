@@ -7,6 +7,11 @@ import { getUcPresetLabel, parseNAIMetadata } from '@/lib/nai-metadata'
 import { CharacterPositionsMeta } from '@/components/common/character-positions-meta'
 import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { getImageLibraryInfo } from '@/server/functions/library'
 import {
   AppliedLorasList,
@@ -124,26 +129,35 @@ export function ImageLinkedParts({ imageId }: { imageId: number }) {
             <span className="text-xs text-muted-foreground">
               {t('imageDetail.partWildcard')}
             </span>
-            {wildcards.map((w, i) => (
-              <div
-                key={i}
-                className="flex flex-wrap items-center gap-1.5 text-sm"
-                data-linked-wildcard={w.bundle}
-              >
-                <Link
-                  to="/bundles"
-                  search={{ bundle: w.bundle, imageDetail: undefined }}
-                  className="text-primary hover:underline"
+            {wildcards.map((w, i) =>
+              w.inline ? (
+                <InlineChoiceRow
+                  key={i}
+                  label={t('imageDetail.inlineChoice')}
+                  options={w.options ?? []}
+                  option={w.option}
+                />
+              ) : (
+                <div
+                  key={i}
+                  className="flex flex-wrap items-center gap-1.5 text-sm"
+                  data-linked-wildcard={w.bundle}
                 >
-                  {w.bundle}
-                </Link>
-                <span className="text-muted-foreground">→</span>
-                <span className="break-words">{w.option || '—'}</span>
-                <span className="text-xs text-muted-foreground">
-                  {w.mode === 'sequential' ? 'seq' : w.mode}
-                </span>
-              </div>
-            ))}
+                  <Link
+                    to="/bundles"
+                    search={{ bundle: w.bundle, imageDetail: undefined }}
+                    className="text-primary hover:underline"
+                  >
+                    {w.bundle}
+                  </Link>
+                  <span className="text-muted-foreground">→</span>
+                  <span className="break-words">{w.option || '—'}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {w.mode === 'sequential' ? 'seq' : w.mode}
+                  </span>
+                </div>
+              ),
+            )}
           </div>
         )}
         {axes.length > 0 && (
@@ -158,6 +172,42 @@ export function ImageLinkedParts({ imageId }: { imageId: number }) {
       </div>
       <Separator className="mb-4" />
     </>
+  )
+}
+
+/** Inline `||a|b||` pick: `Choice (a | b | c) → b`; long option lists are truncated (tooltip = all). */
+function InlineChoiceRow({
+  label,
+  options,
+  option,
+}: {
+  label: string
+  options: Array<string>
+  option: string
+}) {
+  const all = options.map((o) => o || '—').join(' | ')
+  return (
+    <div
+      className="flex min-w-0 items-center gap-1.5 text-sm"
+      data-linked-wildcard-inline
+    >
+      <span className="shrink-0 text-muted-foreground">{label}</span>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            className="min-w-0 truncate text-muted-foreground"
+            data-inline-options
+          >
+            ({all})
+          </span>
+        </TooltipTrigger>
+        <TooltipContent className="max-w-80 break-words">{all}</TooltipContent>
+      </Tooltip>
+      <span className="shrink-0 text-muted-foreground">→</span>
+      <span className="max-w-[50%] shrink-0 break-words" data-inline-option>
+        {option || '—'}
+      </span>
+    </div>
   )
 }
 

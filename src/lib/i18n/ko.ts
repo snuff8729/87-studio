@@ -280,6 +280,7 @@ const ko: DeepStringify<typeof en> = {
     partPreset: '코디',
     partBundle: '번들',
     partWildcard: '와일드카드',
+    inlineChoice: '선택지',
     seed: '시드',
     created: '생성일',
     parameters: '파라미터',
@@ -650,7 +651,7 @@ const ko: DeepStringify<typeof en> = {
     multiSlotExpand: '모든 조합 전개',
     multiSlotExpandDesc: '조합마다 개별 씬 생성',
     multiSlotWildcard: '와일드카드 ||a|b||',
-    multiSlotWildcardDesc: '1씬 유지 (NAI 문법)',
+    multiSlotWildcardDesc: '1씬 유지 · 이미지마다 하나 뽑기',
     multiSlotFirst: '첫 조합만',
     multiSlotFirstDesc: '1씬 유지, 첫 후보만 사용',
     normalizeEmphasis: '강조 문법 통합 (N::태그::)',
@@ -1586,6 +1587,8 @@ const ko: DeepStringify<typeof en> = {
   },
   promptEditor: {
     sdConverted: 'SD 문법을 NAI 문법으로 변환했어요',
+    inlineChoiceMeta: '선택지 {{count}}개 · 이미지마다 무작위',
+    inlineChoiceEmpty: '(빈 값)',
     sdConvertedUndo: '되돌리기',
   },
   tagAssist: {

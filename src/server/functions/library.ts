@@ -210,7 +210,14 @@ export type ImageLibraryInfo = {
   axes: Array<{ axisName: string; valueName: string }>
   bundles: Array<{ id: number; name: string }>
   /** Wildcard picks stored with the image (metadata.wildcards) */
-  wildcards: Array<{ bundle: string; mode: string; option: string }>
+  wildcards: Array<{
+    bundle: string
+    mode: string
+    option: string
+    /** Inline `||a|b||` choice (no bundle) with all its options */
+    inline?: boolean
+    options?: Array<string>
+  }>
   /**
    * Resolved hair per parts character (job's resolved prompts; deleted hair
    * items skipped). Absent hair / scene "no hair" → no row.
@@ -308,6 +315,12 @@ export const getImageLibraryInfo = createServerFn({ method: 'GET' })
             bundle: w.bundle as string,
             mode: String(w.mode ?? 'random'),
             option: String(w.option ?? ''),
+            ...(w.inline === true && {
+              inline: true,
+              options: Array.isArray(w.options)
+                ? (w.options as Array<unknown>).map(String)
+                : [],
+            }),
           }))
       }
     } catch {

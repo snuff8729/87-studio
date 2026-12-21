@@ -6,6 +6,7 @@
  *   [abc]              → 0.91::abc::   (only when the text is detected as SD)
  *   \( \)              → ( )           (literal parentheses)
  *   <lora:…> BREAK     → removed
+ *   {a|b|c}            → ||a|b|c||     (Dynamic Prompts choice → inline choice)
  *
  * Nested weights multiply and are flattened into segments, e.g.
  * `(a, (b:1.5):1.2)` → `1.2::a::, 1.8::b::`.
@@ -16,10 +17,59 @@ const EXTRA_TOKEN_RE = /\s*<(?:lora|lyco|hypernet):[^>]*>/g
 const BREAK_RE = /\s*\bBREAK\b\s*/g
 const WEIGHT_TAIL_RE = /^([\s\S]*):\s*(-?(?:\d+\.?\d*|\.\d+))\s*$/
 
+/** `{a|b|c}` (Dynamic Prompts choice), not `@{...}` */
+const CHOICE_RE = /(^|[^@\\])\{[^{}]*\|[^{}]*\}/
+
+/**
+ * Dynamic Prompts choices `{a|b|c}` → inline choices `||a|b|c||`. Only
+ * top-level braces holding a `|` and no other braces; `{tag}` (NAI emphasis),
+ * `@{...}` tokens and nested groups are left alone.
+ */
+export function convertDynamicChoices(text: string): string {
+  if (!CHOICE_RE.test(text)) return text
+  let out = ''
+  let i = 0
+  while (i < text.length) {
+    const ch = text[i]
+    if (ch === '\\' && i + 1 < text.length) {
+      out += ch + text[i + 1]
+      i += 2
+      continue
+    }
+    if (ch === '{') {
+      const close = matchBrace(text, i)
+      if (close === -1) {
+        out += text.slice(i)
+        break
+      }
+      const inner = text.slice(i + 1, close)
+      const isChoice =
+        text[i - 1] !== '@' && inner.includes('|') && !/[{}]/.test(inner)
+      out += isChoice ? `||${inner}||` : text.slice(i, close + 1)
+      i = close + 1
+      continue
+    }
+    out += ch
+    i++
+  }
+  return out
+}
+
+function matchBrace(s: string, open: number): number {
+  let depth = 0
+  for (let i = open; i < s.length; i++) {
+    if (s[i] === '\\') i++
+    else if (s[i] === '{') depth++
+    else if (s[i] === '}' && --depth === 0) return i
+  }
+  return -1
+}
+
 /** True when the text looks like SD (A1111) syntax and not already NAI weights. */
 export function looksLikeSd(text: string): boolean {
   if (text.includes('::')) return false
   return (
+    CHOICE_RE.test(text) ||
     /(^|[^\\])\(/.test(text) ||
     text.includes('\\(') ||
     /<(?:lora|lyco|hypernet):/.test(text) ||
@@ -136,8 +186,11 @@ export function convertSdPrompt(text: string): {
   changed: boolean
 } {
   if (!looksLikeSd(text)) return { text, changed: false }
-  const hadExtra = /<(?:lora|lyco|hypernet):/.test(text) || /\bBREAK\b/.test(text)
-  const src = text.replace(EXTRA_TOKEN_RE, '').replace(BREAK_RE, ', ')
+  const hadExtra =
+    /<(?:lora|lyco|hypernet):/.test(text) || /\bBREAK\b/.test(text)
+  const src = convertDynamicChoices(
+    text.replace(EXTRA_TOKEN_RE, '').replace(BREAK_RE, ', '),
+  )
 
   let out: string
   try {

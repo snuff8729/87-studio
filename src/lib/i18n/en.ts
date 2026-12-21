@@ -276,6 +276,7 @@ const en = {
     partPreset: 'Coordination',
     partBundle: 'Bundles',
     partWildcard: 'Wildcards',
+    inlineChoice: 'Choice',
     seed: 'Seed',
     created: 'Created',
     parameters: 'Parameters',
@@ -644,7 +645,7 @@ const en = {
     multiSlotExpand: 'Expand all',
     multiSlotExpandDesc: 'Each combination as its own scene',
     multiSlotWildcard: 'Wildcard ||a|b||',
-    multiSlotWildcardDesc: 'Keep 1 scene (NAI syntax)',
+    multiSlotWildcardDesc: 'Keep 1 scene · pick one per image',
     multiSlotFirst: 'First only',
     multiSlotFirstDesc: 'Keep 1 scene, first choice only',
     normalizeEmphasis: 'Unify emphasis syntax (N::tag::)',
@@ -1587,6 +1588,8 @@ const en = {
   },
   promptEditor: {
     sdConverted: 'Converted SD syntax to NAI',
+    inlineChoiceMeta: '{{count}} choices · random per image',
+    inlineChoiceEmpty: '(empty)',
     sdConvertedUndo: 'Undo',
   },
   tagAssist: {
