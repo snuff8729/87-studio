@@ -15,6 +15,13 @@
 //      Covered badge / final preview, image axis values + library links on
 //      mock-generated images, library Images grid + thumbnail, gallery View
 //      filter (chip, prev/next, remove). Needs a FRESH seed (not re-runnable)
+//  15-20. nested areas, fragment areas, item variables, presets <-> images,
+//      empty-item indicators
+//  21. hair: Hair tab items (kind=hair, no cover rules), library default hair
+//      + preview, preset with hair -> slot default outfit, scene hair line
+//      (source, "Replace for this scene" keeps the hair, No hair / back to
+//      follow), generation hairEntry / item + preset links, image detail,
+//      gallery "Hair:" chip, 390px screenshot
 // The DB is only opened read-only for cross-checks. Console / page errors fail.
 //
 // REFUSES to run unless the server shows the MOCK badge (NAI_MOCK=1) and the
@@ -911,18 +918,18 @@ try {
     els.map((e) => e.querySelector('[data-inline-name]').textContent),
   )
   check(
-    names.join() === 'Top,Neck,Chest,Arms,Bottom,Outerwear,Shoes,Headwear,Accessory',
-    `Body areas lists the 9 seeded areas (children under Top): ${names.join()}`,
+    names.join() === 'Top,Neck,Chest,Arms,Bottom,Outerwear,Shoes,Headwear,Accessory,Hair',
+    `Body areas lists the 10 seeded areas (Hair = 0032) (children under Top): ${names.join()}`,
   )
   await page.getByRole('button', { name: 'Add area' }).click()
   const nameInput = page.getByRole('textbox', { name: 'Add area' })
   await nameInput.fill('Smoke Area')
   await nameInput.press('Enter')
   await until(() => !!areaId('Smoke Area'), 6000, 'area "Smoke Area" created')
-  await until(async () => (await rows.count()) === 10, 6000, 'UI shows 10 area rows')
-  check(q('select id from library_areas').length === 10, 'area added (DB 10 rows)')
-  await rows.nth(9).locator('[data-inline-name]').click()
-  const last = rows.nth(9).locator('[data-inline-name-input]')
+  await until(async () => (await rows.count()) === 11, 6000, 'UI shows 11 area rows')
+  check(q('select id from library_areas').length === 11, 'area added (DB 11 rows)')
+  await rows.nth(10).locator('[data-inline-name]').click()
+  const last = rows.nth(10).locator('[data-inline-name-input]')
   await last.fill('Smoke Area 2')
   await last.press('Enter')
   await until(() => !!areaId('Smoke Area 2'), 6000, 'area renamed')
@@ -934,8 +941,8 @@ try {
   console.log(`  area-delete confirm: ${(await dlg.innerText()).replace(/\s+/g, ' ')}`)
   await dlg.getByRole('button', { name: 'Delete', exact: true }).click()
   await until(() => !areaId('Smoke Area 2'), 6000, 'area deleted')
-  check(q('select id from library_areas').length === 9, 'area deleted (DB back to 9 rows)')
-  await until(async () => (await rows.count()) === 9, 6000, 'UI back to 9 area rows')
+  check(q('select id from library_areas').length === 10, 'area deleted (DB back to 10 rows)')
+  await until(async () => (await rows.count()) === 10, 6000, 'UI back to 10 area rows')
 } catch (e) {
   check(false, `exception: ${e.message.slice(0, 900)}`)
   await shot('9-error').catch(() => {})
@@ -1940,6 +1947,231 @@ try {
   tag = ''
 } catch (e) {
   check(false, `exception: ${e.message.slice(0, 900)}`)
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+step = '21' // hair: library hair items, default hair, preset hair, scene hair
+let ponyId, updoId, hairPresetId
+try {
+  const slotH = q1('select * from characters where project_id = ? order by slot_index limit 1', PROJECT2)
+  const ovRow = () =>
+    q1('select outfit_item_ids o, hair h from character_scene_overrides where project_scene_id = ? and character_id = ?', S2, slotH.id)
+  const hairAreaId = q1(`select id from library_areas where name = 'Hair'`)?.id
+  check(!!hairAreaId, 'seeded body area "Hair" exists (migration 0032)')
+
+  // A. Hair tab: two hair items, no cover-rules section
+  await open('/characters?tab=hair')
+  for (const [name, text] of [['Smoke Ponytail', 'ponytail'], ['Smoke Half Updo', 'half updo']]) {
+    await page.keyboard.press('Escape')
+    await sleep(500)
+    await newEntry(name)
+    await addFragment(text)
+  }
+  ponyId = q1(`select id from outfit_items where name = 'Smoke Ponytail'`)?.id
+  updoId = q1(`select id from outfit_items where name = 'Smoke Half Updo'`)?.id
+  const hr = q(`select kind, area_ids a, cover_rules c from outfit_items where id in (?, ?)`, ponyId, updoId)
+  check(
+    hr.length === 2 && hr.every((r) => r.kind === 'hair' && JSON.stringify(json(r.a)) === JSON.stringify([hairAreaId]) && json(r.c).length === 0),
+    `hair items created with kind=hair, area [Hair], no cover rules (${JSON.stringify(hr)})`,
+  )
+  check(
+    q1('select text from fragments where item_id = ?', ponyId)?.text === 'ponytail' &&
+      q1('select text from fragments where item_id = ?', updoId)?.text === 'half updo',
+    'hair fragments saved (ponytail / half updo)',
+  )
+  await page.locator('[data-fragment-row]').first().waitFor({ timeout: 8000 })
+  check((await page.locator('[data-cover-rules]').count()) === 0, 'hair detail has no cover-rules section')
+  check(
+    (await page.locator('[data-list-row]').filter({ hasText: 'Smoke Ponytail' }).count()) === 1,
+    'hair tab lists the hair items',
+  )
+  await shot('21-hair-detail')
+  await open('/characters?tab=outfits')
+  await page.locator('[data-list-row]').first().waitFor({ timeout: 8000 })
+  check(
+    (await page.locator('[data-list-row]').filter({ hasText: /Smoke Ponytail|Smoke Half Updo/ }).count()) === 0,
+    'outfits tab does not list hair items',
+  )
+
+  // B. library character default hair = Half Updo -> preview
+  await open(`/characters?tab=characters&id=${hanaId}`)
+  const dh = page.locator('[data-default-hair]')
+  await dh.waitFor({ timeout: 10000 })
+  await dh.locator('[data-hair-empty]').click()
+  await page.locator(`[data-hair-popover] [data-hair-option="${updoId}"]`).click()
+  await until(
+    () => json(q1('select default_hair h from library_characters where id = ?', hanaId)?.h)?.id === updoId,
+    8000,
+    'Hana default_hair = Half Updo',
+  )
+  check(true, 'library character default hair saved (DB)')
+  const hp = await until(
+    async () => {
+      const s = (await previewOut().innerText()).trim()
+      return s.includes('half updo') ? s : null
+    },
+    8000,
+    'character preview includes "half updo"',
+  )
+  check(/^hana_face.*half updo/.test(hp ?? ''), `character preview places the hair after the character text ("${hp}")`)
+  await shot('21-default-hair')
+
+  // C. preset with hair Ponytail + Smoke Tee
+  await open('/characters?tab=presets')
+  await newEntry('Smoke Hair Look')
+  hairPresetId = presetRow('Smoke Hair Look')?.id
+  check(!!hairPresetId, 'preset "Smoke Hair Look" created')
+  await page.locator('[data-hair-section] [data-hair-empty]').click()
+  await page.locator(`[data-hair-popover] [data-hair-option="${ponyId}"]`).click()
+  await page.getByRole('button', { name: 'Add item' }).click()
+  const addList = page.locator('[cmdk-item]')
+  await addList.first().waitFor({ timeout: 5000 })
+  check(
+    (await addList.filter({ hasText: /Smoke Ponytail|Smoke Half Updo/ }).count()) === 0,
+    'outfit "Add item" picker does not offer hair items',
+  )
+  await addList.filter({ hasText: 'Smoke Tee' }).first().click()
+  await until(
+    () => JSON.stringify(entryIds(presetRow('Smoke Hair Look')?.item_ids)) === JSON.stringify([ponyId, teeId]),
+    8000,
+    'preset item_ids = [ponytail, tee]',
+  )
+  check(true, 'preset stores [hair, ...outfit] = [ponytail, tee] (DB)')
+
+  // slot default outfit (project 2): Load preset
+  await open(`/workspace/${PROJECT2}?scene=${S2}`)
+  await page.getByRole('tab', { name: /^Chars/ }).click()
+  await page.getByRole('button', { name: 'Load preset' }).first().click()
+  await page.getByRole('menuitem', { name: 'Smoke Hair Look' }).click()
+  await until(
+    () => JSON.stringify(entryIds(q1('select outfit_item_ids o from characters where id = ?', slotH.id).o)) === JSON.stringify([ponyId, teeId]),
+    8000,
+    'slot default outfit = [ponytail, tee]',
+  )
+  check(true, 'Load preset copies the hair into the slot default outfit (DB)')
+  check(
+    (await page.locator(`[data-hair-section] [data-hair-row][data-hair-id="${ponyId}"]`).count()) === 1,
+    'Chars tab hair row shows the ponytail',
+  )
+
+  // D. scene Parts: hair line "Ponytail · Default outfit"
+  await open(`/workspace/${PROJECT2}?scene=${S2}`)
+  await ensurePartsOpen()
+  await expandChar()
+  const resetBtn = charRow2().getByRole('button', { name: 'Reset to defaults' })
+  if (await resetBtn.isEnabled()) await resetBtn.click()
+  const hairLine = () => charRow2().locator('[data-scene-hair]')
+  await until(
+    async () => /Hair: Smoke Ponytail/.test(await hairLine().innerText()),
+    8000,
+    'scene hair line names the ponytail',
+  )
+  check(
+    (await hairLine().getAttribute('data-scene-hair')) === 'follow' &&
+      (await hairLine().locator('[data-scene-hair-source="slot-outfit"]').count()) === 1 &&
+      /Default outfit/.test(await hairLine().innerText()),
+    `scene hair line: "${(await hairLine().innerText()).replace(/\s+/g, ' ').trim()}" (source = Default outfit)`,
+  )
+  await previewMatches(
+    (s) => /hana_face, hana_back_hair, ponytail, white tee/.test(s) && !s.includes('half updo'),
+    'preview: char, hair (ponytail), outfit; not the character default hair',
+  )
+  check(true, 'final preview = "hana_face, hana_back_hair, ponytail, white tee" (outfit hair beats character default)')
+
+  // E. Replace for this scene: copied outfit has no hair; hair still from the default outfit
+  await charRow2().getByRole('radio', { name: 'Replace for this scene' }).click()
+  await until(() => ovRow()?.o != null, 8000, 'scene outfit override saved')
+  check(
+    JSON.stringify(entryIds(ovRow()?.o)) === JSON.stringify([teeId]),
+    `"Replace for this scene" copies the slot outfit without the hair (${ovRow()?.o})`,
+  )
+  await until(
+    async () => (await hairLine().locator('[data-scene-hair-source="slot-outfit"]').count()) === 1,
+    6000,
+    'hair source still Default outfit',
+  )
+  check(/Hair: Smoke Ponytail/.test(await hairLine().innerText()), 'scene hair line still "Smoke Ponytail · Default outfit"')
+  await previewMatches((s) => s.includes('hana_back_hair, ponytail, white tee'), 'preview keeps the ponytail after replacing the outfit')
+  check(true, 'outfit-only scene override keeps the default outfit hair')
+
+  // F. scene hair: No hair -> no ponytail; back to follow -> ponytail again
+  await hairLine().locator('[data-scene-hair-change]').click()
+  await page.locator('[data-scene-hair-popover] [data-scene-hair-none]').click()
+  await until(() => json(ovRow()?.h ?? 'null') === 'none', 8000, 'override hair = "none"')
+  check(true, 'scene hair "No hair" saved as "none" (DB)')
+  await previewMatches((s) => s.includes('hana_back_hair, white tee') && !s.includes('half updo'), 'preview without any hair')
+  check(
+    (await hairLine().getAttribute('data-scene-hair')) === 'scene' &&
+      /Hair: none/.test(await hairLine().innerText()) &&
+      (await hairLine().locator('[data-scene-hair-own]').count()) === 1,
+    'hair line "Hair: none" + "This scene only" badge',
+  )
+  await shot('21-scene-no-hair')
+  await hairLine().locator('[data-scene-hair-reset]').click()
+  await until(() => ovRow()?.h == null, 8000, 'override hair cleared')
+  await previewMatches((s) => s.includes('hana_back_hair, ponytail, white tee'), 'preview has the ponytail again')
+  check((await hairLine().getAttribute('data-scene-hair')) === 'follow', 'back to follow: ponytail again, no badge')
+  await shot('21-scene-hair')
+
+  // G. generate: resolved_prompts hairEntry, item link for the hair, preset link
+  const imgs = await genOn(S2, 1)
+  check(imgs.length === 1, `generated ${imgs.length} image`)
+  const job = q1('select resolved_prompts r from generation_jobs where id = (select job_id from generated_images where id = ?)', imgs[0])
+  const c0 = json(job?.r).characterPrompts?.[0] ?? {}
+  check(
+    c0.hairEntry?.id === ponyId && c0.hairSource === 'slot-outfit',
+    `resolved_prompts.characterPrompts[0] hairEntry=${JSON.stringify(c0.hairEntry)} hairSource=${c0.hairSource}`,
+  )
+  check(
+    /ponytail, white tee/.test(c0.prompt ?? '') && !(c0.outfitEntries ?? []).some((e) => e.id === ponyId),
+    `resolved prompt has the hair before the outfit; outfitEntries exclude the hair ("${c0.prompt}")`,
+  )
+  const lk = q('select kind, ref_id from image_library_links where image_id = ?', imgs[0])
+  check(lk.some((l) => l.kind === 'item' && l.ref_id === ponyId), 'image_library_links: hair item row')
+  check(lk.some((l) => l.kind === 'item' && l.ref_id === teeId), 'image_library_links: tee item row')
+  check(
+    JSON.stringify(presetLinks(imgs[0])) === JSON.stringify([hairPresetId]),
+    `image_library_links: preset "Smoke Hair Look" only (${JSON.stringify(presetLinks(imgs[0]))})`,
+  )
+  await open(`/gallery/${imgs[0]}`)
+  const lh = page.locator(`[data-linked-hair="${ponyId}"]`)
+  check(
+    await lh.first().waitFor({ timeout: 10000 }).then(() => true).catch(() => false),
+    'image detail shows the hair',
+  )
+  check((await lh.first().getAttribute('data-hair-source')) === 'slot-outfit', 'image detail hair source = slot-outfit')
+  await open(`/characters?tab=hair&id=${ponyId}`)
+  const hsec = page.locator('[data-library-images]')
+  await hsec.waitFor({ timeout: 10000 })
+  check(/Images \(1\)/.test(await hsec.innerText()), 'hair detail shows "Images (1)"')
+  await open(`/gallery?outfitItem=${ponyId}`)
+  const hchip = page.locator('[data-filter-chip="outfit-item"]')
+  await hchip.waitFor({ timeout: 8000 })
+  check(/Hair: Smoke Ponytail/.test(await hchip.innerText()), `gallery chip "${(await hchip.innerText()).trim()}"`)
+
+  // H. 390: scene Parts with the hair line
+  const mp = await newPage(390, 844)
+  tag = 'm-'
+  await open(`/workspace/${PROJECT2}?scene=${S2}`, mp)
+  await sleep(1500)
+  await mp.getByRole('tab', { name: 'Result' }).click().catch(() => {})
+  const mSec = mp.locator('[data-testid="scene-parts-section"] > button').first()
+  if ((await mSec.getAttribute('aria-expanded')) !== 'true') await mSec.click()
+  const mChar = mp.locator('[data-testid="parts-character"] > button').first()
+  if ((await mChar.getAttribute('aria-expanded')) !== 'true') await mChar.click()
+  await mp.locator('[data-scene-hair]').first().scrollIntoViewIfNeeded()
+  await sleep(500)
+  await shot('21-scene-hair', mp)
+  check(
+    await mp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    '390px: scene hair line causes no page horizontal scroll',
+  )
+  tag = ''
+  await mp.close()
+} catch (e) {
+  check(false, `exception: ${e.message.slice(0, 900)}`)
+  await shot('21-error').catch(() => {})
+  tag = ''
 }
 
 // ── summary ──
