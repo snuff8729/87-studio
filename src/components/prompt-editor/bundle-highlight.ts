@@ -2,12 +2,17 @@ import { Decoration, ViewPlugin } from '@codemirror/view'
 import { StateEffect } from '@codemirror/state'
 import { getBundleNames, lookupBundleRef } from './bundle-completion'
 import type { DecorationSet, ViewUpdate } from '@codemirror/view'
+import { findInlineChoices } from '@/lib/wildcard'
 
 /** Dispatch after the bundle list changed so refs are re-classified */
 export const refreshBundleRefs = StateEffect.define<null>()
 
 const bundleDeco = Decoration.mark({ class: 'cm-bundle-highlight' })
 const wildcardDeco = Decoration.mark({ class: 'cm-bundle-wildcard-highlight' })
+const inlineDeco = Decoration.mark({
+  class: 'cm-bundle-wildcard-highlight',
+  attributes: { 'data-inline-choice': '' },
+})
 const invalidDeco = Decoration.mark({ class: 'cm-invalid-ref-highlight' })
 
 function buildDecorations(doc: { toString: () => string }): DecorationSet {
@@ -30,7 +35,11 @@ function buildDecorations(doc: { toString: () => string }): DecorationSet {
         : bundleDeco
     ranges.push(deco.range(from, to))
   }
-  return Decoration.set(ranges)
+  // Inline `||a|b||` choices look like wildcard refs
+  for (const c of findInlineChoices(text)) {
+    ranges.push(inlineDeco.range(c.start, c.end))
+  }
+  return Decoration.set(ranges, true)
 }
 
 export const bundleHighlight = ViewPlugin.fromClass(

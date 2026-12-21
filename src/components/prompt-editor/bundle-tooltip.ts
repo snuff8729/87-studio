@@ -1,6 +1,13 @@
 import { hoverTooltip } from '@codemirror/view'
 import { getBundleNames, lookupBundleRef } from './bundle-completion'
-import { effectiveMode, optionName, parseWildcardOptions } from '@/lib/wildcard'
+import { translator } from './tag-info-client'
+import type { InlineChoice } from '@/lib/wildcard'
+import {
+  effectiveMode,
+  findInlineChoices,
+  optionName,
+  parseWildcardOptions,
+} from '@/lib/wildcard'
 
 const BUNDLE_RE = /@\{bundle:([^}]+)\}/g
 const MAX_LINES = 3
@@ -88,8 +95,45 @@ export const bundleTooltip = hoverTooltip((view, pos) => {
       }
     }
   }
-  return null
+  const inline = findInlineChoices(doc).find(
+    (c) => pos >= c.start && pos <= c.end,
+  )
+  return inline ? inlineTooltip(inline) : null
 })
+
+/** Inline `||a|b||` choice: count + "random per image" + option list */
+function inlineTooltip(choice: InlineChoice) {
+  return {
+    pos: choice.start,
+    end: choice.end,
+    above: true,
+    create() {
+      const t = translator()
+      const dom = document.createElement('div')
+      dom.className = 'cm-tooltip-bundle-preview'
+      dom.setAttribute('data-inline-choice-tooltip', '')
+      const meta = document.createElement('div')
+      meta.className = 'cm-tooltip-bundle-meta'
+      meta.textContent = t('promptEditor.inlineChoiceMeta', {
+        count: choice.options.length,
+      })
+      dom.appendChild(meta)
+      const content = document.createElement('div')
+      content.className = 'cm-tooltip-bundle-content'
+      const { options } = choice
+      const shown = options.slice(0, MAX_OPTIONS)
+      content.textContent =
+        shown
+          .map((o) => `• ${o || t('promptEditor.inlineChoiceEmpty')}`)
+          .join('\n') +
+        (options.length > MAX_OPTIONS
+          ? `\n… +${options.length - MAX_OPTIONS}`
+          : '')
+      dom.appendChild(content)
+      return { dom }
+    },
+  }
+}
 
 function invalidTooltip(from: number, to: number, raw: string) {
   return {

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { convertSdPrompt, looksLikeSd } from '../sd-to-nai'
+import {
+  convertDynamicChoices,
+  convertSdPrompt,
+  looksLikeSd,
+} from '../sd-to-nai'
 
 const c = (s: string) => convertSdPrompt(s).text
 
@@ -72,5 +76,25 @@ describe('looksLikeSd', () => {
     expect(looksLikeSd('a BREAK b')).toBe(true)
     expect(looksLikeSd('1.2::a::, (b)')).toBe(false)
     expect(looksLikeSd('a, b')).toBe(false)
+  })
+})
+
+describe('Dynamic Prompts choices', () => {
+  it('converts {a|b|c} to an inline choice', () => {
+    expect(c('1girl, {smile|crying|angry}')).toBe(
+      '1girl, ||smile|crying|angry||',
+    )
+    expect(convertSdPrompt('{a | b}').changed).toBe(true)
+    expect(looksLikeSd('{a|b}')).toBe(true)
+  })
+  it('keeps {tag} emphasis, @{} tokens and nested groups', () => {
+    expect(looksLikeSd('{tag}, b')).toBe(false)
+    expect(convertDynamicChoices('{tag}, @{slot:a|b}')).toBe(
+      '{tag}, @{slot:a|b}',
+    )
+    expect(convertDynamicChoices('{a|{b|c}}')).toBe('{a|{b|c}}')
+  })
+  it('works with weights in the same text', () => {
+    expect(c('(red:1.2), {x|y}')).toBe('1.2::red::, ||x|y||')
   })
 })
