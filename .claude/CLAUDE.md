@@ -274,7 +274,7 @@ src/
 │   ├── styles.ts              # 그림체 선택 순수 로직 (StyleChoice, sanitizeStyleChoice, effectiveStyleChoice, snapshotChoice, resolveStyleForImage, prependStylePrompt, styleChoiceSummary; 테스트)
 │   ├── loras.ts               # 로라 순수 로직 (LoraEntry, sanitizeLoras, mergeLoras, applyLorasToImage, @{sl:s<id>} 마커, prependTriggers, buildA1111Parameters; 테스트) + lora-meta.ts(safetensors 메타 → 트리거·기본 모델·썸네일) + png-text.ts(PNG iTXt 청크 삽입)
 │   ├── comfy-*.ts             # ComfyUI 순수 로직 (comfy-types, comfy-workflow-check, comfy-sync, comfy-run, comfy-samplers, comfy-fingerprint, comfy-issue-text; 테스트) + nai-to-sd.ts(NAI → SD 문법)
-│   ├── wildcard.ts            # 와일드카드 번들 순수 로직 (참조·모드·고정 옵션 파싱, 이미지별 선택, 마커 치환, 미리보기; 테스트)
+│   ├── wildcard.ts            # 와일드카드 순수 로직 (번들 참조·모드·고정 옵션 파싱, 인라인 `||a|b||` 파싱, 이미지별 선택, 중첩 마커 치환, 미리보기; 테스트)
 │   ├── use-bundles.ts         # 번들 데이터 React Query 훅
 │   ├── utils.ts               # 일반 유틸리티 (cn 등)
 │   ├── sd-studio-import.ts    # SD Studio JSON 파서
@@ -324,7 +324,7 @@ scripts/smoke/quick-parts.mjs  # Quick Generate 파츠 스모크 (NAI_MOCK 서�
 scripts/smoke/parts.mjs        # 캐릭터 파츠 스모크 (중첩 부위·조각 부위·변수·코디 이미지·헤어 포함; NAI_MOCK 서버 전용, 새로 seed한 DB 필요: 라이브러리 CRUD·조건·미리보기·Chars 탭 연결·씬 Parts·일괄 축·생성 resolved_prompts·분리; 헤어 = 헤어 탭 CRUD(kind·Hair 부위·가림 없음)·캐릭터 기본 헤어 미리보기·코디 헤어 → 기본 의상 불러오기·씬 헤어 줄 출처·의상만 바꿔도 헤어 유지·헤어 없음/되돌리기·생성 hairEntry·헤어 item/코디 링크·이미지 상세·갤러리 "Hair:" 칩·390)
 scripts/smoke/queue.mjs        # 생성 큐 스모크 (NAI_MOCK 서버 전용, 실제 쓰기: 배치 생성·진행 카드·일시정지·드래그 재정렬·취소·실패/재시도·결과 이미지 검증, DB 읽기전용 교차검증)
 scripts/smoke/styles.mjs       # 그림체 스모크 (NAI_MOCK 서버 전용, 새 seed 필요(시작 시 그림체 sm-water/sm-oil/sm-ink·프로젝트/씬 선택·미리보기·image_styles를 DB에 직접 넣음), 실제 쓰기: /styles ＋ New 엔진 선택(NovelAI/ComfyUI)·엔진 전환 확인·다른 엔진 그림체 안 보임/"다른 엔진용" 표시 + 생성에서 건너뜀·생성/이름 중복/자동 저장/A→B→A/복제/삭제(사용처 안내)·Params 하나 → 생성 prompt/negative/설정/metadata.style/image_styles·여러 개 순서대로·씬 "이 씬만"/되돌리기/고르기 전 하나·여러 개는 따름 유지·일괄 "그림체…"·그림체로 저장(갤러리/메타데이터 업로드/텍스트 번들 전환)·갤러리 ?style=·이미지 상세·/styles에서 연 오버레이 detailStyle 순회·Quick 여러 개 순서대로, 1440/390)
-scripts/smoke/wildcard.mjs     # 와일드카드 번들 스모크 (NAI_MOCK 서버 전용, 실제 쓰기: 번들 에디터(스위치·모드·개수·배지·Add bundle)·워크스페이스 순차 4장·Quick :random/:seq/고정 옵션/번들 참조 줄·갤러리 promptTag, DB 읽기전용 교차검증)
+scripts/smoke/wildcard.mjs     # 와일드카드 번들 스모크 (NAI_MOCK 서버 전용, 실제 쓰기: 번들 에디터(스위치·모드·개수·배지·Add bundle)·워크스페이스 순차 4장·Quick :random/:seq/고정 옵션/번들 참조 줄·갤러리 promptTag, 인라인 `||a|b||`(씬 값 + 번들 옵션 줄 안 중첩: 에디터 하이라이트·툴팁, 저장 프롬프트에 `||`/마커 없음, metadata 인라인 픽, 이미지 상세 1440/390, Quick, 단일 `|` 유지), DB 읽기전용 교차검증)
 scripts/smoke/fake-comfy.mjs   # 가짜 ComfyUI 서버 (`--port 8199 [--fail-validation] [--fail-exec] [--history-delay ms] [--images n] [--log file]`; /system_stats·/object_info(픽스처)·/prompt(본문을 jsonl에 기록, COMBO 값 검증)·/history·/view(sharp PNG)·/interrupt; `GET /queue`(아직 안 끝난 프롬프트); `POST /__control`로 down·실패·지연·장수 토글 + 진행 중 프롬프트에 `interruptExternal`(ComfyUI에서 중단) / `vanish`(대기열에서 삭제), `GET /__state`)
 scripts/smoke/comfy.mjs        # ComfyUI 엔진 스모크 (NAI_MOCK 서버 + fake-comfy 전용, 새 seed 필요, 실제 쓰기; `FAKE_COMFY`, `COMFY_FIXTURE_DIR`(픽스처 복사 위치): 설정·노드 설치·등록·배지, 워크스페이스 2씬×2·Quick, 시드/본문/metadata 교차검증, 2장 실행, 연결 끊김·node_errors·재저장 Retry·준비 안 됨 Retry, 없는 값 경고(등록·배지·Params, Generate 허용) → 2씬 중 1씬 검증 실패 → 고친 저장본 → 재시도 시 대기 씬까지 새 사본, ComfyUI에서 중단/삭제 문구 + 재시도, 재설치 시 옛 파일 제거, extra_pnginfo, 실행 중 일시정지/취소 interrupt, 이름 변경/삭제/복원, 1440/390)
 scripts/smoke/loras.mjs        # 로라 스모크 (NAI_MOCK 서버 + fake-comfy 전용, 실제 쓰기, 같은 데이터로 재실행 가능(시작 시 스모크 프로젝트·라이브러리 캐릭터·그림체의 로라 상태를 DB로 초기화); 픽스처 복사본에 헤더만 있는 가짜 safetensors(fake object_info의 로라 이름 전부, bibi_v6 trigger_phrase, crosscore ss_tag_frequency, 한자 이름 + .preview.png)와 87 LoRA 노드가 든 `로라.json`을 만듦: /loras 목록·키워드·썸네일·기본 강도, ComfyUI 꺼짐 → 폴더 목록, 프로젝트/라이브러리 캐릭터/씬(끄기 포함)/그림체 로라 → 87 LoRA 노드 `loras`·트리거 자리·image_loras·metadata.loras·PNG iTXt, Quick 와일드카드 그림체 2옵션, NovelAI 무적용, 87 LoRA 노드 없는 워크플로 경고, 이미지 상세·갤러리 ?lora=·번들로 저장, 씬 템플릿 → 적용, 1440/390)
@@ -446,6 +446,11 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
   - 합성(`BundleResolver`)은 프롬프트에 `@{wc:N}` 마커를 남기고 옵션 목록을 `ResolvedPrompts.wildcards`에 저장(와일드카드 선택이 번들/슬롯 치환보다 먼저). **선택은 `generation.ts` 루프에서 이미지마다**(sequential = 루프 인덱스 `i` % 개수 → 재시작 복구 유지, 여러 sequential은 함께 진행). 이미지 metadata는 선택이 반영된 최종 `prompts` + `wildcards: [{bundle, mode(random|sequential|fixed), option, index}]`(promptTag 필터가 선택 결과에 일치), `image_bundles`는 와일드카드 번들만 연결. 미리보기/큐 프롬프트 보기는 `{a | b | c}` / `{seq: a | b | c}`
   - 에디터: 와일드카드 참조는 보라 점선 하이라이트, 알 수 없는 번들/옵션은 invalid-ref 경고, 호버에 타입·모드·옵션 목록, 자동완성 `wildcard · n options` 및 `bundle:name:` 뒤 `random`/`seq`/옵션 이름. 목록 행에 옵션 수 배지
   - 순수 로직 `src/lib/wildcard.ts`(테스트 있음), 스모크 `scripts/smoke/wildcard.mjs`
+- **인라인 와일드카드 `||a|b|c||`** (스펙 `docs/superpowers/specs/2026-12-21-inline-wildcard-design.md`): 와일드카드 문법 통일 = 긴 목록은 와일드카드 번들, 짧은 선택은 인라인(NovelAI Prompt Randomizer 모양). `||`로 열고 다음 `||`로 닫음, 안을 `|`로 나눈 것이 옵션(trim, 빈 옵션 허용 — `||1.5::|0.5::||rain::` 같은 랜덤 강조 가능, `||a||` = 옵션 1개), 중첩 없음, 짝 없는 `||`·단일 `|`(NAI 섞기)는 그대로. 모드는 무작위만(순서대로/고정은 번들 사용)
+  - 어디서나: 일반/네거티브·캐릭터 프롬프트/네거티브·Replace·씬 플레이스홀더/캐릭터 오버라이드 값(씬 템플릿·SD Studio 가져오기 값 포함)·파츠 조각·텍스트 번들 내용·와일드카드 번들 옵션 줄 안·Quick·그림체 프롬프트/네거티브. `BundleResolver.resolve`가 번들·슬롯 치환 **후** 결과의 인라인을 `@{wc:N}` 마커 + `wildcards` 항목 `{inline: true, bundle: '', mode: 'random', options}`(bundleId 없음)로 바꿈 → 옵션은 이미 치환된 글
+  - 생성 루프: `pickWildcards` → `applyWildcardPicks`가 옵션 안 마커까지 반복 치환(`renderMarkers`, 깊이 8, 남은 마커는 빈 문자열), 그림체를 넣은 뒤 한 번 더(그림체 글 안 인라인). 보낸 프롬프트에 `||`·`@{wc:` 없음, ComfyUI는 그 뒤 `naiToSd`. metadata `wildcards`는 실제로 이미지에 들어간 픽만 렌더 순서로(`usedPicks`; 고르지 않은 번들 옵션 줄 안 인라인은 빠짐), 인라인 픽 = `{bundle: '', mode: 'random', option, index, inline: true, options}`, 번들 픽의 option은 안쪽 픽이 반영된 글. `image_bundles` 연결 없음
+  - 미리보기/큐 프롬프트 보기·에이전트 preview = `{a | b}`(클라이언트 `resolveBundlesPreview`도). 이미지 상세 와일드카드 목록에 `선택지 (a | b | c) → b` 줄(`data-linked-wildcard-inline`, 옵션 목록은 말줄임 + 툴팁). 에디터: 보라 점선 하이라이트(`[data-inline-choice]`), 호버 "선택지 n개 · 이미지마다 무작위" + 옵션 목록(`[data-inline-choice-tooltip]`)
+  - SD 붙여넣기 변환 `{a|b|c}`(Dynamic Prompts) → `||a|b|c||`, SD Studio 가져오기 다중 슬롯 "와일드카드" = 같은 문법(1씬 유지 · 이미지마다 하나 뽑기)
 - 번들 종류는 `Text · Wildcard`만 (그림체는 번들이 아님 — 아래 "그림체 (Styles)")
 
 ### 그림체 (Styles, `/styles`)
@@ -695,7 +700,7 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 - `@{bundle:name}` 번들 참조 하이라이팅, 자동완성, 호버 툴팁
 - 존재하지 않는 참조 경고 하이라이팅
 - 가중치 구문 하이라이팅
-- **SD 문법 붙여넣기 변환**: 붙여넣은 텍스트가 A1111 문법이면 NAI 문법으로 자동 변환 (`(a:1.2)`→`1.2::a::`, `(a)`→`1.1::a::`, `[a]`→`0.91::a::`, `(` `)`→`(` `)`, `<lora:…>`·`BREAK` 제거, 중첩 가중치는 곱해 구간별로 평탄화). 순수 로직 `src/lib/sd-to-nai.ts`(`convertSdPrompt`, `looksLikeSd`; 테스트 있음), 괄호 불균형이면 변경 없음. 에디터는 원본 삽입 → 변환 2단계(`isolateHistory`)라 Ctrl+Z 한 번이면 원문 복원 + 토스트 "되돌리기". 설정 › 생성의 토글, localStorage `87studio-sd-paste-convert`(기본 ON, `sd-paste-pref.ts`). 스모크 `scripts/smoke/sd-paste.mjs`(NAI_MOCK 서버 전용, DB 쓰기 없음)
+- **SD 문법 붙여넣기 변환**: 붙여넣은 텍스트가 A1111 문법이면 NAI 문법으로 자동 변환 (`(a:1.2)`→`1.2::a::`, `(a)`→`1.1::a::`, `[a]`→`0.91::a::`, `(` `)`→`(` `)`, `<lora:…>`·`BREAK` 제거, 중첩 가중치는 곱해 구간별로 평탄화, Dynamic Prompts `{a|b}` → 인라인 와일드카드 `||a|b||` — 안에 `|`가 있고 다른 중괄호가 없는 최상위 `{…}`만, `{tag}`·`@{…}`·중첩은 그대로). 순수 로직 `src/lib/sd-to-nai.ts`(`convertSdPrompt`, `looksLikeSd`; 테스트 있음), 괄호 불균형이면 변경 없음. 에디터는 원본 삽입 → 변환 2단계(`isolateHistory`)라 Ctrl+Z 한 번이면 원문 복원 + 토스트 "되돌리기". 설정 › 생성의 토글, localStorage `87studio-sd-paste-convert`(기본 ON, `sd-paste-pref.ts`). 스모크 `scripts/smoke/sd-paste.mjs`(NAI_MOCK 서버 전용, DB 쓰기 없음)
 - 우클릭 컨텍스트 메뉴 (태그 정보, 복사, 삭제, Danbooru 페이지)
 - 전체 화면 확장 편집 (에디터가 다이얼로그 본문 높이를 채움, 헤더에 태그 갤러리 버튼)
 - 모든 프롬프트 입력(Quick Generate prompt/negative/캐릭터, 워크스페이스 prompt/negative/캐릭터, 플레이스홀더)에 태그 갤러리 버튼 (`useTagGallery`)
