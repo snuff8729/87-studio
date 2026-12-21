@@ -242,7 +242,10 @@ export function PacksPane({
                 <RowMenuButton
                   entries={entries}
                   label={t('templates.packActions')}
-                  className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 max-md:opacity-100"
+                  className={cn(
+                    'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 max-md:opacity-100',
+                    selected && 'opacity-100',
+                  )}
                 />
               </div>
             </RowContextMenu>

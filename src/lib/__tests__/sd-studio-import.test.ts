@@ -376,6 +376,49 @@ describe('parseSdStudioFile', () => {
     expect(result.scenes).toHaveLength(2)
     expect(result.scenes[1].placeholders._template).toBe('valid')
   })
+
+  it('unifies mixed emphasis syntaxes to N::tag:: by default and allows opting out', () => {
+    const input: SdStudioFile = {
+      name: 'Mixed',
+      scenes: {
+        s1: {
+          name: 'MixedScene',
+          slots: [
+            [
+              {
+                prompt:
+                  '{{angry}}, [[shy]], 2.0::portrait::, -3:bra::, (blush:1.2), gloom (expression)',
+              },
+            ],
+          ],
+        },
+      },
+    }
+
+    const unified = parseSdStudioFile(input)
+    expect(unified.scenes[0].placeholders._template).toBe(
+      '1.1::angry::, 0.91::shy::, 2::portrait::, -3::bra::, 1.2::blush::, gloom (expression)',
+    )
+
+    const raw = parseSdStudioFile(input, { normalizeEmphasis: false })
+    expect(raw.scenes[0].placeholders._template).toBe(
+      '{{angry}}, [[shy]], 2.0::portrait::, -3:bra::, (blush:1.2), gloom (expression)',
+    )
+  })
+
+  it('deduplicates equivalent emphasis forms in wildcard mode when normalized', () => {
+    const input: SdStudioFile = {
+      name: 'WildcardNorm',
+      scenes: {
+        s1: {
+          name: 'SameWeight',
+          slots: [[{ prompt: '{{smile}}' }, { prompt: '1.1::smile::' }]],
+        },
+      },
+    }
+    const result = parseSdStudioFile(input, { multiSlotMode: 'wildcard' })
+    expect(result.scenes[0].placeholders._template).toBe('1.1::smile::')
+  })
 })
 
 describe('inspectSdStudioJson & readSdStudioFiles', () => {

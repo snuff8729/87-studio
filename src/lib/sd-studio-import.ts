@@ -3,6 +3,7 @@
 // into 87-Studio scene pack format.
 
 import { unzipSync } from 'fflate'
+import { normalizePromptEmphasis } from './prompt-emphasis'
 
 export interface SdStudioFile {
   name?: string
@@ -57,6 +58,11 @@ export interface SdStudioParseOptions {
    * substituted. When omitted, all available pieces (embedded + extraLibraries) are used.
    */
   enabledLibraryPieces?: ReadonlySet<string>
+  /**
+   * Unify varied emphasis syntaxes (`{tag}`, `[tag]`, `(tag:1.2)`, `2.0::tag::`,
+   * unbalanced/malformed markers) into canonical `N::tag::` syntax (default: `true`).
+   */
+  normalizeEmphasis?: boolean
 }
 
 export interface ParsedScenePack {
@@ -571,6 +577,7 @@ export function parseSdStudioFile(
   }
 
   const multiSlotMode: MultiSlotMode = options.multiSlotMode ?? 'expand'
+  const normalizeEmphasis = options.normalizeEmphasis ?? true
   const pieceValues = buildPieceValues(
     file.library,
     options.extraLibraries,
@@ -586,7 +593,13 @@ export function parseSdStudioFile(
   for (const [key, scene] of extractSceneEntries(file)) {
     const rawName = typeof scene.name === 'string' ? scene.name.trim() : ''
     const sceneName = rawName || key.trim() || key
-    const expanded = expandScene(sceneName, scene, pieceValues, multiSlotMode)
+    const expanded = expandScene(
+      sceneName,
+      scene,
+      pieceValues,
+      multiSlotMode,
+      normalizeEmphasis,
+    )
 
     for (const s of expanded) {
       // Deduplicate names while guaranteeing uniqueness against the DB unique index
@@ -622,13 +635,17 @@ export function parseSdStudioFile(
 function resolveAltPrompt(
   prompt: string,
   pieceValues: Map<string, string>,
+  normalizeEmphasis: boolean,
 ): string {
   const replaced = prompt
     .trim()
     .replace(LIB_REF_RE, (_, libName, pieceName) => {
       return pieceValues.get(`${libName}.${pieceName}`) ?? ''
     })
-  return cleanPrompt(replaced)
+  const normalized = normalizeEmphasis
+    ? normalizePromptEmphasis(replaced)
+    : replaced
+  return cleanPrompt(normalized)
 }
 
 function expandScene(
@@ -636,6 +653,7 @@ function expandScene(
   scene: SdScene,
   pieceValues: Map<string, string>,
   multiSlotMode: MultiSlotMode,
+  normalizeEmphasis: boolean,
 ): Array<ParsedScene> {
   const slots = Array.isArray(scene.slots) ? scene.slots : []
   if (slots.length === 0) {
@@ -660,7 +678,9 @@ function expandScene(
 
   if (multiSlotMode === 'first') {
     const parts = enabledGroups
-      .map((group) => resolveAltPrompt(group[0].prompt ?? '', pieceValues))
+      .map((group) =>
+        resolveAltPrompt(group[0].prompt ?? '', pieceValues, normalizeEmphasis),
+      )
       .filter(Boolean)
     const combined = cleanPrompt(parts.join(', '))
     return [
@@ -678,7 +698,9 @@ function expandScene(
       const resolved = [
         ...new Set(
           group
-            .map((alt) => resolveAltPrompt(alt.prompt ?? '', pieceValues))
+            .map((alt) =>
+              resolveAltPrompt(alt.prompt ?? '', pieceValues, normalizeEmphasis),
+            )
             .filter(Boolean),
         ),
       ]
@@ -708,17 +730,13 @@ function expandScene(
   for (let i = 0; i < combinations.length; i++) {
     const combo = combinations[i]
 
-    // Concatenate prompts from each group
-    const parts = combo.map((alt) => (alt.prompt ?? '').trim()).filter(Boolean)
-    let combined = parts.join(', ')
-
-    // Replace <library_name.piece_name> → actual value from library
-    combined = combined.replace(LIB_REF_RE, (_, libName, pieceName) => {
-      return pieceValues.get(`${libName}.${pieceName}`) ?? ''
-    })
-
-    // Clean artifacts: double commas, leading/trailing commas/whitespace
-    combined = cleanPrompt(combined)
+    // Resolve each slot alternative (library refs + optional emphasis normalization)
+    const parts = combo
+      .map((alt) =>
+        resolveAltPrompt(alt.prompt ?? '', pieceValues, normalizeEmphasis),
+      )
+      .filter(Boolean)
+    const combined = cleanPrompt(parts.join(', '))
 
     const placeholders: Record<string, string> = { _template: combined }
 

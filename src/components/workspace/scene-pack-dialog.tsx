@@ -117,6 +117,9 @@ export function ScenePackDialog({
   const [importOpen, setImportOpen] = useState(false)
   const [prompt, setPrompt] = useState<PromptTarget | null>(null)
   const [confirm, setConfirm] = useState<ConfirmTarget | null>(null)
+  const lastConfirmRef = useRef<ConfirmTarget | null>(null)
+  if (confirm) lastConfirmRef.current = confirm
+  const confirmInfo = confirm ?? lastConfirmRef.current
   const [applying, setApplying] = useState(false)
 
   const editorFlushRef = useRef<(() => Promise<void>) | null>(null)
@@ -276,6 +279,7 @@ export function ScenePackDialog({
       toast.success(t('templates.packDeleted'))
       const list = await loadPacks()
       if (pack?.id === id) {
+        editorFlushRef.current = null
         setPack(null)
         setSelectedSceneId(null)
         setStep('packs')
@@ -557,18 +561,34 @@ export function ScenePackDialog({
 
   const showFooter = !!pack && (!isMobile || step === 'scenes')
 
+  const childModalOpen = prompt !== null || confirm !== null || importOpen
+
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="ghost" size="sm">
-          <HugeiconsIcon icon={Film02Icon} className="size-5" />
-          <span className="hidden sm:inline">{t('templates.title')}</span>
-        </Button>
-      </DialogTrigger>
-      <DialogContent
-        className="top-0 left-0 h-dvh w-screen max-w-none translate-x-0 translate-y-0 gap-0 overflow-hidden rounded-none p-0 sm:max-w-none md:top-1/2 md:left-1/2 md:h-[88vh] md:w-[min(1200px,94vw)] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-xl flex flex-col"
-        data-testid="templates-dialog"
-      >
+    <>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogTrigger asChild>
+          <Button variant="ghost" size="sm">
+            <HugeiconsIcon icon={Film02Icon} className="size-5" />
+            <span className="hidden sm:inline">{t('templates.title')}</span>
+          </Button>
+        </DialogTrigger>
+        <DialogContent
+          className="top-0 left-0 h-dvh w-screen max-w-none translate-x-0 translate-y-0 gap-0 overflow-hidden rounded-none p-0 sm:max-w-none md:top-1/2 md:left-1/2 md:h-[88vh] md:w-[min(1200px,94vw)] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-xl flex flex-col"
+          data-testid="templates-dialog"
+          onInteractOutside={(e) => {
+            if (
+              childModalOpen ||
+              (e.target as HTMLElement | null)?.closest(
+                '[role="dialog"],[role="alertdialog"]',
+              )
+            ) {
+              e.preventDefault()
+            }
+          }}
+          onEscapeKeyDown={(e) => {
+            if (childModalOpen) e.preventDefault()
+          }}
+        >
         <DialogHeader className="flex shrink-0 flex-row items-center gap-2 border-b border-border py-3 pr-14 pl-4">
           {isMobile && step !== 'packs' && (
             <Button
@@ -677,7 +697,8 @@ export function ScenePackDialog({
             </Button>
           </div>
         )}
-      </DialogContent>
+        </DialogContent>
+      </Dialog>
 
       <TextPromptDialog
         open={prompt !== null}
@@ -720,35 +741,34 @@ export function ScenePackDialog({
         }
       />
 
-      {confirm && (
-        <ConfirmDialog
-          open
-          onOpenChange={(next) => {
-            if (!next) setConfirm(null)
-          }}
-          title={
-            confirm.kind === 'pack'
-              ? t('templates.deleteScenePack')
-              : t('templates.deleteSceneTitle')
-          }
-          description={
-            confirm.kind === 'pack'
-              ? t('templates.deletePackDesc', { name: confirm.name })
-              : t('templates.deleteSceneDesc', { name: confirm.name })
-          }
-          onConfirm={() =>
-            confirm.kind === 'pack'
-              ? handleDeletePack(confirm.id)
-              : handleDeleteScene(confirm.id)
-          }
-        />
-      )}
+      <ConfirmDialog
+        open={confirm !== null}
+        onOpenChange={(next) => {
+          if (!next) setConfirm(null)
+        }}
+        title={
+          confirmInfo?.kind === 'pack'
+            ? t('templates.deleteScenePack')
+            : t('templates.deleteSceneTitle')
+        }
+        description={
+          confirmInfo?.kind === 'pack'
+            ? t('templates.deletePackDesc', { name: confirmInfo.name })
+            : t('templates.deleteSceneDesc', { name: confirmInfo?.name ?? '' })
+        }
+        onConfirm={() => {
+          if (!confirm) return
+          return confirm.kind === 'pack'
+            ? handleDeletePack(confirm.id)
+            : handleDeleteScene(confirm.id)
+        }}
+      />
 
       <ImportDialog
         open={importOpen}
         onOpenChange={setImportOpen}
         onImported={handleImported}
       />
-    </Dialog>
+    </>
   )
 }

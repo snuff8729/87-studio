@@ -34,6 +34,7 @@ import {
 import { importScenePacks } from '@/server/functions/import'
 
 const MODE_STORAGE_KEY = '87studio-sdstudio-import:multiSlotMode'
+const NORMALIZE_STORAGE_KEY = '87studio-sdstudio-import:normalizeEmphasis'
 
 function loadSavedMultiSlotMode(): MultiSlotMode {
   if (typeof window === 'undefined') return 'expand'
@@ -46,6 +47,15 @@ function loadSavedMultiSlotMode(): MultiSlotMode {
     // ignore storage errors
   }
   return 'expand'
+}
+
+function loadSavedNormalizeEmphasis(): boolean {
+  if (typeof window === 'undefined') return true
+  try {
+    return window.localStorage.getItem(NORMALIZE_STORAGE_KEY) !== '0'
+  } catch {
+    return true
+  }
 }
 
 interface ImportDialogProps {
@@ -68,6 +78,9 @@ export function ImportDialog({
   const [previewIndex, setPreviewIndex] = useState(0)
   const [multiSlotMode, setMultiSlotMode] = useState<MultiSlotMode>(
     loadSavedMultiSlotMode,
+  )
+  const [normalizeEmphasis, setNormalizeEmphasis] = useState<boolean>(
+    loadSavedNormalizeEmphasis,
   )
   const [enabledPieces, setEnabledPieces] = useState<Set<string>>(
     () => new Set(),
@@ -99,6 +112,15 @@ export function ImportDialog({
     setMultiSlotMode(next)
     try {
       window.localStorage.setItem(MODE_STORAGE_KEY, next)
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function handleNormalizeChange(next: boolean) {
+    setNormalizeEmphasis(next)
+    try {
+      window.localStorage.setItem(NORMALIZE_STORAGE_KEY, next ? '1' : '0')
     } catch {
       // ignore storage errors
     }
@@ -177,6 +199,7 @@ export function ImportDialog({
             extraLibraries: libraryMeta.extraLibrariesMap,
             enabledLibraryPieces:
               libraryMeta.options.length > 0 ? enabledPieces : undefined,
+            normalizeEmphasis,
           }),
         )
       } catch {
@@ -184,7 +207,7 @@ export function ImportDialog({
       }
     })
     return map
-  }, [bundle, multiSlotMode, libraryMeta, enabledPieces])
+  }, [bundle, multiSlotMode, libraryMeta, enabledPieces, normalizeEmphasis])
 
   const selectedPacks = useMemo(() => {
     if (!bundle) return []
@@ -595,6 +618,23 @@ export function ImportDialog({
                   )}
                 </div>
               )}
+
+              {/* Emphasis syntax normalization option */}
+              <label className="flex items-start gap-2.5 rounded-lg border border-border bg-card/50 px-3 py-2 cursor-pointer hover:bg-muted/30 transition-colors">
+                <Checkbox
+                  checked={normalizeEmphasis}
+                  onCheckedChange={(v) => handleNormalizeChange(v === true)}
+                  className="mt-0.5"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium text-foreground">
+                    {t('import.normalizeEmphasis')}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
+                    {t('import.normalizeEmphasisDesc')}
+                  </p>
+                </div>
+              </label>
 
               {/* Summary badges */}
               <div className="flex flex-wrap items-center gap-2">

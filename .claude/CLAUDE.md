@@ -606,7 +606,7 @@ scripts/build-ko-tags.mjs      # 메인테이너용: NAIA2.0 KR_tags.parquet + o
 ### 워크스페이스 (/workspace/$projectId)
 
 - `EditorShell` 기반 (빠른 생성과 동일한 리사이즈·접기 3패널, 모바일 Edit/Result/History)
-- 헤더: 프로젝트 썸네일 + 이름(클릭해 변경) + 저장 상태, 씬 템플릿 / Import(SD Studio → 프로젝트에 할당) / Export
+- 헤더: 프로젝트 썸네일 + 이름(클릭해 변경) + 저장 상태, 씬 템플릿(SD Studio 가져오기 포함) / Export
 - 좌측 탭 (빠른 생성과 동일): Prompt(general/negative) · Chars(캐릭터 프롬프트, 추가/삭제) · Refs(활성 참조 수 배지) · Params
 - 고정 푸터: 진행률 + "N scenes · M images" + Generate M (Ctrl/Cmd+Enter)
 - 중앙 씬 모드(기본): `[SceneRail | SceneView]`

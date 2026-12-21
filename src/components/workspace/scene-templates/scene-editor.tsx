@@ -482,7 +482,7 @@ export function SceneEditor({
             <DropdownMenuSeparator />
             <DropdownMenuItem
               variant="destructive"
-              onSelect={() => onDelete(scene)}
+              onSelect={() => setTimeout(() => onDelete(scene), 0)}
             >
               <HugeiconsIcon icon={Delete02Icon} />
               {t('common.delete')}

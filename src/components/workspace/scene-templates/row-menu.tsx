@@ -67,7 +67,9 @@ export function RowMenuButton({
             <DropdownMenuItem
               variant={e.destructive ? 'destructive' : undefined}
               disabled={e.disabled}
-              onSelect={e.onSelect}
+              // Defer past menu close so opening a dialog does not race Radix's
+              // pointer-events / focus-trap teardown.
+              onSelect={() => setTimeout(() => e.onSelect(), 0)}
             >
               <HugeiconsIcon icon={e.icon} />
               {e.label}
@@ -97,7 +99,7 @@ export function RowContextMenu({
             <ContextMenuItem
               variant={e.destructive ? 'destructive' : undefined}
               disabled={e.disabled}
-              onSelect={e.onSelect}
+              onSelect={() => setTimeout(() => e.onSelect(), 0)}
             >
               <HugeiconsIcon icon={e.icon} />
               {e.label}
