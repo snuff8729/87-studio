@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { LazyPromptEditor } from './lazy-prompt-editor'
+import type { ReactNode } from 'react'
 import type { QuickGenerateState } from './types'
 import type { FieldFocus } from '@/components/common/external-change-bar'
 import { ExternalChangeBar } from '@/components/common/external-change-bar'
@@ -19,6 +20,7 @@ export function QuickPromptTab({
   externalChanges,
   onLoadExternal,
   onKeepExternal,
+  headerSlot,
 }: {
   state: QuickGenerateState
   setState: React.Dispatch<React.SetStateAction<QuickGenerateState>>
@@ -27,6 +29,7 @@ export function QuickPromptTab({
   externalChanges?: ReadonlySet<string>
   onLoadExternal?: (field: string) => void
   onKeepExternal?: (field: string) => void
+  headerSlot?: ReactNode
 }) {
   // every edit here is typing into a prompt field
   const setState: typeof rawSetState = (action) => {
@@ -62,6 +65,7 @@ export function QuickPromptTab({
 
   return (
     <div className="space-y-3">
+      {headerSlot}
       {/* General Prompt */}
       <div
         className="space-y-1.5"

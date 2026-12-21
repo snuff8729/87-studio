@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Add01Icon,
+  Cancel01Icon,
   Image01Icon,
   Search01Icon,
 } from '@hugeicons/core-free-icons'
@@ -13,6 +14,11 @@ import {
 } from '@/components/workspace/scene-templates/row-menu'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from '@/components/ui/input-group'
 import {
   Popover,
   PopoverContent,
@@ -38,6 +44,7 @@ export function LibraryList({
   selectedId,
   onSelect,
   searchPlaceholder,
+  searchAddon,
   emptyText,
   newTitle,
   renderNewForm,
@@ -49,6 +56,8 @@ export function LibraryList({
   selectedId: number | null
   onSelect: (id: number) => void
   searchPlaceholder: string
+  /** Optional inline-end control inside the search bar (e.g. area filter dropdown) */
+  searchAddon?: ReactNode
   emptyText: string
   newTitle: string
   renderNewForm: (close: () => void) => ReactNode
@@ -67,19 +76,39 @@ export function LibraryList({
       <div className="space-y-2 border-b border-border p-3">
         {header}
         <div className="flex items-center gap-2">
-          <div className="relative min-w-0 flex-1">
-            <HugeiconsIcon
-              icon={Search01Icon}
-              className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-            />
-            <input
+          <InputGroup className="h-8 min-w-0 flex-1">
+            <InputGroupAddon>
+              <HugeiconsIcon icon={Search01Icon} className="size-4" />
+            </InputGroupAddon>
+            <InputGroupInput
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && search) {
+                  e.stopPropagation()
+                  setSearch('')
+                }
+              }}
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
-              className="h-8 w-full rounded-md border border-border bg-background pl-8 pr-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              className="h-8 px-0 text-sm"
             />
-          </div>
+            {search && (
+              <InputGroupAddon align="inline-end">
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  className="text-muted-foreground hover:text-foreground"
+                  aria-label={t('common.clear')}
+                >
+                  <HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+                </button>
+              </InputGroupAddon>
+            )}
+            {searchAddon && (
+              <InputGroupAddon align="inline-end">{searchAddon}</InputGroupAddon>
+            )}
+          </InputGroup>
           <Popover open={newOpen} onOpenChange={setNewOpen}>
             <PopoverTrigger asChild>
               <Button

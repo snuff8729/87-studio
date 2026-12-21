@@ -6,11 +6,13 @@ import {
   ArrowExpand01Icon,
   BookmarkCheck01Icon,
   MoreVerticalIcon,
+  UserAdd01Icon,
 } from '@hugeicons/core-free-icons'
 import { CharacterPositionField } from './character-position-field'
 import type { PositionSpec } from '@/lib/character-positions'
 import type { SortableId } from '@/components/common/sortable-list/sortable-list'
 import { setAgentCharacterFocus } from '@/components/agent/selection-store'
+import { SmallThumb } from '@/components/parts/preset-picker-popover'
 import { PromptEditorHeader } from '@/components/prompt-editor/prompt-editor-header'
 import { ExpandedEditorDialog } from '@/components/prompt-editor/expanded-editor-dialog'
 import { LazyPromptEditor } from '@/components/quick-generate/lazy-prompt-editor'
@@ -27,6 +29,14 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command'
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -35,6 +45,12 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import { cellLabel } from '@/lib/character-positions'
 import { cn } from '@/lib/utils'
 import { extractPlaceholders } from '@/lib/placeholder'
 import { useBundleNames } from '@/lib/use-bundles'
@@ -46,6 +62,17 @@ export interface CharacterItem<TId extends string | number> {
   prompt: string
   negative: string
   position: PositionSpec
+  /** Optional summary metadata for the collapsed "More settings" bar */
+  appearance?: 'all' | 'selected'
+  loraCount?: number
+  hasParts?: boolean
+}
+
+export interface LibraryCharacterOption {
+  id: number
+  name: string
+  thumbnailPath?: string | null
+  projectId?: number | null
 }
 
 export interface CharacterPatch {
@@ -57,8 +84,14 @@ export interface CharacterPatch {
 
 interface CharactersEditorProps<TId extends string | number> {
   characters: Array<CharacterItem<TId>>
-  /** Create a character and resolve with its id (it is selected right away) */
+  /** Create an empty character slot and resolve with its id */
   onAdd: () => Promise<TId | undefined> | TId | undefined
+  /** Optional 1-click create + link from a library character */
+  onAddFromLibrary?: (
+    libChar: LibraryCharacterOption,
+  ) => Promise<TId | undefined> | TId | undefined
+  /** Available library characters for the "+ Add" popover */
+  libraryCharacters?: Array<LibraryCharacterOption>
   onUpdate: (id: TId, patch: CharacterPatch) => void
   /** Name field lost focus (e.g. restore a blank name) */
   onNameBlur?: (id: TId) => void
@@ -72,11 +105,11 @@ interface CharactersEditorProps<TId extends string | number> {
   slots?: boolean
   /** Workspace: library parts UI shown above the prompt editor */
   renderParts?: (character: CharacterItem<TId>) => React.ReactNode
-  /** Workspace: scene appearance control shown under the name */
+  /** Workspace: scene appearance control shown inside More settings */
   renderAppearance?: (character: CharacterItem<TId>) => React.ReactNode
   /** Workspace: hint shown right under the prompt editor */
   renderPromptHint?: (character: CharacterItem<TId>) => React.ReactNode
-  /** Character LoRAs section shown under the negative prompt */
+  /** Character LoRAs section shown inside More settings */
   renderLoras?: (character: CharacterItem<TId>) => React.ReactNode
   /** Show the position row (false for V3 models); aspect = width / height of the canvas */
   positions?: { aspect: number } | false
@@ -87,6 +120,8 @@ interface CharactersEditorProps<TId extends string | number> {
 export function CharactersEditor<TId extends string | number>({
   characters,
   onAdd,
+  onAddFromLibrary,
+  libraryCharacters = [],
   onUpdate,
   onNameBlur,
   onDuplicate,
@@ -105,6 +140,7 @@ export function CharactersEditor<TId extends string | number>({
   const [selectedId, setSelectedId] = useState<TId | null>(
     characters[0]?.id ?? null,
   )
+  const [addOpen, setAddOpen] = useState(false)
   // A just-added id is selected before the data that contains it arrives
   const pendingIdRef = useRef<TId | null>(null)
   const wantNameFocusRef = useRef(false)
@@ -162,12 +198,11 @@ export function CharactersEditor<TId extends string | number>({
     nameInputRef.current?.select()
   }, [selected?.id, focusTick])
 
-  function select(id: TId | undefined) {
+  function select(id: TId | undefined, shouldFocusName = true) {
     if (id === undefined) return
     pendingIdRef.current = id
-    wantNameFocusRef.current = true
+    wantNameFocusRef.current = shouldFocusName
     setSelectedId(id)
-    // The id may already be selected (list updated first): still re-run the focus effect
     setFocusTick((n) => n + 1)
   }
 
@@ -185,6 +220,123 @@ export function CharactersEditor<TId extends string | number>({
     nameInputRef.current?.select()
   }
 
+  const canPickLibrary = !!onAddFromLibrary && libraryCharacters.length > 0
+  const globalLibChars = libraryCharacters.filter((c) => !c.projectId)
+  const projectLibChars = libraryCharacters.filter((c) => !!c.projectId)
+
+  const renderAddControl = (variant: 'empty' | 'chip') => {
+    const trigger =
+      variant === 'empty' ? (
+        <Button variant="outline" size="sm" data-character-add>
+          <HugeiconsIcon icon={Add01Icon} className="size-4" />
+          {t('characters.add')}
+        </Button>
+      ) : (
+        <button
+          type="button"
+          data-character-add
+          className="inline-flex h-7 items-center gap-1 rounded-full border border-dashed border-border px-2.5 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
+        >
+          <HugeiconsIcon icon={Add01Icon} className="size-3.5" />
+          {t('characters.add')}
+        </button>
+      )
+
+    if (!canPickLibrary) {
+      return variant === 'empty' ? (
+        <Button
+          variant="outline"
+          size="sm"
+          data-character-add
+          onClick={async () => select(await onAdd())}
+        >
+          <HugeiconsIcon icon={Add01Icon} className="size-4" />
+          {t('characters.add')}
+        </Button>
+      ) : (
+        <button
+          type="button"
+          data-character-add
+          onClick={async () => select(await onAdd())}
+          className="inline-flex h-7 items-center gap-1 rounded-full border border-dashed border-border px-2.5 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
+        >
+          <HugeiconsIcon icon={Add01Icon} className="size-3.5" />
+          {t('characters.add')}
+        </button>
+      )
+    }
+
+    return (
+      <Popover open={addOpen} onOpenChange={setAddOpen}>
+        <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+        <PopoverContent
+          align="start"
+          className="w-64 p-0"
+          data-block-shortcuts
+          data-character-add-popover
+        >
+          <Command>
+            <CommandInput placeholder={t('ux.addSlotSearch')} />
+            <CommandList className="max-h-72">
+              <CommandEmpty>{t('charParts.noneFound')}</CommandEmpty>
+              {globalLibChars.length > 0 && (
+                <CommandGroup heading={t('ux.addFromLibrary')}>
+                  {globalLibChars.map((c) => (
+                    <CommandItem
+                      key={c.id}
+                      value={`${c.name} #${c.id}`}
+                      onSelect={async () => {
+                        setAddOpen(false)
+                        const id = await onAddFromLibrary(c)
+                        select(id, false)
+                      }}
+                      className="gap-2"
+                    >
+                      <SmallThumb path={c.thumbnailPath} className="size-6" />
+                      <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              )}
+              {projectLibChars.length > 0 && (
+                <CommandGroup heading={t('parts.groupProject')}>
+                  {projectLibChars.map((c) => (
+                    <CommandItem
+                      key={c.id}
+                      value={`${c.name} #${c.id}`}
+                      onSelect={async () => {
+                        setAddOpen(false)
+                        const id = await onAddFromLibrary(c)
+                        select(id, false)
+                      }}
+                      className="gap-2"
+                    >
+                      <SmallThumb path={c.thumbnailPath} className="size-6" />
+                      <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              )}
+              <CommandGroup>
+                <CommandItem
+                  value="__empty_slot__"
+                  onSelect={async () => {
+                    setAddOpen(false)
+                    select(await onAdd(), true)
+                  }}
+                  className="gap-2 text-muted-foreground"
+                >
+                  <HugeiconsIcon icon={UserAdd01Icon} className="size-4" />
+                  <span>{t('ux.addEmptySlot')}</span>
+                </CommandItem>
+              </CommandGroup>
+            </CommandList>
+          </Command>
+        </PopoverContent>
+      </Popover>
+    )
+  }
+
   return (
     <div className="space-y-3" data-characters-editor>
       <div className="flex items-center gap-2">
@@ -198,18 +350,10 @@ export function CharactersEditor<TId extends string | number>({
 
       {characters.length === 0 ? (
         <div className="flex flex-col items-center py-6 text-center">
-          <p className="text-sm text-muted-foreground mb-3">
+          <p className="mb-3 text-sm text-muted-foreground">
             {t('characters.empty')}
           </p>
-          <Button
-            variant="outline"
-            size="sm"
-            data-character-add
-            onClick={async () => select(await onAdd())}
-          >
-            <HugeiconsIcon icon={Add01Icon} className="size-4" />
-            {t('characters.add')}
-          </Button>
+          {renderAddControl('empty')}
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-1.5">
@@ -251,15 +395,7 @@ export function CharactersEditor<TId extends string | number>({
               </SortableRow>
             ))}
           </SortableList>
-          <button
-            type="button"
-            data-character-add
-            onClick={async () => select(await onAdd())}
-            className="inline-flex h-7 items-center gap-1 rounded-full border border-dashed border-border px-2.5 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
-          >
-            <HugeiconsIcon icon={Add01Icon} className="size-3.5" />
-            {t('characters.add')}
-          </button>
+          {renderAddControl('chip')}
           {selected && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -373,8 +509,18 @@ function CharacterBody<TId extends string | number>({
   const { t } = useTranslation()
   const bundleNames = useBundleNames()
   const tagGallery = useTagGallery()
-  const [negativeOpen, setNegativeOpen] = useState(!!character.negative)
   const [expand, setExpand] = useState<'prompt' | 'negative' | null>(null)
+
+  const posSpec = character.position
+  const isCustomPos = posSpec.mode !== 'ai'
+  const isCustomAppearance = character.appearance === 'selected'
+  const hasNegative = !!character.negative.trim()
+  const hasLoras = (character.loraCount ?? 0) > 0
+  const hasAnyDetailOverride =
+    isCustomPos || isCustomAppearance || hasNegative || hasLoras
+
+  const [detailsOpen, setDetailsOpen] = useState(hasAnyDetailOverride)
+  const [negativeOpen, setNegativeOpen] = useState(hasNegative)
 
   const promptSlots = useMemo(
     () => (slots ? extractPlaceholders(character.prompt) : []),
@@ -391,10 +537,35 @@ function CharacterBody<TId extends string | number>({
   )
   const name = character.name || t('characters.unnamed')
 
+  // Summary line for collapsed "More settings" disclosure
+  const detailSummaryParts: Array<string> = []
+  if (appearanceSlot) {
+    detailSummaryParts.push(
+      isCustomAppearance
+        ? t('ux.slotDetailsSummarySelected')
+        : t('ux.slotDetailsSummaryAll'),
+    )
+  }
+  if (positions) {
+    const posText =
+      posSpec.mode === 'fixed'
+        ? `${t('positions.fixed')} ${cellLabel(posSpec.x ?? 0.5, posSpec.y ?? 0.5)}`
+        : posSpec.mode === 'random'
+          ? t('positions.random')
+          : t('positions.ai')
+    detailSummaryParts.push(posText)
+  }
+  if (hasNegative) detailSummaryParts.push(t('ux.slotDetailsNegative'))
+  if (hasLoras)
+    detailSummaryParts.push(
+      t('ux.slotDetailsLoras', { count: character.loraCount ?? 0 }),
+    )
+
   return (
     <div className="space-y-3">
+      {/* 1. Slot Name */}
       <div className="space-y-1.5">
-        <Label className="text-sm text-muted-foreground uppercase tracking-wider">
+        <Label className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
           {t('characters.name')}
         </Label>
         <Input
@@ -407,28 +578,17 @@ function CharacterBody<TId extends string | number>({
         />
       </div>
 
-      {appearanceSlot}
-
-      {positions && engine === 'comfyui' && (
-        <p className="text-xs text-muted-foreground" data-comfy-position-note>
-          {t('comfy.charsPositionNote')}
-        </p>
-      )}
-      {positions && (
-        <CharacterPositionField
-          name={name}
-          index={index}
-          position={character.position}
-          aspect={positions.aspect}
-          onChange={(position) => onUpdate({ position })}
-        />
-      )}
-
+      {/* 2. Identity + Wardrobe (Library character, Hair, Outfit/Preset, Local axes) */}
       {partsSlot}
 
+      {/* 3. Prompt (Extra prompt when linked to parts, full prompt otherwise) */}
       <div className="space-y-1.5">
         <PromptEditorHeader
-          label={t('characters.prompt')}
+          label={
+            character.hasParts
+              ? t('ux.slotExtraPrompt')
+              : t('characters.prompt')
+          }
           uppercase
           onExpand={() => setExpand('prompt')}
           onOpenTagGallery={() =>
@@ -441,7 +601,7 @@ function CharacterBody<TId extends string | number>({
           value={character.prompt}
           onChange={(v) => onUpdate({ prompt: v })}
           placeholder={t('quickGenerate.characterPrompt')}
-          minHeight="200px"
+          minHeight={character.hasParts ? '110px' : '180px'}
           bundleNames={bundleNames}
           slotNames={slotNames}
           partsTokens={!!partsSlot}
@@ -450,69 +610,135 @@ function CharacterBody<TId extends string | number>({
         <SlotBadges names={promptSlots} />
       </div>
 
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between">
-          <button
-            type="button"
-            onClick={() => setNegativeOpen((o) => !o)}
-            aria-expanded={negativeOpen}
-            className="flex items-center gap-1 text-sm text-muted-foreground uppercase tracking-wider hover:text-foreground"
-          >
-            <HugeiconsIcon
-              icon={ArrowDown01Icon}
-              className={cn(
-                'size-4 transition-transform',
-                !negativeOpen && '-rotate-90',
-              )}
-            />
-            {t('characters.negative')}
-            {!negativeOpen && !character.negative && (
-              <span className="normal-case tracking-normal text-muted-foreground/60">
-                {t('characters.emptyHint')}
-              </span>
+      {/* 4. Secondary slot settings (Appearance, Position, Negative, LoRAs) */}
+      <div
+        className="rounded-lg border border-border/60 bg-card/30"
+        data-character-more-settings
+      >
+        <button
+          type="button"
+          onClick={() => setDetailsOpen((o) => !o)}
+          aria-expanded={detailsOpen}
+          className="flex min-h-9 w-full items-center gap-1.5 px-2.5 py-1 text-left transition-colors hover:bg-accent/40"
+        >
+          <HugeiconsIcon
+            icon={ArrowDown01Icon}
+            className={cn(
+              'size-4 shrink-0 text-muted-foreground transition-transform',
+              !detailsOpen && '-rotate-90',
             )}
-          </button>
-          {negativeOpen && (
-            <div className="flex gap-0.5">
-              <button
-                type="button"
-                onClick={() =>
-                  tagGallery.openFor((tag) =>
-                    onUpdate({ negative: appendTag(character.negative, tag) }),
-                  )
-                }
-                className="text-muted-foreground hover:text-foreground p-1 rounded transition-colors"
-                title={t('tagGallery.panelTitle')}
-              >
-                <HugeiconsIcon icon={BookmarkCheck01Icon} className="size-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setExpand('negative')}
-                className="text-muted-foreground hover:text-foreground p-1 rounded transition-colors"
-                title={t('workspace.expandEditor')}
-              >
-                <HugeiconsIcon icon={ArrowExpand01Icon} className="size-4" />
-              </button>
-            </div>
+          />
+          <span className="shrink-0 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+            {t('ux.slotDetails')}
+          </span>
+          {detailSummaryParts.length > 0 && (
+            <span
+              className={cn(
+                'min-w-0 flex-1 truncate text-right text-xs',
+                hasAnyDetailOverride ? 'text-primary' : 'text-muted-foreground',
+              )}
+            >
+              {detailSummaryParts.join(' · ')}
+            </span>
           )}
-        </div>
-        {negativeOpen && (
-          <>
-            <LazyPromptEditor
-              value={character.negative}
-              onChange={(v) => onUpdate({ negative: v })}
-              placeholder={t('quickGenerate.characterNegative')}
-              minHeight="120px"
-              bundleNames={bundleNames}
-              slotNames={slotNames}
-            />
-            <SlotBadges names={negativeSlots} />
-          </>
+        </button>
+
+        {detailsOpen && (
+          <div className="space-y-3 border-t border-border/60 p-2.5">
+            {appearanceSlot}
+
+            {positions && engine === 'comfyui' && (
+              <p
+                className="text-xs text-muted-foreground"
+                data-comfy-position-note
+              >
+                {t('comfy.charsPositionNote')}
+              </p>
+            )}
+            {positions && (
+              <CharacterPositionField
+                name={name}
+                index={index}
+                position={character.position}
+                aspect={positions.aspect}
+                onChange={(position) => onUpdate({ position })}
+              />
+            )}
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setNegativeOpen((o) => !o)}
+                  aria-expanded={negativeOpen}
+                  className="flex items-center gap-1 text-xs font-medium uppercase tracking-wider text-muted-foreground hover:text-foreground"
+                >
+                  <HugeiconsIcon
+                    icon={ArrowDown01Icon}
+                    className={cn(
+                      'size-4 transition-transform',
+                      !negativeOpen && '-rotate-90',
+                    )}
+                  />
+                  {t('characters.negative')}
+                  {!negativeOpen && !character.negative && (
+                    <span className="normal-case tracking-normal text-muted-foreground/60">
+                      {t('characters.emptyHint')}
+                    </span>
+                  )}
+                </button>
+                {negativeOpen && (
+                  <div className="flex gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        tagGallery.openFor((tag) =>
+                          onUpdate({
+                            negative: appendTag(character.negative, tag),
+                          }),
+                        )
+                      }
+                      className="rounded p-1 text-muted-foreground transition-colors hover:text-foreground"
+                      title={t('tagGallery.panelTitle')}
+                    >
+                      <HugeiconsIcon
+                        icon={BookmarkCheck01Icon}
+                        className="size-4"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExpand('negative')}
+                      className="rounded p-1 text-muted-foreground transition-colors hover:text-foreground"
+                      title={t('workspace.expandEditor')}
+                    >
+                      <HugeiconsIcon
+                        icon={ArrowExpand01Icon}
+                        className="size-4"
+                      />
+                    </button>
+                  </div>
+                )}
+              </div>
+              {negativeOpen && (
+                <>
+                  <LazyPromptEditor
+                    value={character.negative}
+                    onChange={(v) => onUpdate({ negative: v })}
+                    placeholder={t('quickGenerate.characterNegative')}
+                    minHeight="100px"
+                    bundleNames={bundleNames}
+                    slotNames={slotNames}
+                  />
+                  <SlotBadges names={negativeSlots} />
+                </>
+              )}
+            </div>
+
+            {lorasSlot}
+          </div>
         )}
       </div>
-
-      {lorasSlot}
 
       <ExpandedEditorDialog
         open={expand !== null}

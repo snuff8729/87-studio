@@ -6,7 +6,10 @@ import {
   InformationCircleIcon,
 } from '@hugeicons/core-free-icons'
 import type { CharacterEntry, QuickGenerateState } from './types'
-import type { CharacterPatch } from '@/components/characters/characters-editor'
+import type {
+  CharacterPatch,
+  LibraryCharacterOption,
+} from '@/components/characters/characters-editor'
 import type { PartsAxis } from '@/lib/character-parts'
 import type { QuickPartsFields } from '@/lib/quick-parts'
 import { CharactersEditor } from '@/components/characters/characters-editor'
@@ -47,6 +50,7 @@ function valueName(axis: PartsAxis, id: number | undefined) {
 export function QuickCharactersTab({
   state,
   addCharacter,
+  addCharacterFromLibrary,
   duplicateCharacter,
   moveCharacter,
   reorderCharacters,
@@ -58,6 +62,7 @@ export function QuickCharactersTab({
 }: {
   state: QuickGenerateState
   addCharacter: () => string
+  addCharacterFromLibrary: (libChar: LibraryCharacterOption) => string
   duplicateCharacter: (id: string) => string | undefined
   moveCharacter: (id: string, direction: -1 | 1) => void
   reorderCharacters: (ids: Array<string>) => void
@@ -70,20 +75,33 @@ export function QuickCharactersTab({
 }) {
   const { t } = useTranslation()
   const { characters } = state
-  const items = useMemo(
-    () =>
-      characters.map((c) => ({ ...c, position: c.position ?? AI_POSITION })),
-    [characters],
-  )
   const anyParts = characters.some(quickCharHasParts)
-
   const library = useQuery({
     queryKey: ['library', null],
     queryFn: () => getLibrary({ data: { projectId: null } }),
     staleTime: 0,
     refetchOnWindowFocus: 'always',
-    enabled: anyParts,
   })
+  const items = useMemo(
+    () =>
+      characters.map((c) => {
+        const libChar =
+          c.libraryCharacterId != null
+            ? library.data?.characters.find(
+                (x) => x.id === c.libraryCharacterId,
+              )
+            : undefined
+        return {
+          ...c,
+          position: c.position ?? AI_POSITION,
+          loraCount: libChar
+            ? (libChar.loras?.length ?? 0)
+            : (c.loras?.length ?? 0),
+          hasParts: quickCharHasParts(c),
+        }
+      }),
+    [characters, library.data?.characters],
+  )
   const globalAxes = useMemo(
     () =>
       (library.data?.axes ?? []).filter(
@@ -146,6 +164,8 @@ export function QuickCharactersTab({
         positions={positions}
         engine={engine}
         onAdd={addCharacter}
+        onAddFromLibrary={addCharacterFromLibrary}
+        libraryCharacters={library.data?.characters ?? []}
         onUpdate={updateCharacter}
         onDuplicate={duplicateCharacter}
         onMove={moveCharacter}

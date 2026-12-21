@@ -1,27 +1,23 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Add01Icon,
   Alert02Icon,
+  ArrowDown01Icon,
   ArrowUpRight01Icon,
   Cancel01Icon,
+  PaintBrush02Icon,
+  Tick02Icon,
 } from '@hugeicons/core-free-icons'
 import { StyleThumb } from './style-thumb'
 import { useStyles } from './use-styles'
 import type { StyleListItem } from './use-styles'
-import type { StyleChoice, StyleChoiceMode, StylePick } from '@/lib/styles'
+import type { StyleChoice, StylePick } from '@/lib/styles'
 import type { StyleEngine } from '@/lib/style-bundles'
 import { NO_STYLE, otherEngineIds, stylesForEngine } from '@/lib/styles'
 import { Segmented } from '@/components/common/segmented'
 import { Button } from '@/components/ui/button'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import {
   Popover,
   PopoverContent,
@@ -30,6 +26,7 @@ import {
 import {
   Command,
   CommandEmpty,
+  CommandGroup,
   CommandInput,
   CommandItem,
   CommandList,
@@ -61,21 +58,19 @@ export function useStyleRowSummary() {
       .join(' · ') || t('styleChoice.promptOnly')
 }
 
-/**
- * Why the picker changed its value. `explicit` = a style was picked / removed
- * or 없음 was clicked. `false` = 하나 / 여러 개 switched (or the last chip
- * removed) with nothing picked yet — stored as none, but a scene that follows
- * the project should keep following.
- */
 export type StyleChoiceChange = { explicit: boolean }
 
 /**
- * Style choice: 없음 / 하나 / 여러 개. Single = Select (thumbnail · name ·
- * summary) + ↗ open the style; multi = chips in add order + ＋ search, and
- * 랜덤 / 순서대로. A mode without a style yet is kept locally (stored as none)
- * until the value changes from outside. Only styles of `engine` are offered;
- * a chosen style of the other engine stays (muted, "다른 엔진용 — 적용 안
- * 됨") and is skipped when generating.
+ * Unified 0 / 1 / N style picker:
+ * - 0 selected → compact trigger ("Select style…") opening a searchable
+ *   thumbnail Command popover.
+ * - 1 selected → thumbnail card (click to swap) + ↗ open + ✕ clear, plus a
+ *   "+ Add style" button to enter multi-style rotation.
+ * - 2+ selected → thumbnail chips + "+" add button + automatic
+ *   [Random | Sequential] per-image toggle.
+ *
+ * Eliminates the redundant 3-way mode switch (`none | single | multi`) while
+ * storing the exact same `StyleChoice` shape.
  */
 export function StyleChoicePicker({
   value,
@@ -103,80 +98,100 @@ export function StyleChoicePicker({
     })
   const rowSummary = useStyleRowSummary()
 
-  // "하나"/"여러 개" with nothing picked yet: shown locally, stored as none
-  const [emptyMode, setEmptyMode] = useState<StyleChoiceMode | null>(null)
-  const valueKey = `${value.mode}:${value.ids.join(',')}`
-  const lastEmitRef = useRef<string | null>(null)
-  useEffect(() => {
-    // changed from outside (not our own emit) → show the stored value
-    if (valueKey !== lastEmitRef.current) setEmptyMode(null)
-  }, [valueKey])
-
-  const mode: StyleChoiceMode = emptyMode ?? value.mode
-  const ids = emptyMode ? [] : value.ids
+  const ids = value.mode === 'none' ? [] : value.ids
   const pick: StylePick = value.pick
+  const mode = ids.length === 0 ? 'none' : ids.length === 1 ? 'single' : 'multi'
 
-  function send(next: StyleChoice, explicit: boolean) {
-    lastEmitRef.current = `${next.mode}:${next.ids.join(',')}`
-    onChange(next, { explicit })
-  }
-
-  function emit(nextMode: StyleChoiceMode, nextIds: Array<number>, p = pick) {
-    if (nextMode === 'none') {
-      setEmptyMode(null)
-      send({ ...NO_STYLE, pick: p }, true)
-      return
-    }
-    if (nextIds.length === 0) {
-      setEmptyMode(nextMode)
-      send({ ...NO_STYLE, pick: p }, false)
-      return
-    }
-    setEmptyMode(null)
-    send(
-      {
-        mode: nextMode,
-        ids: nextMode === 'single' ? nextIds.slice(0, 1) : nextIds,
-        pick: p,
-      },
-      true,
-    )
-  }
-
-  function changeMode(next: StyleChoiceMode) {
-    if (next === mode) return
-    // keep the chosen styles when switching between single and multi
-    emit(next, next === 'single' ? ids.slice(0, 1) : ids)
-  }
-
-  const singleId: number | undefined = ids[0]
-  // a deleted style (generation treats it as none) once the list is loaded
-  const singleDeleted =
-    mode === 'single' && singleId != null && !isLoading && !byId.has(singleId)
-  // chosen, but made for the other engine (kept, not applied)
-  const singleOther =
-    mode === 'single' && singleId != null && otherIds.has(singleId)
-
+  const [swapOpen, setSwapOpen] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
-  // nothing to offer for this engine (a chosen other-engine style still shows)
+
+  function emit(nextIds: Array<number>, p: StylePick = pick) {
+    if (nextIds.length === 0) {
+      onChange({ ...NO_STYLE, pick: p }, { explicit: true })
+      return
+    }
+    if (nextIds.length === 1) {
+      onChange(
+        { mode: 'single', ids: nextIds, pick: p },
+        { explicit: true },
+      )
+      return
+    }
+    onChange({ mode: 'multi', ids: nextIds, pick: p }, { explicit: true })
+  }
+
   const noStyles =
     !isLoading && styles.length === 0 && ids.every((id) => !otherIds.has(id))
 
+  const singleId = ids.length === 1 ? ids[0] : undefined
+  const singleStyle = singleId != null ? byId.get(singleId) : undefined
+  const singleDeleted =
+    singleId != null && !isLoading && !byId.has(singleId)
+  const singleOther = singleId != null && otherIds.has(singleId)
+
+  const renderCommandList = (
+    onPick: (id: number) => void,
+    opts?: { selectedIds?: Array<number>; disableAdded?: boolean; allowClear?: boolean },
+  ) => (
+    <Command>
+      <CommandInput placeholder={t('styleChoice.search')} />
+      <CommandList className="max-h-72">
+        <CommandEmpty>{t('styleChoice.noResults')}</CommandEmpty>
+        {opts?.allowClear && (
+          <CommandGroup>
+            <CommandItem
+              value="__none__"
+              onSelect={() => {
+                emit([])
+                setSwapOpen(false)
+              }}
+              className="gap-2 text-muted-foreground"
+            >
+              <span className="flex size-7 items-center justify-center rounded-md border border-dashed border-border">
+                <HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+              </span>
+              <span className="flex-1 text-sm">{t('styleChoice.none')}</span>
+              {ids.length === 0 && (
+                <HugeiconsIcon icon={Tick02Icon} className="size-4" />
+              )}
+            </CommandItem>
+          </CommandGroup>
+        )}
+        <CommandGroup>
+          {styles.map((s) => {
+            const added = opts?.selectedIds?.includes(s.id) ?? false
+            return (
+              <CommandItem
+                key={s.id}
+                value={`${s.name} #${s.id}`}
+                disabled={opts?.disableAdded && added}
+                data-style-option={s.id}
+                onSelect={() => onPick(s.id)}
+                className="gap-2"
+              >
+                <StyleThumb url={s.thumbUrl} className="size-7" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm">{s.name}</span>
+                  <span className="block truncate text-[11px] text-muted-foreground">
+                    {opts?.disableAdded && added
+                      ? t('styleChoice.alreadyAdded')
+                      : rowSummary(s)}
+                  </span>
+                </span>
+                {added && !opts?.disableAdded && (
+                  <HugeiconsIcon icon={Tick02Icon} className="size-4 shrink-0" />
+                )}
+              </CommandItem>
+            )
+          })}
+        </CommandGroup>
+      </CommandList>
+    </Command>
+  )
+
   return (
     <div className={cn('space-y-2', className)} data-style-choice={mode}>
-      <Segmented
-        value={mode}
-        options={[
-          { value: 'none', label: t('styleChoice.none') },
-          { value: 'single', label: t('styleChoice.single') },
-          { value: 'multi', label: t('styleChoice.multi') },
-        ]}
-        onChange={changeMode}
-        label={t('styleChoice.title')}
-        className="w-full"
-      />
-
-      {mode !== 'none' && noStyles && (
+      {noStyles ? (
         <p
           className="rounded-md border border-dashed px-3 py-2.5 text-xs text-muted-foreground"
           data-style-empty
@@ -192,122 +207,191 @@ export function StyleChoicePicker({
             {t('styleChoice.openStyles')}
           </Link>
         </p>
-      )}
-
-      {mode === 'single' && !noStyles && (
-        <div className="flex items-center gap-1.5">
-          <Select
-            value={singleId != null ? String(singleId) : ''}
-            onValueChange={(v) => emit('single', [Number(v)])}
-          >
-            <SelectTrigger
-              className={cn(
-                'h-10 min-w-0 flex-1 text-sm',
-                (singleDeleted || singleOther) && 'text-muted-foreground',
-              )}
+      ) : mode === 'none' ? (
+        <Popover open={swapOpen} onOpenChange={setSwapOpen}>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
               data-style-select
-              data-style-deleted={singleDeleted ? singleId : undefined}
-              data-style-other-engine={singleOther ? singleId : undefined}
+              className="flex h-9 w-full items-center gap-2 rounded-lg border border-dashed border-border bg-input/20 px-2.5 text-left text-sm text-muted-foreground transition-colors hover:border-border/80 hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
-              <SelectValue placeholder={t('styleChoice.choose')} />
-            </SelectTrigger>
-            <SelectContent>
-              {singleDeleted && (
-                <SelectItem
-                  value={String(singleId)}
-                  disabled
-                  className="hidden"
+              <HugeiconsIcon
+                icon={PaintBrush02Icon}
+                className="size-4 shrink-0 opacity-60"
+              />
+              <span className="min-w-0 flex-1 truncate">
+                {t('ux.stylePickPlaceholder')}
+              </span>
+              <HugeiconsIcon
+                icon={ArrowDown01Icon}
+                className="size-3.5 shrink-0 opacity-60"
+              />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="start"
+            className="w-72 p-0"
+            data-block-shortcuts
+            data-style-picker
+          >
+            {renderCommandList((id) => {
+              emit([id])
+              setSwapOpen(false)
+            })}
+          </PopoverContent>
+        </Popover>
+      ) : mode === 'single' && singleId != null ? (
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-1">
+            <Popover open={swapOpen} onOpenChange={setSwapOpen}>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  data-style-select
+                  data-style-deleted={singleDeleted ? singleId : undefined}
+                  data-style-other-engine={singleOther ? singleId : undefined}
+                  className={cn(
+                    'flex min-w-0 flex-1 items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                    singleOther
+                      ? 'border-dashed border-amber-400/50 text-muted-foreground'
+                      : 'border-primary/30 bg-primary/10',
+                  )}
                 >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <StyleThumb url={null} className="size-7 opacity-60" />
-                    <span className="truncate text-sm">
-                      {t('styleChoice.deleted')}
+                  <StyleThumb
+                    url={singleStyle?.thumbUrl}
+                    className={cn(
+                      'size-8 rounded-md',
+                      (singleDeleted || singleOther) && 'opacity-50',
+                    )}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">
+                      {singleStyle?.name ?? t('styleChoice.deleted')}
+                    </span>
+                    <span
+                      className={cn(
+                        'block truncate text-[11px]',
+                        singleOther
+                          ? 'text-amber-400'
+                          : 'text-muted-foreground',
+                      )}
+                    >
+                      {singleOther
+                        ? t('styleChoice.otherEngine')
+                        : singleStyle
+                          ? rowSummary(singleStyle)
+                          : t('styleChoice.deleted')}
                     </span>
                   </span>
-                </SelectItem>
-              )}
-              {singleOther && (
-                <SelectItem
-                  value={String(singleId)}
-                  disabled
-                  className="hidden"
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <StyleThumb
-                      url={byId.get(singleId)?.thumbUrl}
-                      className="size-7 opacity-60"
-                    />
-                    <span className="min-w-0 text-left">
-                      <span className="block truncate text-sm">
-                        {byId.get(singleId)?.name}
-                      </span>
-                      <span className="block truncate text-[11px] text-amber-400">
-                        {t('styleChoice.otherEngine')}
-                      </span>
-                    </span>
-                  </span>
-                </SelectItem>
-              )}
-              {styles.map((s) => (
-                <SelectItem
-                  key={s.id}
-                  value={String(s.id)}
-                  data-style-option={s.id}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <StyleThumb url={s.thumbUrl} className="size-7" />
-                    <span className="min-w-0 text-left">
-                      <span className="block truncate text-sm">{s.name}</span>
-                      <span className="block truncate text-[11px] text-muted-foreground">
-                        {rowSummary(s)}
-                      </span>
-                    </span>
-                  </span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {singleId != null && byId.has(singleId) && (
+                  <HugeiconsIcon
+                    icon={ArrowDown01Icon}
+                    className="size-3.5 shrink-0 text-muted-foreground"
+                  />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                className="w-72 p-0"
+                data-block-shortcuts
+                data-style-picker
+              >
+                {renderCommandList(
+                  (id) => {
+                    emit([id])
+                    setSwapOpen(false)
+                  },
+                  { selectedIds: [singleId], allowClear: true },
+                )}
+              </PopoverContent>
+            </Popover>
+
+            {singleStyle && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    asChild
+                    aria-label={t('styleChoice.open')}
+                  >
+                    <Link
+                      to="/styles"
+                      search={{ style: singleId, imageDetail: undefined }}
+                      data-style-open
+                    >
+                      <HugeiconsIcon icon={ArrowUpRight01Icon} />
+                    </Link>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t('styleChoice.open')}</TooltipContent>
+              </Tooltip>
+            )}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
+                  type="button"
                   variant="ghost"
                   size="icon-sm"
-                  asChild
-                  aria-label={t('styleChoice.open')}
+                  aria-label={t('ux.styleClear')}
+                  onClick={() => emit([])}
+                  data-style-clear-choice
                 >
-                  <Link
-                    to="/styles"
-                    search={{ style: singleId, imageDetail: undefined }}
-                    data-style-open
-                  >
-                    <HugeiconsIcon icon={ArrowUpRight01Icon} />
-                  </Link>
+                  <HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>{t('styleChoice.open')}</TooltipContent>
+              <TooltipContent>{t('ux.styleClear')}</TooltipContent>
             </Tooltip>
+          </div>
+
+          {singleOther && (
+            <p
+              className="flex items-start gap-1.5 text-xs text-amber-400"
+              data-style-other-engine-note
+            >
+              <HugeiconsIcon
+                icon={Alert02Icon}
+                className="mt-0.5 size-3.5 shrink-0"
+              />
+              <span>
+                {t('styleChoice.otherEngine')} · {otherHint(singleId)}
+              </span>
+            </p>
+          )}
+
+          {styles.length > 1 && (
+            <Popover open={addOpen} onOpenChange={setAddOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="h-6 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                  data-style-add
+                >
+                  <HugeiconsIcon icon={Add01Icon} className="size-3" />
+                  {t('ux.styleAddAnother')}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                className="w-72 p-0"
+                data-block-shortcuts
+                data-style-picker
+              >
+                {renderCommandList(
+                  (id) => {
+                    emit([...ids, id])
+                    setAddOpen(false)
+                  },
+                  { selectedIds: ids, disableAdded: true },
+                )}
+              </PopoverContent>
+            </Popover>
           )}
         </div>
-      )}
-
-      {singleOther && (
-        <p
-          className="flex items-start gap-1.5 text-xs text-amber-400"
-          data-style-other-engine-note
-        >
-          <HugeiconsIcon
-            icon={Alert02Icon}
-            className="mt-0.5 size-3.5 shrink-0"
-          />
-          <span>
-            {t('styleChoice.otherEngine')} · {otherHint(singleId)}
-          </span>
-        </p>
-      )}
-
-      {mode === 'multi' && !noStyles && (
-        <>
+      ) : (
+        /* Multi-style (2+): chips + add + automatic Random/Sequential */
+        <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-1.5">
             {ids.map((id) => {
               const s = byId.get(id)
@@ -340,12 +424,7 @@ export function StyleChoicePicker({
                   )}
                   <button
                     type="button"
-                    onClick={() =>
-                      emit(
-                        'multi',
-                        ids.filter((x) => x !== id),
-                      )
-                    }
+                    onClick={() => emit(ids.filter((x) => x !== id))}
                     className="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-primary/15 hover:text-foreground"
                     aria-label={t('styleChoice.remove', {
                       name: s?.name ?? String(id),
@@ -366,7 +445,6 @@ export function StyleChoicePicker({
                   aria-label={t('styleChoice.add')}
                 >
                   <HugeiconsIcon icon={Add01Icon} />
-                  {ids.length === 0 && t('styleChoice.add')}
                 </Button>
               </PopoverTrigger>
               <PopoverContent
@@ -375,40 +453,13 @@ export function StyleChoicePicker({
                 data-block-shortcuts
                 data-style-picker
               >
-                <Command>
-                  <CommandInput placeholder={t('styleChoice.search')} />
-                  <CommandList className="max-h-72">
-                    <CommandEmpty>{t('styleChoice.noResults')}</CommandEmpty>
-                    {styles.map((s) => {
-                      const added = ids.includes(s.id)
-                      return (
-                        <CommandItem
-                          key={s.id}
-                          value={`${s.name} #${s.id}`}
-                          disabled={added}
-                          data-style-option={s.id}
-                          onSelect={() => {
-                            emit('multi', [...ids, s.id])
-                            setAddOpen(false)
-                          }}
-                          className="gap-2"
-                        >
-                          <StyleThumb url={s.thumbUrl} className="size-7" />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm">
-                              {s.name}
-                            </span>
-                            <span className="block truncate text-[11px] text-muted-foreground">
-                              {added
-                                ? t('styleChoice.alreadyAdded')
-                                : rowSummary(s)}
-                            </span>
-                          </span>
-                        </CommandItem>
-                      )
-                    })}
-                  </CommandList>
-                </Command>
+                {renderCommandList(
+                  (id) => {
+                    emit([...ids, id])
+                    setAddOpen(false)
+                  },
+                  { selectedIds: ids, disableAdded: true },
+                )}
               </PopoverContent>
             </Popover>
           </div>
@@ -422,12 +473,12 @@ export function StyleChoicePicker({
                 { value: 'random', label: t('styleChoice.random') },
                 { value: 'sequential', label: t('styleChoice.sequential') },
               ]}
-              onChange={(p) => emit('multi', ids, p)}
+              onChange={(p) => emit(ids, p)}
               label={t('styleChoice.perImage')}
               className="min-w-0 flex-1"
             />
           </div>
-        </>
+        </div>
       )}
     </div>
   )

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
 import type { FieldFocus } from '@/components/common/external-change-bar'
 import { Badge } from '@/components/ui/badge'
 import { LazyPromptEditor } from '@/components/quick-generate/lazy-prompt-editor'
@@ -23,6 +24,8 @@ interface PromptPanelProps {
   externalChanges?: ReadonlySet<string>
   onLoadExternal?: (field: string) => void
   onKeepExternal?: (field: string) => void
+  /** Optional compact bar rendered above the general prompt (e.g. active style) */
+  headerSlot?: ReactNode
 }
 
 /** General + negative project prompt (characters live in CharactersPanel). */
@@ -35,6 +38,7 @@ export function PromptPanel({
   externalChanges,
   onLoadExternal,
   onKeepExternal,
+  headerSlot,
 }: PromptPanelProps) {
   const bar = (field: string) =>
     externalChanges?.has(field) && onLoadExternal ? (
@@ -65,6 +69,7 @@ export function PromptPanel({
 
   return (
     <div className="space-y-3">
+      {headerSlot}
       <div
         className="space-y-1.5"
         data-sync-field="generalPrompt"

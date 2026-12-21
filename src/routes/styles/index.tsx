@@ -53,6 +53,7 @@ function StylesPage() {
   const { data, isLoading } = useStyles()
   const styles = useMemo(() => data ?? [], [data])
   const [query, setQuery] = useState('')
+  const [engineFilter, setEngineFilter] = useState<'all' | StyleEngine>('all')
   const [creating, setCreating] = useState(false)
   const [newOpen, setNewOpen] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
@@ -70,10 +71,17 @@ function StylesPage() {
     })
   }
 
+  const hasBothEngines = useMemo(() => {
+    const engines = new Set(styles.map((s) => s.engine))
+    return engines.has('nai') && engines.has('comfyui')
+  }, [styles])
+
   const q = query.trim().toLowerCase()
-  const filtered = q
-    ? styles.filter((s) => s.name.toLowerCase().includes(q))
-    : styles
+  const filtered = styles.filter((s) => {
+    if (engineFilter !== 'all' && s.engine !== engineFilter) return false
+    if (q && !s.name.toLowerCase().includes(q)) return false
+    return true
+  })
 
   async function handleCreate(engine: StyleEngine) {
     if (creating) return
@@ -110,57 +118,82 @@ function StylesPage() {
 
   const listPane = (
     <div className="flex h-full min-h-0 flex-col" data-style-list>
-      <div className="flex shrink-0 items-center gap-2 border-b p-2">
-        <div className="relative min-w-0 flex-1">
-          <HugeiconsIcon
-            icon={Search01Icon}
-            className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t('styles.search')}
-            aria-label={t('styles.search')}
-            className="h-8 pl-8 text-sm"
-            data-style-search
-          />
-        </div>
-        <Popover open={newOpen} onOpenChange={setNewOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-8 shrink-0"
-              disabled={creating}
-              data-new-style
+      <div className="shrink-0 space-y-2 border-b p-2">
+        <div className="flex items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <HugeiconsIcon
+              icon={Search01Icon}
+              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+            />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t('styles.search')}
+              aria-label={t('styles.search')}
+              className="h-8 pl-8 text-sm"
+              data-style-search
+            />
+          </div>
+          <Popover open={newOpen} onOpenChange={setNewOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 shrink-0"
+                disabled={creating}
+                data-new-style
+              >
+                <HugeiconsIcon icon={Add01Icon} className="size-4" />
+                {t('styles.newShort')}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              className="w-60 space-y-1 p-1.5"
+              data-block-shortcuts
+              data-new-style-popover
             >
-              <HugeiconsIcon icon={Add01Icon} className="size-4" />
-              {t('styles.newShort')}
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent
-            align="end"
-            className="w-60 space-y-1 p-1.5"
-            data-block-shortcuts
-            data-new-style-popover
-          >
-            <p className="px-2 pt-1 pb-1.5 text-xs text-muted-foreground">
-              {t('styles.newFor')}
-            </p>
-            {(['nai', 'comfyui'] as const).map((e) => (
+              <p className="px-2 pt-1 pb-1.5 text-xs text-muted-foreground">
+                {t('styles.newFor')}
+              </p>
+              {(['nai', 'comfyui'] as const).map((e) => (
+                <button
+                  key={e}
+                  type="button"
+                  onClick={() => void handleCreate(e)}
+                  data-new-style-engine={e}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                >
+                  <EngineBadge engine={e} />
+                  {e === 'nai' ? t('styles.newNai') : t('styles.newComfy')}
+                </button>
+              ))}
+            </PopoverContent>
+          </Popover>
+        </div>
+        {hasBothEngines && (
+          <div className="flex items-center gap-1">
+            {(['all', 'nai', 'comfyui'] as const).map((e) => (
               <button
                 key={e}
                 type="button"
-                onClick={() => void handleCreate(e)}
-                data-new-style-engine={e}
-                className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                onClick={() => setEngineFilter(e)}
+                className={cn(
+                  'h-6 rounded-md px-2 text-xs font-medium transition-colors',
+                  engineFilter === e
+                    ? 'bg-primary/15 text-primary'
+                    : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                )}
               >
-                <EngineBadge engine={e} />
-                {e === 'nai' ? t('styles.newNai') : t('styles.newComfy')}
+                {e === 'all'
+                  ? t('ux.styleEngineAll')
+                  : e === 'nai'
+                    ? 'NovelAI'
+                    : 'ComfyUI'}
               </button>
             ))}
-          </PopoverContent>
-        </Popover>
+          </div>
+        )}
       </div>
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {filtered.length === 0 ? (

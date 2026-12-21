@@ -21,9 +21,7 @@ import {
   Tick02Icon,
 } from '@hugeicons/core-free-icons'
 import { PlaceholderEditor } from './placeholder-editor'
-import { ScenePartsSection, slotHasParts } from './scene-parts-section'
-import { ScenePositionsSection } from './scene-positions-section'
-import { SceneCharactersSection } from './scene-characters-section'
+import { SceneRecipePanel } from './scene-recipe-panel'
 import { SceneDetail } from './scene-detail'
 import { TournamentDialog } from './tournament-dialog'
 import { ConvertToTemplateDialog } from './convert-to-template-dialog'
@@ -52,8 +50,6 @@ import type { SceneFilter, SceneFilterCounts } from './scene-filters'
 import type { RailPack } from './scene-rail'
 import type { SceneImageSortBy } from './scene-detail'
 import type { StyleChoice } from '@/lib/styles'
-import { SceneLorasSection } from '@/components/loras/scene-loras-section'
-import { SceneStyleRow } from '@/components/styles/scene-style-row'
 import { NO_STYLE } from '@/lib/styles'
 import { effectivePresence } from '@/lib/scene-characters'
 import { Button } from '@/components/ui/button'
@@ -158,34 +154,12 @@ export interface SceneViewProps {
   projectStyle?: StyleChoice
   /** Generation engine (LoRAs only apply with ComfyUI) */
   engine?: 'nai' | 'comfyui'
+  /** Saved project prompts (used to invalidate the scene preview query on edit) */
+  projectPrompts?: { generalPrompt: string; negativePrompt: string }
 }
 
 function thumbUrl(path: string) {
   return `/api/thumbnails/${path.replace('data/thumbnails/', '')}`
-}
-
-/** Collapse state persisted in localStorage (default open, SSR-safe). */
-function usePersistedOpen(storageKey: string) {
-  const [open, setOpenState] = useState(true)
-  useEffect(() => {
-    try {
-      setOpenState(localStorage.getItem(storageKey) !== '0')
-    } catch {
-      setOpenState(true)
-    }
-  }, [storageKey])
-  const setOpen = useCallback(
-    (value: boolean) => {
-      setOpenState(value)
-      try {
-        localStorage.setItem(storageKey, value ? '1' : '0')
-      } catch {
-        // ignore
-      }
-    },
-    [storageKey],
-  )
-  return [open, setOpen] as const
 }
 
 // ── Placeholders collapse state (per project, SSR-safe) ──
@@ -239,6 +213,7 @@ export function SceneView({
   projectLoras = [],
   projectStyle = NO_STYLE,
   engine = 'nai',
+  projectPrompts,
 }: SceneViewProps) {
   const { t } = useTranslation()
   const onboarding = useOnboardingMaybe()
@@ -270,16 +245,6 @@ export function SceneView({
         (k) => presenceById.get(k.characterId) !== 'off',
       ),
     [characterPlaceholderKeys, presenceById],
-  )
-  const partsSlots = useMemo(
-    () =>
-      characters.filter(
-        (c) => slotHasParts(c) && presenceById.get(c.id) === 'on',
-      ),
-    [characters, presenceById],
-  )
-  const [partsOpen, setPartsOpen] = usePersistedOpen(
-    `87studio-scene-parts-open:${projectId}`,
   )
   const showPlaceholders = placeholdersOpen || forcedOpen
 
@@ -320,6 +285,8 @@ export function SceneView({
   const placeholderCount =
     generalPlaceholderKeys.length +
     new Set(presentPlaceholderKeys.flatMap((c) => c.keys)).size
+  const sceneDataCount = Object.keys(parsedPlaceholders).length
+  const badgeCount = placeholderCount || sceneDataCount
 
   // ── Inline rename ──
   const [editingName, setEditingName] = useState(false)
@@ -498,66 +465,20 @@ export function SceneView({
         className="max-md:flex max-md:min-h-0 max-md:flex-1 max-md:flex-col max-md:overflow-y-auto md:contents"
         data-scene-scroll
       >
-        {/* ── Style (project default → "this scene only") ── */}
-        <SceneStyleRow
-          key={`style-${sceneId}`}
-          sceneId={sceneId}
-          storedStyle={scene.style}
+        {/* ── Unified Scene Context Bar (Style · Axes · LoRAs · Preview) + Unified Character Cards ── */}
+        <SceneRecipePanel
+          key={`recipe-${sceneId}`}
+          projectId={projectId}
+          scene={scene}
+          characters={characters}
+          characterOverrides={characterOverrides}
+          positions={positions}
+          projectLoras={projectLoras}
           projectStyle={projectStyle}
           engine={engine}
+          projectPrompts={projectPrompts}
           onSaved={onPlaceholdersChange}
         />
-
-        {/* ── Characters in this scene (presence / replace) ── */}
-        {characters.length > 0 && (
-          <SceneCharactersSection
-            key={`cast-${sceneId}`}
-            projectId={projectId}
-            sceneId={sceneId}
-            characters={characters}
-            overrides={characterOverrides}
-            onChange={onPlaceholdersChange}
-          />
-        )}
-
-        {/* ── Parts (view/framing, per-character axes and outfit) ── */}
-        {partsSlots.length > 0 && (
-          <section
-            className={cn(
-              'flex shrink-0 flex-col border-b',
-              partsOpen && 'md:max-h-[min(40%,26rem)]',
-            )}
-            data-testid="scene-parts-section"
-          >
-            <button
-              onClick={() => setPartsOpen(!partsOpen)}
-              aria-expanded={partsOpen}
-              className="flex h-9 shrink-0 items-center gap-1.5 px-3 text-xs font-medium uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
-            >
-              <HugeiconsIcon
-                icon={ArrowDown01Icon}
-                className={cn(
-                  'size-4 transition-transform',
-                  !partsOpen && '-rotate-90',
-                )}
-              />
-              {t('sceneParts.title')}
-            </button>
-            {partsOpen && (
-              <div className="min-h-0 overflow-y-auto px-3 pb-4 sm:px-4">
-                <ScenePartsSection
-                  key={sceneId}
-                  projectId={projectId}
-                  sceneId={sceneId}
-                  sceneAxisValues={scene.axisValues}
-                  slots={partsSlots}
-                  overrides={characterOverrides}
-                  onSaved={onPlaceholdersChange}
-                />
-              </div>
-            )}
-          </section>
-        )}
 
         {/* ── Placeholders (collapsible, max 45% of the panel when open) ── */}
         <section
@@ -583,9 +504,9 @@ export function SceneView({
               />
             )}
             {t('sceneView.placeholders')}
-            {placeholderCount > 0 && (
+            {badgeCount > 0 && (
               <span className="tabular-nums text-muted-foreground/60">
-                {placeholderCount}
+                {badgeCount}
               </span>
             )}
           </button>
@@ -607,33 +528,6 @@ export function SceneView({
             </ScrollFade>
           )}
         </section>
-
-        {positions && presentCharacters.length > 0 && (
-          <ScenePositionsSection
-            key={`positions-${sceneId}`}
-            projectId={projectId}
-            sceneId={sceneId}
-            characters={presentCharacters}
-            overrides={characterOverrides}
-            aspect={positions.aspect}
-            onChange={onPlaceholdersChange}
-          />
-        )}
-
-        {(engine === 'comfyui' ||
-          projectLoras.length > 0 ||
-          (!!scene.loras && scene.loras !== '[]')) && (
-          <SceneLorasSection
-            key={`loras-${sceneId}`}
-            projectId={projectId}
-            sceneId={sceneId}
-            projectLoras={projectLoras}
-            storedLoras={scene.loras}
-            storedOff={scene.loraOff}
-            engine={engine}
-            onSaved={onPlaceholdersChange}
-          />
-        )}
 
         {/* ── Images (scroll container — must stay unpositioned so the bulk
           bar anchors to this panel's root) ── */}

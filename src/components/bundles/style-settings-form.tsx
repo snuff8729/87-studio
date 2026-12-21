@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from '@hugeicons/react'
-import { Cancel01Icon } from '@hugeicons/core-free-icons'
+import { Add01Icon, Cancel01Icon } from '@hugeicons/core-free-icons'
 import type { StyleEngine, StyleParams } from '@/lib/style-bundles'
 import { useComfySamplers } from '@/components/comfy/use-comfy'
 import { Button } from '@/components/ui/button'
@@ -27,10 +27,10 @@ import {
 import { useTranslation } from '@/lib/i18n'
 
 /**
- * Generation settings stored in a style. Same controls and ranges as the
- * Params tab; an unset item (shown as "—") means the project value is used.
- * Sampler / scheduler: the names of the style's engine only (NovelAI list, or
- * the ComfyUI KSampler lists — a stored value missing from them is kept).
+ * Progressive-disclosure generation settings stored in a style:
+ * Only overridden items render full controls; unset items stay quiet as
+ * compact "+ Add" pills so simple prompt-only styles aren't buried under
+ * empty sliders.
  */
 export function StyleSettingsForm({
   value,
@@ -51,7 +51,6 @@ export function StyleSettingsForm({
   const unset = '—'
   const comfy = engine === 'comfyui'
   const comfyLists = useComfySamplers(comfy).data ?? null
-  /** ComfyUI list + the stored value when the list doesn't have it */
   const comfyOptions = (list: Array<string> | undefined, current?: string) => {
     const items = [...(list ?? [])]
     if (current && !items.includes(current)) items.unshift(current)
@@ -94,188 +93,279 @@ export function StyleSettingsForm({
 
   const w = value.width
   const h = value.height
-  const hasRes = w != null && h != null
-  const activePreset = hasRes
-    ? RESOLUTION_PRESETS.find((p) => p.w === w && p.h === h)
-    : undefined
+  const hasRes = w != null || h != null
+  const hasSteps = value.steps != null
+  const hasScale = value.scale != null
+  const hasRescale = value.cfgRescale != null
+  const hasSampler = comfy
+    ? value.comfySampler != null || value.comfyScheduler != null
+    : value.sampler != null || value.scheduler != null
 
-  /** Small ✕ that clears an item (back to "use the project value") */
-  const clearBtn = (keys: Array<keyof StyleParams>, isSet: boolean) =>
-    isSet ? (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={t('bundles.styleClear')}
-            data-style-clear={keys[0]}
-            onClick={() => clear(...keys)}
-          >
-            <HugeiconsIcon icon={Cancel01Icon} className="size-3" />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{t('bundles.styleClear')}</TooltipContent>
-      </Tooltip>
-    ) : null
+  const activePreset =
+    w != null && h != null
+      ? RESOLUTION_PRESETS.find((p) => p.w === w && p.h === h)
+      : undefined
+
+  const clearBtn = (keys: Array<keyof StyleParams>) => (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={t('bundles.styleClear')}
+          data-style-clear={keys[0]}
+          onClick={() => clear(...keys)}
+        >
+          <HugeiconsIcon icon={Cancel01Icon} className="size-3" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{t('bundles.styleClear')}</TooltipContent>
+    </Tooltip>
+  )
+
+  const addPills: Array<{
+    id: string
+    label: string
+    show: boolean
+    onAdd: () => void
+  }> = [
+    {
+      id: 'resolution',
+      label: t('params.resolution'),
+      show: !hasRes,
+      onAdd: () => patch({ width: 832, height: 1216 }),
+    },
+    {
+      id: 'steps',
+      label: t('params.steps'),
+      show: !hasSteps,
+      onAdd: () => patch({ steps: 28 }),
+    },
+    {
+      id: 'scale',
+      label: t('params.scale'),
+      show: !hasScale,
+      onAdd: () => patch({ scale: 5 }),
+    },
+    {
+      id: 'cfgRescale',
+      label: t('params.cfgRescale'),
+      show: !hasRescale,
+      onAdd: () => patch({ cfgRescale: 0 }),
+    },
+    {
+      id: 'sampler',
+      label: `${t('params.sampler')} / ${t('params.scheduler')}`,
+      show: !hasSampler,
+      onAdd: () =>
+        comfy
+          ? patch({
+              comfySampler: comfyLists?.samplers[0] ?? 'euler_ancestral',
+              comfyScheduler: comfyLists?.schedulers[0] ?? 'normal',
+            })
+          : patch({
+              sampler: 'k_euler_ancestral',
+              scheduler: 'native',
+            }),
+    },
+  ].filter((p) => p.show)
+
+  const anyActive = hasRes || hasSteps || hasScale || hasRescale || hasSampler
 
   return (
-    <div className="space-y-4" data-style-settings>
-      {/* Resolution */}
-      <section className="space-y-2">
-        <ParamLabel
-          name="resolution"
-          label={t('params.resolution')}
-          value={hasRes ? `${w} × ${h}` : unset}
-          trailing={clearBtn(['width', 'height'], hasRes)}
-        />
-        <div className="grid grid-cols-[1fr_1fr_1.2fr] gap-2">
-          <Input
-            type="number"
-            min={64}
-            max={1856}
-            step={64}
-            value={w != null ? String(w) : ''}
-            placeholder={t('params.width')}
-            aria-label={t('params.width')}
-            data-style-width
-            onChange={(e) =>
-              e.target.value === ''
-                ? clear('width')
-                : patch({ width: Number(e.target.value) })
-            }
-            className="h-8 text-sm tabular-nums"
-          />
-          <Input
-            type="number"
-            min={64}
-            max={2624}
-            step={64}
-            value={h != null ? String(h) : ''}
-            placeholder={t('params.height')}
-            aria-label={t('params.height')}
-            data-style-height
-            onChange={(e) =>
-              e.target.value === ''
-                ? clear('height')
-                : patch({ height: Number(e.target.value) })
-            }
-            className="h-8 text-sm tabular-nums"
-          />
-          <Select
-            value={activePreset?.key ?? ''}
-            onValueChange={(key) => {
-              const p = RESOLUTION_PRESETS.find((x) => x.key === key)
-              if (p) patch({ width: p.w, height: p.h })
-            }}
-          >
-            <SelectTrigger className="h-8 text-sm" aria-label="Preset">
-              <SelectValue placeholder={t('bundles.styleCustomSize')} />
-            </SelectTrigger>
-            <SelectContent>
-              {RESOLUTION_PRESETS.map((p) => (
-                <SelectItem key={p.key} value={p.key}>
-                  {t(`params.${p.key}` as any)} · {p.w}×{p.h}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </section>
-
-      <section className="space-y-3">
-        <div className="space-y-2">
-          <ParamLabel
-            name="steps"
-            label={t('params.steps')}
-            value={value.steps ?? unset}
-            trailing={clearBtn(['steps'], value.steps != null)}
-          />
-          <Slider
-            min={1}
-            max={50}
-            step={1}
-            value={[value.steps ?? 28]}
-            onValueChange={([v]) => patch({ steps: v })}
-            className={value.steps == null ? 'opacity-50' : undefined}
-          />
-        </div>
-        <div className="space-y-2">
-          <ParamLabel
-            name="scale"
-            label={t('params.scale')}
-            value={value.scale ?? unset}
-            trailing={clearBtn(['scale'], value.scale != null)}
-          />
-          <Slider
-            min={0}
-            max={20}
-            step={0.1}
-            value={[value.scale ?? 5]}
-            onValueChange={([v]) => patch({ scale: Math.round(v * 10) / 10 })}
-            className={value.scale == null ? 'opacity-50' : undefined}
-          />
-        </div>
-        <div className="space-y-2">
-          <ParamLabel
-            name="cfgRescale"
-            label={t('params.cfgRescale')}
-            value={value.cfgRescale ?? unset}
-            trailing={clearBtn(['cfgRescale'], value.cfgRescale != null)}
-          />
-          <Slider
-            min={0}
-            max={1}
-            step={0.01}
-            value={[value.cfgRescale ?? 0]}
-            onValueChange={([v]) =>
-              patch({ cfgRescale: Math.round(v * 100) / 100 })
-            }
-            className={value.cfgRescale == null ? 'opacity-50' : undefined}
-          />
-        </div>
-      </section>
-
-      {/* Sampler / scheduler: the names of the style's engine only */}
-      <section className="space-y-2">
-        <div className="grid grid-cols-2 gap-3">
-          {samplerFields.map((f) => {
-            const current = value[f.key]
-            return (
-              <div key={f.key} className="min-w-0 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <Label className="text-sm">{f.label}</Label>
-                  {clearBtn([f.key], current != null)}
-                </div>
+    <div className="space-y-3" data-style-settings>
+      {anyActive && (
+        <div className="space-y-3 rounded-lg border border-border/70 bg-card/40 p-3">
+          {hasRes && (
+            <section className="space-y-2">
+              <ParamLabel
+                name="resolution"
+                label={t('params.resolution')}
+                value={w != null && h != null ? `${w} × ${h}` : unset}
+                trailing={clearBtn(['width', 'height'])}
+              />
+              <div className="grid grid-cols-[1fr_1fr_1.2fr] gap-2">
+                <Input
+                  type="number"
+                  min={64}
+                  max={1856}
+                  step={64}
+                  value={w != null ? String(w) : ''}
+                  placeholder={t('params.width')}
+                  aria-label={t('params.width')}
+                  data-style-width
+                  onChange={(e) =>
+                    e.target.value === ''
+                      ? clear('width')
+                      : patch({ width: Number(e.target.value) })
+                  }
+                  className="h-8 text-sm tabular-nums"
+                />
+                <Input
+                  type="number"
+                  min={64}
+                  max={2624}
+                  step={64}
+                  value={h != null ? String(h) : ''}
+                  placeholder={t('params.height')}
+                  aria-label={t('params.height')}
+                  data-style-height
+                  onChange={(e) =>
+                    e.target.value === ''
+                      ? clear('height')
+                      : patch({ height: Number(e.target.value) })
+                  }
+                  className="h-8 text-sm tabular-nums"
+                />
                 <Select
-                  value={current ?? ''}
-                  disabled={f.options.length === 0}
-                  onValueChange={(v) => patch({ [f.key]: v })}
+                  value={activePreset?.key ?? ''}
+                  onValueChange={(key) => {
+                    const p = RESOLUTION_PRESETS.find((x) => x.key === key)
+                    if (p) patch({ width: p.w, height: p.h })
+                  }}
                 >
-                  <SelectTrigger className="h-8 w-full text-sm" {...f.attr}>
-                    <SelectValue placeholder={unset} />
+                  <SelectTrigger className="h-8 text-sm" aria-label="Preset">
+                    <SelectValue placeholder={t('bundles.styleCustomSize')} />
                   </SelectTrigger>
                   <SelectContent>
-                    {f.options.map((o) => (
-                      <SelectItem key={o.value} value={o.value}>
-                        {o.label}
+                    {RESOLUTION_PRESETS.map((p) => (
+                      <SelectItem key={p.key} value={p.key}>
+                        {t(`params.${p.key}` as any)} · {p.w}×{p.h}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
-            )
-          })}
+            </section>
+          )}
+
+          {hasSteps && (
+            <div className="space-y-2">
+              <ParamLabel
+                name="steps"
+                label={t('params.steps')}
+                value={value.steps}
+                trailing={clearBtn(['steps'])}
+              />
+              <Slider
+                min={1}
+                max={50}
+                step={1}
+                value={[value.steps ?? 28]}
+                onValueChange={([v]) => patch({ steps: v })}
+              />
+            </div>
+          )}
+
+          {hasScale && (
+            <div className="space-y-2">
+              <ParamLabel
+                name="scale"
+                label={t('params.scale')}
+                value={value.scale}
+                trailing={clearBtn(['scale'])}
+              />
+              <Slider
+                min={0}
+                max={20}
+                step={0.1}
+                value={[value.scale ?? 5]}
+                onValueChange={([v]) =>
+                  patch({ scale: Math.round(v * 10) / 10 })
+                }
+              />
+            </div>
+          )}
+
+          {hasRescale && (
+            <div className="space-y-2">
+              <ParamLabel
+                name="cfgRescale"
+                label={t('params.cfgRescale')}
+                value={value.cfgRescale}
+                trailing={clearBtn(['cfgRescale'])}
+              />
+              <Slider
+                min={0}
+                max={1}
+                step={0.01}
+                value={[value.cfgRescale ?? 0]}
+                onValueChange={([v]) =>
+                  patch({ cfgRescale: Math.round(v * 100) / 100 })
+                }
+              />
+            </div>
+          )}
+
+          {hasSampler && (
+            <section className="space-y-2">
+              <div className="grid grid-cols-2 gap-3">
+                {samplerFields.map((f) => {
+                  const current = value[f.key]
+                  return (
+                    <div key={f.key} className="min-w-0 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <Label className="text-sm">{f.label}</Label>
+                        {current != null && clearBtn([f.key])}
+                      </div>
+                      <Select
+                        value={current ?? ''}
+                        disabled={f.options.length === 0}
+                        onValueChange={(v) => patch({ [f.key]: v })}
+                      >
+                        <SelectTrigger className="h-8 w-full text-sm" {...f.attr}>
+                          <SelectValue placeholder={unset} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {f.options.map((o) => (
+                            <SelectItem key={o.value} value={o.value}>
+                              {o.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )
+                })}
+              </div>
+              {comfy && !comfyLists && (
+                <p
+                  className="text-xs text-muted-foreground"
+                  data-style-comfy-no-samplers
+                >
+                  {t('params.comfyNoSamplers')}
+                </p>
+              )}
+            </section>
+          )}
         </div>
-        {comfy && !comfyLists && (
-          <p
-            className="text-xs text-muted-foreground"
-            data-style-comfy-no-samplers
-          >
-            {t('params.comfyNoSamplers')}
-          </p>
-        )}
-      </section>
+      )}
+
+      {!anyActive && (
+        <p className="text-xs text-muted-foreground">
+          {t('ux.styleSettingsNone')}
+        </p>
+      )}
+
+      {addPills.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {addPills.map((pill) => (
+            <Button
+              key={pill.id}
+              type="button"
+              variant="outline"
+              size="xs"
+              data-style-add-param={pill.id}
+              onClick={pill.onAdd}
+              className="h-7 gap-1 border-dashed text-xs text-muted-foreground hover:text-foreground"
+            >
+              <HugeiconsIcon icon={Add01Icon} className="size-3" />
+              {pill.label}
+            </Button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

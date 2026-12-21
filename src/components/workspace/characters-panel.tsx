@@ -8,7 +8,10 @@ import {
   PartsPromptHint,
   slotHasParts,
 } from './character-parts-panel'
-import type { CharacterPatch } from '@/components/characters/characters-editor'
+import type {
+  CharacterPatch,
+  LibraryCharacterOption,
+} from '@/components/characters/characters-editor'
 import type { PositionSpec } from '@/lib/character-positions'
 import type { Appearance } from '@/lib/scene-characters'
 import type { SavedEcho } from '@/lib/agent/sync-draft'
@@ -374,6 +377,27 @@ export function CharactersPanel({
     }
   }
 
+  async function handleAddFromLibrary(libChar: LibraryCharacterOption) {
+    try {
+      await flush()
+      const taken = characters.map((c) => c.name)
+      const name = taken.includes(libChar.name)
+        ? duplicateName(libChar.name, taken)
+        : libChar.name
+      const result = await createCharacter({
+        data: { projectId, name },
+      })
+      await updateCharacter({
+        data: { id: result.id, libraryCharacterId: libChar.id },
+      })
+      void router.invalidate()
+      return result.id
+    } catch {
+      toast.error(t('workspace.addCharacterFailed'))
+      return undefined
+    }
+  }
+
   async function handleDuplicate(id: number) {
     const source = characters.find((c) => c.id === id)
     if (!source) return undefined
@@ -439,15 +463,25 @@ export function CharactersPanel({
     () =>
       characters.map((c) => {
         const d = drafts[c.id]
+        const libChar =
+          c.libraryCharacterId != null
+            ? library?.characters.find((x) => x.id === c.libraryCharacterId)
+            : undefined
+        const loraCount = libChar
+          ? (libChar.loras?.length ?? 0)
+          : parseLoras(c.loras).length
         return {
           id: c.id,
           name: d?.name ?? c.name,
           prompt: d?.prompt ?? c.charPrompt,
           negative: d?.negative ?? c.charNegative,
           position: d?.position ?? parsePositionSpec(c.position) ?? AI_POSITION,
+          appearance: parseAppearance(c.appearance),
+          loraCount,
+          hasParts: slotHasParts(c),
         }
       }),
-    [characters, drafts],
+    [characters, drafts, library],
   )
 
   return (
@@ -466,6 +500,8 @@ export function CharactersPanel({
       <CharactersEditor
         characters={items}
         onAdd={handleAdd}
+        onAddFromLibrary={handleAddFromLibrary}
+        libraryCharacters={library?.characters ?? []}
         onUpdate={handleUpdate}
         onNameBlur={handleNameBlur}
         onDuplicate={handleDuplicate}
