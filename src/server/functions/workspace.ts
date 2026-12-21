@@ -67,24 +67,36 @@ export const getWorkspaceData = createServerFn({ method: 'GET' })
     const explicitThumbIds = allScenes
       .filter((s) => s.thumbnailImageId != null)
       .map((s) => s.thumbnailImageId!)
-    const explicitThumbMap: Record<number, string> = {}
+    type ThumbMeta = {
+      id: number
+      filePath: string
+      thumbnailPath: string | null
+      hasAlpha: number
+      cutoutPath: string | null
+      cutoutThumbnailPath: string | null
+    }
+    const explicitThumbMap: Record<number, ThumbMeta> = {}
     if (explicitThumbIds.length > 0) {
       const rows = db
         .select({
           id: generatedImages.id,
+          filePath: generatedImages.filePath,
           thumbnailPath: generatedImages.thumbnailPath,
+          hasAlpha: generatedImages.hasAlpha,
+          cutoutPath: generatedImages.cutoutPath,
+          cutoutThumbnailPath: generatedImages.cutoutThumbnailPath,
         })
         .from(generatedImages)
         .where(inArray(generatedImages.id, explicitThumbIds))
         .all()
       for (const row of rows) {
-        if (row.thumbnailPath) explicitThumbMap[row.id] = row.thumbnailPath
+        if (row.thumbnailPath || row.filePath) explicitThumbMap[row.id] = row
       }
     }
 
     // Batch: latest thumbnail per scene (2-step: get latest image ID per scene, then lookup paths)
     const sceneIds = allScenes.map((s) => s.id)
-    const latestThumbMap: Record<number, string> = {}
+    const latestThumbMap: Record<number, ThumbMeta> = {}
     if (sceneIds.length > 0) {
       // Step 1: Get the latest image ID per scene
       const latestPerScene = db
@@ -106,14 +118,25 @@ export const getWorkspaceData = createServerFn({ method: 'GET' })
           .select({
             id: generatedImages.id,
             projectSceneId: generatedImages.projectSceneId,
+            filePath: generatedImages.filePath,
             thumbnailPath: generatedImages.thumbnailPath,
+            hasAlpha: generatedImages.hasAlpha,
+            cutoutPath: generatedImages.cutoutPath,
+            cutoutThumbnailPath: generatedImages.cutoutThumbnailPath,
           })
           .from(generatedImages)
           .where(inArray(generatedImages.id, latestImageIds))
           .all()
         for (const row of thumbRows) {
-          if (row.projectSceneId != null && row.thumbnailPath) {
-            latestThumbMap[row.projectSceneId] = row.thumbnailPath
+          if (row.projectSceneId != null && (row.thumbnailPath || row.filePath)) {
+            latestThumbMap[row.projectSceneId] = {
+              id: row.id,
+              filePath: row.filePath,
+              thumbnailPath: row.thumbnailPath,
+              hasAlpha: row.hasAlpha,
+              cutoutPath: row.cutoutPath,
+              cutoutThumbnailPath: row.cutoutThumbnailPath,
+            }
           }
         }
       }
@@ -127,17 +150,18 @@ export const getWorkspaceData = createServerFn({ method: 'GET' })
 
     const scenePacks = packs.map((pack) => {
       const scenes = (scenesByPack[pack.id] ?? []).map((scene) => {
-        let thumbnailPath: string | null = null
+        let thumb: ThumbMeta | null = null
         if (scene.thumbnailImageId) {
-          thumbnailPath = explicitThumbMap[scene.thumbnailImageId] ?? null
+          thumb = explicitThumbMap[scene.thumbnailImageId] ?? null
         }
-        if (!thumbnailPath) {
-          thumbnailPath = latestThumbMap[scene.id] ?? null
+        if (!thumb) {
+          thumb = latestThumbMap[scene.id] ?? null
         }
         return {
           ...scene,
           recentImageCount: countMap[scene.id] ?? 0,
-          thumbnailPath,
+          thumbnailPath: thumb?.thumbnailPath ?? null,
+          thumbnailImage: thumb,
         }
       })
       return { ...pack, scenes }
@@ -167,7 +191,11 @@ export const getWorkspaceData = createServerFn({ method: 'GET' })
     const recentImages = db
       .select({
         id: generatedImages.id,
+        filePath: generatedImages.filePath,
         thumbnailPath: generatedImages.thumbnailPath,
+        hasAlpha: generatedImages.hasAlpha,
+        cutoutPath: generatedImages.cutoutPath,
+        cutoutThumbnailPath: generatedImages.cutoutThumbnailPath,
         seed: generatedImages.seed,
         projectSceneId: generatedImages.projectSceneId,
         isFavorite: generatedImages.isFavorite,
@@ -290,6 +318,9 @@ export const getSceneDetail = createServerFn({ method: 'GET' })
       id: generatedImages.id,
       thumbnailPath: generatedImages.thumbnailPath,
       filePath: generatedImages.filePath,
+      hasAlpha: generatedImages.hasAlpha,
+      cutoutPath: generatedImages.cutoutPath,
+      cutoutThumbnailPath: generatedImages.cutoutThumbnailPath,
       seed: generatedImages.seed,
       isFavorite: generatedImages.isFavorite,
       rating: generatedImages.rating,
@@ -346,6 +377,9 @@ export const getSceneImages = createServerFn({ method: 'GET' })
         id: generatedImages.id,
         thumbnailPath: generatedImages.thumbnailPath,
         filePath: generatedImages.filePath,
+        hasAlpha: generatedImages.hasAlpha,
+        cutoutPath: generatedImages.cutoutPath,
+        cutoutThumbnailPath: generatedImages.cutoutThumbnailPath,
         seed: generatedImages.seed,
         isFavorite: generatedImages.isFavorite,
         rating: generatedImages.rating,
@@ -391,7 +425,11 @@ export const getRecentImages = createServerFn({ method: 'GET' })
     return db
       .select({
         id: generatedImages.id,
+        filePath: generatedImages.filePath,
         thumbnailPath: generatedImages.thumbnailPath,
+        hasAlpha: generatedImages.hasAlpha,
+        cutoutPath: generatedImages.cutoutPath,
+        cutoutThumbnailPath: generatedImages.cutoutThumbnailPath,
         seed: generatedImages.seed,
         projectSceneId: generatedImages.projectSceneId,
         isFavorite: generatedImages.isFavorite,

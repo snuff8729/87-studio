@@ -118,6 +118,10 @@ export function installedVersion(key: DatasetKey): string | null {
     const m = KO_FILE_RE.exec(basename(f))
     return m ? m[1] : '1'
   }
+  if (key === 'bgRemove') {
+    if (!existsSync(dataFile('isnetis.onnx'))) return null
+    return readRegistry().bgRemove?.version ?? '1'
+  }
   // semantic: the caller (semantic.ts) knows whether the files exist
   return readRegistry().semantic?.version ?? '1'
 }

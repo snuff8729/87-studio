@@ -25,6 +25,9 @@ export const getTournamentState = createServerFn({ method: 'GET' })
         id: generatedImages.id,
         thumbnailPath: generatedImages.thumbnailPath,
         filePath: generatedImages.filePath,
+        hasAlpha: generatedImages.hasAlpha,
+        cutoutPath: generatedImages.cutoutPath,
+        cutoutThumbnailPath: generatedImages.cutoutThumbnailPath,
         tournamentWins: generatedImages.tournamentWins,
         tournamentLosses: generatedImages.tournamentLosses,
       })
@@ -111,6 +114,9 @@ export const getNextPair = createServerFn({ method: 'GET' })
         id: generatedImages.id,
         thumbnailPath: generatedImages.thumbnailPath,
         filePath: generatedImages.filePath,
+        hasAlpha: generatedImages.hasAlpha,
+        cutoutPath: generatedImages.cutoutPath,
+        cutoutThumbnailPath: generatedImages.cutoutThumbnailPath,
         tournamentWins: generatedImages.tournamentWins,
         tournamentLosses: generatedImages.tournamentLosses,
       })
@@ -123,6 +129,9 @@ export const getNextPair = createServerFn({ method: 'GET' })
         id: generatedImages.id,
         thumbnailPath: generatedImages.thumbnailPath,
         filePath: generatedImages.filePath,
+        hasAlpha: generatedImages.hasAlpha,
+        cutoutPath: generatedImages.cutoutPath,
+        cutoutThumbnailPath: generatedImages.cutoutThumbnailPath,
         tournamentWins: generatedImages.tournamentWins,
         tournamentLosses: generatedImages.tournamentLosses,
       })

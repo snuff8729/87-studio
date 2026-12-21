@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from '@/lib/i18n'
 import { Button } from '@/components/ui/button'
+import {
+  useScopedPostprocessConfig,
+  useShowOriginal,
+} from '@/components/postprocess/use-postprocess'
+import { resolveDisplayImage } from '@/lib/postprocess'
+import { cn } from '@/lib/utils'
 
 interface CompareImage {
   id: number
   filePath: string
   thumbnailPath: string | null
+  hasAlpha?: number | null
+  cutoutPath?: string | null
+  cutoutThumbnailPath?: string | null
   seed: number | null
   isFavorite: number | null
   rating: number | null
@@ -33,6 +42,8 @@ export function CompareDialog({
   images,
 }: CompareDialogProps) {
   const { t } = useTranslation()
+  const ppConfig = useScopedPostprocessConfig()
+  const [showOriginal] = useShowOriginal()
   const [page, setPage] = useState(0)
 
   const totalPages = Math.ceil(images.length / PAGE_SIZE)
@@ -121,60 +132,93 @@ export function CompareDialog({
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Desktop: horizontal layout */}
         <div className="hidden md:flex flex-1 items-stretch gap-2 p-3 min-h-0 overflow-hidden">
-          {pageImages.map((img) => (
-            <div
-              key={img.id}
-              className="flex-1 flex flex-col items-center min-h-0 min-w-0"
-            >
-              <div className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
-                <img
-                  src={`/api/images/${img.filePath.replace('data/images/', '')}`}
-                  alt=""
-                  className="max-w-full max-h-full object-contain rounded-lg"
-                />
+          {pageImages.map((img) => {
+            const display = resolveDisplayImage(img, ppConfig, {
+              size: 'full',
+              showOriginal,
+            })
+            return (
+              <div
+                key={img.id}
+                className="flex-1 flex flex-col items-center min-h-0 min-w-0"
+              >
+                <div
+                  className={cn(
+                    'flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden rounded-lg',
+                    display.isTransparent && 'bg-checkerboard',
+                  )}
+                >
+                  <img
+                    src={display.src}
+                    alt=""
+                    className="max-w-full max-h-full object-contain rounded-lg"
+                  />
+                </div>
+                <ImageMeta img={img} />
               </div>
-              <ImageMeta img={img} />
-            </div>
-          ))}
+            )
+          })}
         </div>
 
         {/* Mobile: 2 images → vertical split, 3+ → horizontal scroll with snap */}
         <div className="flex md:hidden flex-1 min-h-0 overflow-hidden">
           {pageImages.length <= 2 ? (
             <div className="flex flex-col flex-1 items-stretch gap-2 p-3 min-h-0 overflow-hidden">
-              {pageImages.map((img) => (
-                <div
-                  key={img.id}
-                  className="flex-1 flex flex-col items-center min-h-0 min-w-0"
-                >
-                  <div className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
-                    <img
-                      src={`/api/images/${img.filePath.replace('data/images/', '')}`}
-                      alt=""
-                      className="max-w-full max-h-full object-contain rounded-lg"
-                    />
+              {pageImages.map((img) => {
+                const display = resolveDisplayImage(img, ppConfig, {
+                  size: 'full',
+                  showOriginal,
+                })
+                return (
+                  <div
+                    key={img.id}
+                    className="flex-1 flex flex-col items-center min-h-0 min-w-0"
+                  >
+                    <div
+                      className={cn(
+                        'flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden rounded-lg',
+                        display.isTransparent && 'bg-checkerboard',
+                      )}
+                    >
+                      <img
+                        src={display.src}
+                        alt=""
+                        className="max-w-full max-h-full object-contain rounded-lg"
+                      />
+                    </div>
+                    <ImageMeta img={img} />
                   </div>
-                  <ImageMeta img={img} />
-                </div>
-              ))}
+                )
+              })}
             </div>
           ) : (
             <div className="flex-1 flex overflow-x-auto snap-x snap-mandatory p-3 gap-3 min-h-0">
-              {pageImages.map((img) => (
-                <div
-                  key={img.id}
-                  className="snap-center shrink-0 w-[85vw] flex flex-col items-center min-h-0"
-                >
-                  <div className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
-                    <img
-                      src={`/api/images/${img.filePath.replace('data/images/', '')}`}
-                      alt=""
-                      className="max-w-full max-h-full object-contain rounded-lg"
-                    />
+              {pageImages.map((img) => {
+                const display = resolveDisplayImage(img, ppConfig, {
+                  size: 'full',
+                  showOriginal,
+                })
+                return (
+                  <div
+                    key={img.id}
+                    className="snap-center shrink-0 w-[85vw] flex flex-col items-center min-h-0"
+                  >
+                    <div
+                      className={cn(
+                        'flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden rounded-lg',
+                        display.isTransparent && 'bg-checkerboard',
+                      )}
+                    >
+                      <img
+                        src={display.src}
+                        alt=""
+                        className="max-w-full max-h-full object-contain rounded-lg"
+                      />
+                    </div>
+                    <ImageMeta img={img} />
                   </div>
-                  <ImageMeta img={img} />
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </div>

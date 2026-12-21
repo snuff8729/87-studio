@@ -68,6 +68,9 @@ const groups = {
     files: names.filter((n) => /^tag-index-.*\.(bin|json)$/.test(n)).sort(),
     requires: ['danbooru'],
   },
+  bgRemove: {
+    files: names.filter((n) => n === 'isnetis.onnx'),
+  },
 }
 
 const manifest = { schema: 1, files: {} }

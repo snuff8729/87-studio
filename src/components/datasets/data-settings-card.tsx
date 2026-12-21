@@ -22,11 +22,13 @@ const NAME_KEY = {
   danbooru: 'data.danbooruName',
   ko: 'data.koName',
   semantic: 'data.semanticName',
+  bgRemove: 'data.bgRemoveName',
 } as const
 const PURPOSE_KEY = {
   danbooru: 'data.danbooruPurpose',
   ko: 'data.koPurpose',
   semantic: 'data.semanticPurpose',
+  bgRemove: 'data.bgRemovePurpose',
 } as const
 
 function DataRow({

@@ -9,6 +9,12 @@ import {
   resetTournament,
   undoLastMatch,
 } from '@/server/functions/tournament'
+import {
+  useScopedPostprocessConfig,
+  useShowOriginal,
+} from '@/components/postprocess/use-postprocess'
+import { resolveDisplayImage } from '@/lib/postprocess'
+import { cn } from '@/lib/utils'
 
 type MatchResult = 'left' | 'right' | 'both_win' | 'both_lose'
 
@@ -16,6 +22,9 @@ interface PairImage {
   id: number
   thumbnailPath: string | null
   filePath: string
+  hasAlpha?: number | null
+  cutoutPath?: string | null
+  cutoutThumbnailPath?: string | null
   tournamentWins: number | null
   tournamentLosses: number | null
 }
@@ -34,13 +43,6 @@ function winRate(wins: number, losses: number): string {
   return `${Math.round((wins / total) * 100)}%`
 }
 
-function imgSrc(img: PairImage, type: 'thumb' | 'full') {
-  if (type === 'thumb' && img.thumbnailPath) {
-    return `/api/thumbnails/${img.thumbnailPath.replace('data/thumbnails/', '')}`
-  }
-  return `/api/images/${img.filePath.replace('data/images/', '')}`
-}
-
 export function TournamentDialog({
   open,
   onOpenChange,
@@ -49,6 +51,8 @@ export function TournamentDialog({
   imageIds: filterImageIds,
 }: TournamentDialogProps) {
   const { t } = useTranslation()
+  const ppConfig = useScopedPostprocessConfig()
+  const [showOriginal] = useShowOriginal()
   const [pair, setPair] = useState<{
     image1: PairImage
     image2: PairImage
@@ -290,68 +294,90 @@ export function TournamentDialog({
         ) : (
           <>
             {/* Image comparison area — uses calc to fill between header (h-12) and footer (~56px) */}
-            <div className="flex-1 flex flex-col md:flex-row items-stretch gap-2 p-3 min-h-0 overflow-hidden">
-              {/* Image 1 (Left) */}
-              <div
-                className="flex-1 flex flex-col items-center min-h-0 min-w-0 cursor-pointer group"
-                onClick={() => !transitioning && handleResult('left')}
-              >
-                <div className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
-                  <img
-                    src={imgSrc(pair.image1, 'full')}
-                    alt=""
-                    className="max-w-full max-h-full object-contain rounded-lg"
-                  />
-                  <div className="absolute inset-0 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity bg-green-500/10 border-2 border-transparent group-hover:border-green-500/50 pointer-events-none" />
-                </div>
-                <div className="text-sm text-muted-foreground text-center py-1 shrink-0">
-                  <span className="font-medium text-foreground">
-                    {pair.image1.tournamentWins ?? 0}W -{' '}
-                    {pair.image1.tournamentLosses ?? 0}L
-                  </span>{' '}
-                  (
-                  {winRate(
-                    pair.image1.tournamentWins ?? 0,
-                    pair.image1.tournamentLosses ?? 0,
-                  )}
-                  )
-                </div>
-              </div>
+            {(() => {
+              const d1 = resolveDisplayImage(pair.image1, ppConfig, {
+                size: 'full',
+                showOriginal,
+              })
+              const d2 = resolveDisplayImage(pair.image2, ppConfig, {
+                size: 'full',
+                showOriginal,
+              })
+              return (
+                <div className="flex-1 flex flex-col md:flex-row items-stretch gap-2 p-3 min-h-0 overflow-hidden">
+                  {/* Image 1 (Left) */}
+                  <div
+                    className="flex-1 flex flex-col items-center min-h-0 min-w-0 cursor-pointer group"
+                    onClick={() => !transitioning && handleResult('left')}
+                  >
+                    <div
+                      className={cn(
+                        'relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden rounded-lg',
+                        d1.isTransparent && 'bg-checkerboard',
+                      )}
+                    >
+                      <img
+                        src={d1.src}
+                        alt=""
+                        className="max-w-full max-h-full object-contain rounded-lg"
+                      />
+                      <div className="absolute inset-0 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity bg-green-500/10 border-2 border-transparent group-hover:border-green-500/50 pointer-events-none" />
+                    </div>
+                    <div className="text-sm text-muted-foreground text-center py-1 shrink-0">
+                      <span className="font-medium text-foreground">
+                        {pair.image1.tournamentWins ?? 0}W -{' '}
+                        {pair.image1.tournamentLosses ?? 0}L
+                      </span>{' '}
+                      (
+                      {winRate(
+                        pair.image1.tournamentWins ?? 0,
+                        pair.image1.tournamentLosses ?? 0,
+                      )}
+                      )
+                    </div>
+                  </div>
 
-              {/* VS divider */}
-              <div className="flex items-center justify-center shrink-0">
-                <span className="text-lg font-bold text-muted-foreground select-none">
-                  VS
-                </span>
-              </div>
+                  {/* VS divider */}
+                  <div className="flex items-center justify-center shrink-0">
+                    <span className="text-lg font-bold text-muted-foreground select-none">
+                      VS
+                    </span>
+                  </div>
 
-              {/* Image 2 (Right) */}
-              <div
-                className="flex-1 flex flex-col items-center min-h-0 min-w-0 cursor-pointer group"
-                onClick={() => !transitioning && handleResult('right')}
-              >
-                <div className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
-                  <img
-                    src={imgSrc(pair.image2, 'full')}
-                    alt=""
-                    className="max-w-full max-h-full object-contain rounded-lg"
-                  />
-                  <div className="absolute inset-0 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity bg-green-500/10 border-2 border-transparent group-hover:border-green-500/50 pointer-events-none" />
+                  {/* Image 2 (Right) */}
+                  <div
+                    className="flex-1 flex flex-col items-center min-h-0 min-w-0 cursor-pointer group"
+                    onClick={() => !transitioning && handleResult('right')}
+                  >
+                    <div
+                      className={cn(
+                        'relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden rounded-lg',
+                        d2.isTransparent && 'bg-checkerboard',
+                      )}
+                    >
+                      <img
+                        src={d2.src}
+                        alt=""
+                        className="max-w-full max-h-full object-contain rounded-lg"
+                      />
+                      <div className="absolute inset-0 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity bg-green-500/10 border-2 border-transparent group-hover:border-green-500/50 pointer-events-none" />
+                    </div>
+                    <div className="text-sm text-muted-foreground text-center py-1 shrink-0">
+                      <span className="font-medium text-foreground">
+                        {pair.image2.tournamentWins ?? 0}W -{' '}
+                        {pair.image2.tournamentLosses ?? 0}L
+                      </span>{' '}
+                      (
+                      {winRate(
+                        pair.image2.tournamentWins ?? 0,
+                        pair.image2.tournamentLosses ?? 0,
+                      )}
+                      )
+                    </div>
+                  </div>
                 </div>
-                <div className="text-sm text-muted-foreground text-center py-1 shrink-0">
-                  <span className="font-medium text-foreground">
-                    {pair.image2.tournamentWins ?? 0}W -{' '}
-                    {pair.image2.tournamentLosses ?? 0}L
-                  </span>{' '}
-                  (
-                  {winRate(
-                    pair.image2.tournamentWins ?? 0,
-                    pair.image2.tournamentLosses ?? 0,
-                  )}
-                  )
-                </div>
-              </div>
-            </div>
+              )
+            })()}
 
             {/* Action buttons */}
             <div className="border-t border-border px-3 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] grid grid-cols-2 md:grid-cols-4 gap-1.5 shrink-0">

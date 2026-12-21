@@ -13,8 +13,12 @@ import {
   CheckListIcon,
   Delete02Icon,
   Download04Icon,
+  Eraser01Icon,
   FavouriteIcon,
   Image02Icon,
+  Layers01Icon,
+  Loading03Icon,
+  RotateClockwiseIcon,
   StarIcon,
   Tag01Icon,
 } from '@hugeicons/core-free-icons'
@@ -58,6 +62,18 @@ import { BulkTagPopover } from '@/components/gallery/bulk-tag-popover'
 import { AddToBookmarkPopover } from '@/components/gallery/add-to-bookmark-popover'
 import { useImageGridSize } from '@/lib/use-image-grid-size'
 import { setAgentSelection } from '@/components/agent/selection-store'
+import {
+  usePostprocessConfigs,
+  useShowOriginal,
+} from '@/components/postprocess/use-postprocess'
+import {
+  bulkRemoveImageBackground,
+  bulkRestoreImageBackground,
+} from '@/server/functions/postprocess'
+import { configForProject, resolveDisplayImage } from '@/lib/postprocess'
+import type { PostprocessConfigMap } from '@/lib/postprocess'
+import type { CutoutChangeEventDetail } from '@/components/postprocess/image-detail-postprocess-bar'
+import { cn } from '@/lib/utils'
 
 function PendingComponent() {
   return (
@@ -189,6 +205,35 @@ function GalleryLayout() {
   // Bulk selection
   const [selectMode, setSelectMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
+  const [bulkBgBusy, setBulkBgBusy] = useState(false)
+
+  // Asset postprocess display config & original toggle
+  const { data: postprocessConfigs } = usePostprocessConfigs()
+  const [showOriginal, setShowOriginal] = useShowOriginal()
+
+  // Keep loaded gallery items in sync when detail overlay removes/restores a background
+  useEffect(() => {
+    const onCutout = (e: Event) => {
+      const updates = (e as CustomEvent<Array<CutoutChangeEventDetail>>).detail
+      if (!Array.isArray(updates) || updates.length === 0) return
+      const map = new Map(updates.map((u) => [u.id, u]))
+      setImages((prev) =>
+        prev.map((img) => {
+          const hit = map.get(img.id)
+          return hit
+            ? {
+                ...img,
+                cutoutPath: hit.cutoutPath,
+                cutoutThumbnailPath: hit.cutoutThumbnailPath,
+              }
+            : img
+        }),
+      )
+    }
+    window.addEventListener('postprocess:cutout-updated', onCutout)
+    return () =>
+      window.removeEventListener('postprocess:cutout-updated', onCutout)
+  }, [])
 
   // Scene filter options (loaded when project is selected)
   const [projectScenes, setProjectScenes] = useState<
@@ -351,6 +396,85 @@ function GalleryLayout() {
     }
   }
 
+  async function handleBulkRemoveBg() {
+    if (selectedList.length === 0 || bulkBgBusy) return
+    setBulkBgBusy(true)
+    try {
+      const res = await bulkRemoveImageBackground({
+        data: { imageIds: selectedList },
+      })
+      if (res.updated.length > 0) {
+        const map = new Map(res.updated.map((u) => [u.id, u]))
+        setImages((prev) =>
+          prev.map((img) => {
+            const hit = map.get(img.id)
+            return hit
+              ? {
+                  ...img,
+                  cutoutPath: hit.cutoutPath,
+                  cutoutThumbnailPath: hit.cutoutThumbnailPath,
+                }
+              : img
+          }),
+        )
+      }
+      if (res.failed > 0 || res.skipped > 0) {
+        toast.success(
+          t('postprocess.bulkRemovePartial', {
+            processed: res.processed,
+            skipped: res.skipped,
+            failed: res.failed,
+          }),
+        )
+      } else {
+        toast.success(
+          t('postprocess.bulkRemoveDone', { processed: res.processed }),
+        )
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (msg.includes('BG_REMOVE_MODEL_NOT_INSTALLED')) {
+        toast.error(t('postprocess.removeBgNeedModel'), {
+          action: {
+            label: t('nav.settings'),
+            onClick: () =>
+              navigate({ to: '/settings', search: { imageDetail: undefined } }),
+          },
+        })
+      } else {
+        toast.error(t('postprocess.removeBgFailed'))
+      }
+    } finally {
+      setBulkBgBusy(false)
+    }
+  }
+
+  async function handleBulkRestoreBg() {
+    if (selectedList.length === 0 || bulkBgBusy) return
+    setBulkBgBusy(true)
+    try {
+      const res = await bulkRestoreImageBackground({
+        data: { imageIds: selectedList },
+      })
+      if (res.updated.length > 0) {
+        const map = new Map(res.updated.map((u) => [u.id, u]))
+        setImages((prev) =>
+          prev.map((img) => {
+            const hit = map.get(img.id)
+            return hit
+              ? { ...img, cutoutPath: null, cutoutThumbnailPath: null }
+              : img
+          }),
+        )
+      }
+      toast.success(t('postprocess.bulkRestoreDone', { count: res.restored }))
+    } catch {
+      toast.error(t('postprocess.removeBgFailed'))
+    } finally {
+      setBulkBgBusy(false)
+    }
+  }
+
   async function handleBulkDelete() {
     try {
       await bulkUpdateImages({
@@ -389,6 +513,21 @@ function GalleryLayout() {
             onExitSelect={exitSelectMode}
             onToggleAll={toggleAll}
             onFavorite={handleBulkFavorite}
+            onRemoveBg={handleBulkRemoveBg}
+            onRestoreBg={handleBulkRestoreBg}
+            bulkBgBusy={bulkBgBusy}
+            hasSelectedCutout={images.some(
+              (img) => selectedIds.has(img.id) && Boolean(img.cutoutPath),
+            )}
+            showOriginal={showOriginal}
+            onToggleOriginal={() => setShowOriginal(!showOriginal)}
+            hasAnyProcessed={images.some(
+              (img) =>
+                Boolean(img.cutoutPath) ||
+                (Boolean(img.hasAlpha) &&
+                  configForProject(postprocessConfigs, img.projectId).outline
+                    .enabled),
+            )}
             onDelete={handleBulkDelete}
             selectedIds={selectedList}
             tags={allTags}
@@ -485,6 +624,8 @@ function GalleryLayout() {
                           >
                             <GalleryImage
                               img={img}
+                              postprocessConfigs={postprocessConfigs}
+                              showOriginal={showOriginal}
                               search={search}
                               selectMode={selectMode}
                               selected={selectedIds.has(img.id)}
@@ -528,6 +669,13 @@ function GalleryHeader({
   onExitSelect,
   onToggleAll,
   onFavorite,
+  onRemoveBg,
+  onRestoreBg,
+  bulkBgBusy,
+  hasSelectedCutout,
+  showOriginal,
+  onToggleOriginal,
+  hasAnyProcessed,
   onDelete,
   selectedIds,
   tags,
@@ -550,6 +698,13 @@ function GalleryHeader({
   onExitSelect: () => void
   onToggleAll: () => void
   onFavorite: () => void
+  onRemoveBg: () => void
+  onRestoreBg: () => void
+  bulkBgBusy: boolean
+  hasSelectedCutout: boolean
+  showOriginal: boolean
+  onToggleOriginal: () => void
+  hasAnyProcessed: boolean
   onDelete: () => void
   selectedIds: ReadonlyArray<number>
   tags: Array<{ id: number; name: string }>
@@ -621,6 +776,33 @@ function GalleryHeader({
               </button>
             }
           />
+          <button
+            type="button"
+            className={SELECTION_ICON_BUTTON}
+            onClick={onRemoveBg}
+            disabled={empty || bulkBgBusy}
+            title={t('postprocess.bulkRemoveBg')}
+            aria-label={t('postprocess.bulkRemoveBg')}
+            data-gallery-bulk-remove-bg
+          >
+            <HugeiconsIcon
+              icon={bulkBgBusy ? Loading03Icon : Eraser01Icon}
+              className={cn('size-4', bulkBgBusy && 'animate-spin')}
+            />
+          </button>
+          {hasSelectedCutout && (
+            <button
+              type="button"
+              className={SELECTION_ICON_BUTTON}
+              onClick={onRestoreBg}
+              disabled={empty || bulkBgBusy}
+              title={t('postprocess.bulkRestoreBg')}
+              aria-label={t('postprocess.bulkRestoreBg')}
+              data-gallery-bulk-restore-bg
+            >
+              <HugeiconsIcon icon={RotateClockwiseIcon} className="size-4" />
+            </button>
+          )}
           <DownloadDialog
             trigger={
               <button
@@ -658,6 +840,29 @@ function GalleryHeader({
       ) : (
         <>
           <div className="ml-auto" />
+          {(hasAnyProcessed || showOriginal) && (
+            <HeaderButton
+              variant="outline"
+              onClick={onToggleOriginal}
+              className={cn(
+                showOriginal && 'border-primary/40 bg-primary/15 text-primary',
+              )}
+              title={
+                showOriginal
+                  ? t('postprocess.viewOriginal')
+                  : t('postprocess.viewProcessed')
+              }
+              aria-label={t('postprocess.viewOriginal')}
+              data-gallery-toggle-original
+            >
+              <HugeiconsIcon icon={Layers01Icon} className="size-4" />
+              <span className="hidden sm:inline">
+                {showOriginal
+                  ? t('postprocess.viewOriginal')
+                  : t('postprocess.viewProcessed')}
+              </span>
+            </HeaderButton>
+          )}
           <HeaderButton
             variant="outline"
             onClick={onEnterSelect}
@@ -667,6 +872,33 @@ function GalleryHeader({
             <HugeiconsIcon icon={CheckListIcon} className="size-4" />
             <span className="hidden sm:inline">{t('gallery.select')}</span>
           </HeaderButton>
+          <button
+            type="button"
+            className={SELECTION_ICON_BUTTON}
+            onClick={onRemoveBg}
+            disabled={empty || bulkBgBusy}
+            title={t('postprocess.bulkRemoveBg')}
+            aria-label={t('postprocess.bulkRemoveBg')}
+            data-gallery-bulk-remove-bg
+          >
+            <HugeiconsIcon
+              icon={bulkBgBusy ? Loading03Icon : Eraser01Icon}
+              className={cn('size-4', bulkBgBusy && 'animate-spin')}
+            />
+          </button>
+          {hasSelectedCutout && (
+            <button
+              type="button"
+              className={SELECTION_ICON_BUTTON}
+              onClick={onRestoreBg}
+              disabled={empty || bulkBgBusy}
+              title={t('postprocess.bulkRestoreBg')}
+              aria-label={t('postprocess.bulkRestoreBg')}
+              data-gallery-bulk-restore-bg
+            >
+              <HugeiconsIcon icon={RotateClockwiseIcon} className="size-4" />
+            </button>
+          )}
           <DownloadDialog
             trigger={
               <HeaderButton
@@ -698,6 +930,8 @@ function GalleryHeader({
 
 function GalleryImage({
   img,
+  postprocessConfigs,
+  showOriginal,
   search,
   selectMode,
   selected,
@@ -706,10 +940,17 @@ function GalleryImage({
 }: {
   img: {
     id: number
+    projectId: number | null
+    filePath: string
     thumbnailPath: string | null
+    hasAlpha?: number | null
+    cutoutPath?: string | null
+    cutoutThumbnailPath?: string | null
     isFavorite: number | null
     rating: number | null
   }
+  postprocessConfigs: PostprocessConfigMap | undefined
+  showOriginal: boolean
   search: SearchParams
   selectMode: boolean
   selected: boolean
@@ -719,12 +960,17 @@ function GalleryImage({
   const { t } = useTranslation()
   const [loaded, setLoaded] = useState(false)
   const imgRef = useRef<HTMLImageElement>(null)
+  const ppConfig = configForProject(postprocessConfigs, img.projectId)
+  const display = resolveDisplayImage(img, ppConfig, {
+    size: 'thumb',
+    showOriginal,
+  })
 
   useEffect(() => {
     if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
       setLoaded(true)
     }
-  }, [])
+  }, [display.src])
 
   const badges = (
     <>
@@ -748,12 +994,15 @@ function GalleryImage({
   if (selectMode) {
     return (
       <div
-        className="group relative h-full w-full cursor-pointer overflow-hidden rounded-lg bg-secondary"
+        className={cn(
+          'group relative h-full w-full cursor-pointer overflow-hidden rounded-lg',
+          display.isTransparent ? 'bg-checkerboard' : 'bg-secondary',
+        )}
         onClick={onToggleSelect}
       >
         <ImageContent
           imgRef={imgRef}
-          img={img}
+          src={img.thumbnailPath || img.cutoutPath || img.filePath ? display.src : null}
           loaded={loaded}
           onLoad={() => setLoaded(true)}
         />
@@ -777,11 +1026,14 @@ function GalleryImage({
       to="/gallery/$imageId"
       params={{ imageId: String(img.id) }}
       search={search}
-      className="group relative block h-full w-full overflow-hidden rounded-lg bg-secondary"
+      className={cn(
+        'group relative block h-full w-full overflow-hidden rounded-lg',
+        display.isTransparent ? 'bg-checkerboard' : 'bg-secondary',
+      )}
     >
       <ImageContent
         imgRef={imgRef}
-        img={img}
+        src={img.thumbnailPath || img.cutoutPath || img.filePath ? display.src : null}
         loaded={loaded}
         onLoad={() => setLoaded(true)}
       />
@@ -810,21 +1062,21 @@ function GalleryImage({
 
 function ImageContent({
   imgRef,
-  img,
+  src,
   loaded,
   onLoad,
 }: {
   imgRef: React.RefObject<HTMLImageElement | null>
-  img: { thumbnailPath: string | null }
+  src: string | null
   loaded: boolean
   onLoad: () => void
 }) {
   const { t } = useTranslation()
-  if (img.thumbnailPath) {
+  if (src) {
     return (
       <img
         ref={imgRef}
-        src={`/api/thumbnails/${img.thumbnailPath.replace('data/thumbnails/', '')}`}
+        src={src}
         alt=""
         className={`h-full w-full object-cover transition-opacity duration-300 ${loaded ? 'opacity-100' : 'opacity-0'}`}
         loading="lazy"

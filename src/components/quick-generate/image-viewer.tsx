@@ -4,10 +4,18 @@ import { toast } from 'sonner'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { ArrowRight01Icon, Image02Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from '@/lib/i18n'
+import { useShowOriginal } from '@/components/postprocess/use-postprocess'
+import { resolveDisplayImage } from '@/lib/postprocess'
+import type { AssetPostprocessConfig } from '@/lib/postprocess'
+import { cn } from '@/lib/utils'
 
 interface ViewerImage {
   id: number
   filePath: string
+  thumbnailPath?: string | null
+  hasAlpha?: number | null
+  cutoutPath?: string | null
+  cutoutThumbnailPath?: string | null
   seed: number | null
   isFavorite: number | null
   rating: number | null
@@ -17,6 +25,7 @@ interface ViewerImage {
 interface ImageViewerProps {
   image: ViewerImage | null
   imageParams: Record<string, unknown> | null
+  postprocessConfig?: AssetPostprocessConfig
   onToggleFavorite: () => void
   onSetRating: (rating: number) => void
   /** Newer image in history (ArrowUp / ArrowLeft) */
@@ -43,6 +52,7 @@ function isTypingTarget(target: EventTarget | null) {
 export function ImageViewer({
   image,
   imageParams,
+  postprocessConfig,
   onToggleFavorite,
   onSetRating,
   onPrev,
@@ -52,6 +62,7 @@ export function ImageViewer({
 }: ImageViewerProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const [showOriginal, setShowOriginal] = useShowOriginal()
 
   // Keep latest handlers in a ref so the listener is attached once
   const handlersRef = useRef({
@@ -142,15 +153,29 @@ export function ImageViewer({
 
   const width = imageParams?.width as number | undefined
   const height = imageParams?.height as number | undefined
+  const display = resolveDisplayImage(image, postprocessConfig, {
+    size: 'full',
+    showOriginal,
+  })
+  const canToggleOriginal =
+    Boolean(image.cutoutPath) ||
+    (Boolean(image.hasAlpha) && Boolean(postprocessConfig?.outline.enabled))
 
   return (
     <div className="relative flex flex-col h-full">
       {generating && <GeneratingLine />}
 
       {/* Image */}
-      <div className="flex-1 flex items-center justify-center p-4 min-h-0 bg-[radial-gradient(ellipse_at_center,var(--secondary)_0%,transparent_70%)]">
+      <div
+        className={cn(
+          'flex-1 flex items-center justify-center p-4 min-h-0',
+          display.isTransparent
+            ? 'bg-checkerboard'
+            : 'bg-[radial-gradient(ellipse_at_center,var(--secondary)_0%,transparent_70%)]',
+        )}
+      >
         <img
-          src={`/api/images/${image.filePath.replace('data/images/', '')}`}
+          src={display.src}
           alt=""
           className="max-h-full max-w-full object-contain rounded"
           draggable={false}
@@ -213,6 +238,23 @@ export function ImageViewer({
         )}
 
         <div className="flex-1" />
+
+        {canToggleOriginal && (
+          <button
+            type="button"
+            onClick={() => setShowOriginal(!showOriginal)}
+            className={cn(
+              'rounded px-1.5 py-0.5 text-xs transition-colors cursor-pointer',
+              showOriginal
+                ? 'bg-primary/15 text-primary'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {showOriginal
+              ? t('postprocess.viewOriginal')
+              : t('postprocess.viewProcessed')}
+          </button>
+        )}
 
         {/* Details overlay */}
         <button

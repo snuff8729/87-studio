@@ -397,6 +397,11 @@ export const generatedImages = sqliteTable(
     }),
     filePath: text('file_path').notNull(),
     thumbnailPath: text('thumbnail_path'),
+    /** 1 when the original file itself has meaningful transparency (>= 0.1% transparent pixels) */
+    hasAlpha: integer('has_alpha').notNull().default(0),
+    /** Derived RGBA PNG created by ONNX background removal (original filePath is preserved) */
+    cutoutPath: text('cutout_path'),
+    cutoutThumbnailPath: text('cutout_thumbnail_path'),
     seed: integer('seed'),
     metadata: text('metadata').default('{}'),
     isFavorite: integer('is_favorite').default(0),

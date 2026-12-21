@@ -20,6 +20,12 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useTranslation } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
+import {
+  useScopedPostprocessConfig,
+  useShowOriginal,
+} from '@/components/postprocess/use-postprocess'
+import { resolveDisplayImage } from '@/lib/postprocess'
+import type { ImagePostprocessFields } from '@/lib/postprocess'
 
 export type { SceneCardSize } from './scene-board-prefs'
 
@@ -32,6 +38,7 @@ export interface WorkspaceSceneData {
   sortOrder: number | null
   recentImageCount: number
   thumbnailPath: string | null
+  thumbnailImage?: ImagePostprocessFields | null
   thumbnailImageId: number | null
 }
 
@@ -48,6 +55,7 @@ export interface SceneCardScene {
   packName: string
   packId: number
   thumbnailPath: string | null
+  thumbnailImage?: ImagePostprocessFields | null
   imageCount: number
 }
 
@@ -62,6 +70,7 @@ export function toSceneCardScene(
     packName,
     packId,
     thumbnailPath: scene.thumbnailPath,
+    thumbnailImage: scene.thumbnailImage,
     imageCount: scene.recentImageCount,
   }
 }
@@ -378,6 +387,17 @@ export const SceneCard = memo(function SceneCard(props: SceneItemProps) {
     useItemInteraction(props)
   const highlighted = selectMode ? !!checked : selected
   const effective = count ?? defaultCount
+  const ppConfig = useScopedPostprocessConfig()
+  const [showOriginal] = useShowOriginal()
+  const thumbDisplay = scene.thumbnailImage
+    ? resolveDisplayImage(scene.thumbnailImage, ppConfig, {
+        size: 'thumb',
+        showOriginal,
+      })
+    : null
+  const thumbSrc =
+    thumbDisplay?.src ??
+    (scene.thumbnailPath ? sceneThumbnailUrl(scene.thumbnailPath) : null)
 
   return (
     <div
@@ -399,10 +419,15 @@ export const SceneCard = memo(function SceneCard(props: SceneItemProps) {
       )}
     >
       <div className="relative">
-        <div className="aspect-[3/4] rounded-t-lg overflow-hidden bg-secondary/40 flex items-center justify-center">
-          {scene.thumbnailPath ? (
+        <div
+          className={cn(
+            'aspect-[3/4] rounded-t-lg overflow-hidden flex items-center justify-center',
+            thumbDisplay?.isTransparent ? 'bg-checkerboard' : 'bg-secondary/40',
+          )}
+        >
+          {thumbSrc ? (
             <img
-              src={sceneThumbnailUrl(scene.thumbnailPath)}
+              src={thumbSrc}
               alt=""
               className="w-full h-full object-cover"
               loading="lazy"

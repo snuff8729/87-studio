@@ -42,6 +42,15 @@ import {
   updatePreset,
 } from '@/server/functions/library'
 import { useTranslation } from '@/lib/i18n'
+import { ImageDetailPostprocessBar } from '@/components/postprocess/image-detail-postprocess-bar'
+import {
+  previewBgClass,
+  usePostprocessConfigs,
+  usePreviewBg,
+  useShowOriginal,
+} from '@/components/postprocess/use-postprocess'
+import { configForProject, resolveDisplayImage } from '@/lib/postprocess'
+import { cn } from '@/lib/utils'
 
 type DetailData = Awaited<ReturnType<typeof getImageDetailPage>>
 
@@ -285,16 +294,26 @@ function ImageDetailContent({
     }
   }
 
-  const imageSrc = detail.filePath
-    ? `/api/images/${detail.filePath.replace('data/images/', '')}`
-    : ''
+  const { data: postprocessConfigs } = usePostprocessConfigs()
+  const [showOriginal] = useShowOriginal()
+  const [bgMode] = usePreviewBg()
+  const ppConfig = configForProject(postprocessConfigs, detail.projectId)
+  const display = detail.filePath
+    ? resolveDisplayImage(detail, ppConfig, { size: 'full', showOriginal })
+    : null
+  const imageSrc = display?.src ?? ''
   return (
     <div className="h-dvh flex flex-col lg:flex-row bg-background">
       {/* Image area */}
-      <div className="flex-1 flex items-center justify-center relative bg-black/40 min-h-0">
+      <div
+        className={cn(
+          'flex-1 flex items-center justify-center relative min-h-0',
+          display?.isTransparent ? previewBgClass(bgMode) : 'bg-black/40',
+        )}
+      >
         <button
           onClick={goBack}
-          className="absolute top-4 left-4 z-10 flex items-center gap-1 text-base text-white/60 hover:text-white transition-colors"
+          className="absolute top-4 left-4 z-10 flex items-center gap-1 rounded-md bg-black/45 px-2 py-1 text-base text-white/80 hover:text-white transition-colors backdrop-blur-sm"
         >
           <HugeiconsIcon icon={ArrowLeft02Icon} className="size-5" />
           {t('imageDetail.back')}
@@ -312,7 +331,21 @@ function ImageDetailContent({
         <img
           src={imageSrc}
           alt=""
-          className="max-h-full max-w-full object-contain p-12"
+          className="max-h-full max-w-full object-contain p-12 pb-20"
+        />
+
+        <ImageDetailPostprocessBar
+          imageId={detail.id}
+          hasAlpha={Boolean(detail.hasAlpha)}
+          hasCutout={Boolean(detail.cutoutPath)}
+          outlineEnabled={ppConfig.outline.enabled}
+          onCutoutChange={(next) =>
+            setDetail({
+              ...detail,
+              cutoutPath: next.cutoutPath,
+              cutoutThumbnailPath: next.cutoutThumbnailPath,
+            })
+          }
         />
 
         {detail.nextId && (

@@ -20,6 +20,7 @@ import {
 } from './data-registry'
 import { closeDanbooruDb } from './tag-index'
 import { closeKoDb } from './ko-tags'
+import { closeBgRemoveWorker } from './bg-remove'
 import * as semantic from './semantic'
 import type { DatasetKey, DatasetState } from '@/lib/data-manifest'
 import {
@@ -72,7 +73,7 @@ export interface DataStatus {
   updateAvailable: boolean
 }
 
-const KEYS = ['danbooru', 'ko', 'semantic'] as const
+const KEYS = ['danbooru', 'ko', 'semantic', 'bgRemove'] as const
 
 function semanticInfo() {
   const s = semantic.getStatus()
@@ -91,6 +92,7 @@ export function getDataStatus(): DataStatus {
     danbooru: installedVersion('danbooru'),
     ko: installedVersion('ko'),
     semantic: sem.installed ? installedVersion('semantic') : null,
+    bgRemove: installedVersion('bgRemove'),
   }
   const installed = new Set<DatasetKey>(KEYS.filter((k) => versions[k] != null))
   const datasets = KEYS.map((key): DatasetStatus => {
@@ -151,6 +153,7 @@ const sidecars = (path: string) => [path + '-wal', path + '-shm']
 function closeHandles(key: DatasetKey) {
   if (key === 'danbooru') closeDanbooruDb()
   else if (key === 'ko') closeKoDb()
+  else if (key === 'bgRemove') closeBgRemoveWorker()
 }
 
 async function fetchVerified(
@@ -194,7 +197,7 @@ async function fetchVerified(
   return tmp
 }
 
-async function runInstall(key: 'danbooru' | 'ko', job: Job) {
+async function runInstall(key: 'danbooru' | 'ko' | 'bgRemove', job: Job) {
   const entry = getManifestState().manifest.files[key]
   if (!entry) throw new Error('Not listed in the data manifest')
   job.total = entrySize(entry)
@@ -238,7 +241,9 @@ export async function startInstall(key: DatasetKey): Promise<DataStatus> {
   if (jobs.has(key)) return getDataStatus()
   const entry = getManifestState().manifest.files[key]
   const present = new Set<DatasetKey>(
-    (['danbooru', 'ko'] as const).filter((k) => installedVersion(k) != null),
+    (['danbooru', 'ko', 'bgRemove'] as const).filter(
+      (k) => installedVersion(k) != null,
+    ),
   )
   const missing = missingRequirements(entry?.requires, present)
   if (missing.length > 0) {
@@ -283,6 +288,10 @@ export async function deleteDataset(key: DatasetKey): Promise<DataStatus> {
     const p = dataFile('danbooru.db')
     for (const f of [p, ...sidecars(p), p + '.tmp']) rmSync(f, { force: true })
     setInstalledVersion('danbooru', null)
+  } else if (key === 'bgRemove') {
+    const p = dataFile('isnetis.onnx')
+    for (const f of [p, p + '.tmp']) rmSync(f, { force: true })
+    setInstalledVersion('bgRemove', null)
   } else {
     for (const n of koFileNames()) {
       const p = dataFile(n)

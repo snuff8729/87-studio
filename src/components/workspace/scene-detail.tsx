@@ -35,6 +35,12 @@ import { useTranslation } from '@/lib/i18n'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { DownloadDialog } from '@/components/common/download-dialog'
 import { useImageGridSize } from '@/lib/use-image-grid-size'
+import {
+  useScopedPostprocessConfig,
+  useShowOriginal,
+} from '@/components/postprocess/use-postprocess'
+import { resolveDisplayImage } from '@/lib/postprocess'
+import type { CutoutChangeEventDetail } from '@/components/postprocess/image-detail-postprocess-bar'
 
 interface SceneDetailProps {
   sceneId: number
@@ -127,6 +133,8 @@ export function SceneDetail({
 }: SceneDetailProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const ppConfig = useScopedPostprocessConfig()
+  const [showOriginal] = useShowOriginal()
   const [loading, setLoading] = useState(true)
   const initialLoadDone = useRef(false)
 
@@ -160,6 +168,29 @@ export function SceneDetail({
   const [charOverrides, setCharOverrides] = useState<
     Record<number, Record<string, string>>
   >({})
+
+  useEffect(() => {
+    const onCutout = (e: Event) => {
+      const updates = (e as CustomEvent<Array<CutoutChangeEventDetail>>).detail
+      if (!Array.isArray(updates) || updates.length === 0) return
+      const map = new Map(updates.map((u) => [u.id, u]))
+      setImages((prev) =>
+        prev.map((img) => {
+          const hit = map.get(img.id)
+          return hit
+            ? {
+                ...img,
+                cutoutPath: hit.cutoutPath,
+                cutoutThumbnailPath: hit.cutoutThumbnailPath,
+              }
+            : img
+        }),
+      )
+    }
+    window.addEventListener('postprocess:cutout-updated', onCutout)
+    return () =>
+      window.removeEventListener('postprocess:cutout-updated', onCutout)
+  }, [])
 
   const loadScene = useCallback(
     async (silent?: boolean, overrideSortBy?: SortBy) => {
@@ -632,20 +663,25 @@ export function SceneDetail({
                         {rowImages.map((img) => {
                           const isThumbnail = thumbnailImageId === img.id
                           const isSelected = selectedIds.has(img.id)
+                          const display = resolveDisplayImage(img, ppConfig, {
+                            size: 'thumb',
+                            showOriginal,
+                          })
 
                           // Image thumbnail content (shared between modes)
-                          const imageContent = img.thumbnailPath ? (
-                            <img
-                              src={`/api/thumbnails/${img.thumbnailPath.replace('data/thumbnails/', '')}`}
-                              alt=""
-                              className="w-full h-full object-cover"
-                              loading="lazy"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-muted-foreground text-sm">
-                              {t('scene.noThumb')}
-                            </div>
-                          )
+                          const imageContent =
+                            img.thumbnailPath || img.cutoutPath || img.filePath ? (
+                              <img
+                                src={display.src}
+                                alt=""
+                                className="w-full h-full object-cover"
+                                loading="lazy"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center text-muted-foreground text-sm">
+                                {t('scene.noThumb')}
+                              </div>
+                            )
 
                           if (selectMode) {
                             return (
@@ -655,7 +691,7 @@ export function SceneDetail({
                                   width: `${cellSize}px`,
                                   height: `${cellSize}px`,
                                 }}
-                                className="relative group rounded-lg overflow-hidden bg-secondary shrink-0 cursor-pointer"
+                                className={`relative group rounded-lg overflow-hidden shrink-0 cursor-pointer ${display.isTransparent ? 'bg-checkerboard' : 'bg-secondary'}`}
                                 onClick={() => toggleSelect(img.id)}
                               >
                                 {imageContent}
@@ -700,7 +736,7 @@ export function SceneDetail({
                                 width: `${cellSize}px`,
                                 height: `${cellSize}px`,
                               }}
-                              className={`relative group rounded-lg overflow-hidden bg-secondary shrink-0 ${isThumbnail ? 'ring-2 ring-primary' : ''}`}
+                              className={`relative group rounded-lg overflow-hidden shrink-0 ${display.isTransparent ? 'bg-checkerboard' : 'bg-secondary'} ${isThumbnail ? 'ring-2 ring-primary' : ''}`}
                             >
                               <button
                                 onClick={() =>

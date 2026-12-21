@@ -20,6 +20,8 @@ function normalizePath(p: string): string {
 const log = createLogger('image')
 const IMAGES_DIR = './data/images'
 const THUMBNAILS_DIR = './data/thumbnails'
+const CUTOUTS_DIR = './data/cutouts'
+const CUTOUT_THUMBNAILS_DIR = './data/cutout-thumbnails'
 
 export function saveImage(
   projectId: number | null,
@@ -50,6 +52,68 @@ export function saveImage(
     filePath: normalizePath(filePath),
     thumbnailPath: normalizePath(thumbnailPath),
   }
+}
+
+/** Build deterministic derived cutout + thumbnail paths matching an image's filePath. */
+export function cutoutPathsFor(filePath: string): {
+  cutoutPath: string
+  cutoutThumbnailPath: string
+} {
+  const normalized = normalizePath(filePath)
+  const rel = normalized.replace(/^\.?\/?data\/images\//, '')
+  const pngRel = rel.replace(/\.[^.\/]+$/, '') + '.png'
+  return {
+    cutoutPath: normalizePath(join(CUTOUTS_DIR, pngRel)),
+    cutoutThumbnailPath: normalizePath(join(CUTOUT_THUMBNAILS_DIR, pngRel)),
+  }
+}
+
+/** Save derived cutout PNG bytes and generate its thumbnail. */
+export async function saveCutoutImage(
+  sourceFilePath: string,
+  cutoutData: Uint8Array,
+): Promise<{ cutoutPath: string; cutoutThumbnailPath: string }> {
+  const { cutoutPath, cutoutThumbnailPath } = cutoutPathsFor(sourceFilePath)
+  mkdirSync(dirname(cutoutPath), { recursive: true })
+  mkdirSync(dirname(cutoutThumbnailPath), { recursive: true })
+  writeFileSync(cutoutPath, cutoutData)
+  await generateThumbnail(cutoutPath, cutoutThumbnailPath)
+  log.info('saveCutout', 'Cutout saved', {
+    cutoutPath,
+    sizeBytes: cutoutData.byteLength,
+  })
+  return { cutoutPath, cutoutThumbnailPath }
+}
+
+/** Delete only the derived cutout files for a list of images. */
+export function deleteCutoutFiles(
+  images: Array<{
+    cutoutPath?: string | null
+    cutoutThumbnailPath?: string | null
+  }>,
+): { deleted: number } {
+  let deleted = 0
+  const dirs = new Set<string>()
+  for (const img of images) {
+    if (img.cutoutPath) {
+      if (safeUnlink(img.cutoutPath)) deleted++
+      dirs.add(dirname(img.cutoutPath))
+    }
+    if (img.cutoutThumbnailPath) {
+      safeUnlink(img.cutoutThumbnailPath)
+      dirs.add(dirname(img.cutoutThumbnailPath))
+    }
+  }
+  for (const dir of dirs) {
+    try {
+      if (existsSync(dir) && readdirSync(dir).length === 0) {
+        rmSync(dir, { recursive: true })
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return { deleted }
 }
 
 export async function generateThumbnail(
@@ -93,7 +157,12 @@ function safeUnlink(filePath: string): boolean {
 
 /** Delete image and thumbnail files for a list of images */
 export function deleteImageFiles(
-  images: Array<{ filePath: string; thumbnailPath: string | null }>,
+  images: Array<{
+    filePath: string
+    thumbnailPath: string | null
+    cutoutPath?: string | null
+    cutoutThumbnailPath?: string | null
+  }>,
 ): { deleted: number; failed: number } {
   let deleted = 0
   let failed = 0
@@ -104,6 +173,12 @@ export function deleteImageFiles(
 
     if (img.thumbnailPath) {
       safeUnlink(img.thumbnailPath)
+    }
+    if (img.cutoutPath) {
+      safeUnlink(img.cutoutPath)
+    }
+    if (img.cutoutThumbnailPath) {
+      safeUnlink(img.cutoutThumbnailPath)
     }
   }
 
@@ -120,6 +195,9 @@ export function deleteImageFiles(
   for (const img of images) {
     projectDirs.add(dirname(img.filePath))
     if (img.thumbnailPath) projectDirs.add(dirname(img.thumbnailPath))
+    if (img.cutoutPath) projectDirs.add(dirname(img.cutoutPath))
+    if (img.cutoutThumbnailPath)
+      projectDirs.add(dirname(img.cutoutThumbnailPath))
   }
   for (const dir of projectDirs) {
     try {
@@ -134,17 +212,23 @@ export function deleteImageFiles(
   return { deleted, failed }
 }
 
-/** Get all image/thumbnail file paths from the data directories */
+/** Get all image/thumbnail/cutout file paths from the data directories */
 export function getAllStoredFiles(): {
   images: Array<string>
   thumbnails: Array<string>
+  cutouts: Array<string>
+  cutoutThumbnails: Array<string>
 } {
   const images: Array<string> = []
   const thumbnails: Array<string> = []
+  const cutouts: Array<string> = []
+  const cutoutThumbnails: Array<string> = []
 
   for (const [baseDir, list] of [
     [IMAGES_DIR, images],
     [THUMBNAILS_DIR, thumbnails],
+    [CUTOUTS_DIR, cutouts],
+    [CUTOUT_THUMBNAILS_DIR, cutoutThumbnails],
   ] as const) {
     if (!existsSync(baseDir)) continue
     for (const projectDir of readdirSync(baseDir)) {
@@ -160,7 +244,7 @@ export function getAllStoredFiles(): {
     }
   }
 
-  return { images, thumbnails }
+  return { images, thumbnails, cutouts, cutoutThumbnails }
 }
 
 /** Get total size of files in bytes */

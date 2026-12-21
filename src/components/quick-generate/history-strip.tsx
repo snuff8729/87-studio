@@ -10,10 +10,21 @@ import {
   HISTORY_MIN_THUMB as MIN_THUMB,
   historyColumns,
 } from '@/components/editor-shell/history-columns'
+import {
+  useScopedPostprocessConfig,
+  useShowOriginal,
+} from '@/components/postprocess/use-postprocess'
+import { resolveDisplayImage } from '@/lib/postprocess'
+import type { AssetPostprocessConfig } from '@/lib/postprocess'
+import { cn } from '@/lib/utils'
 
 interface HistoryImage {
   id: number
+  filePath?: string
   thumbnailPath: string | null
+  hasAlpha?: number | null
+  cutoutPath?: string | null
+  cutoutThumbnailPath?: string | null
   isFavorite: number | null
 }
 
@@ -21,14 +32,18 @@ export function HistoryStrip({
   images,
   selectedImageId,
   onSelect,
+  postprocessConfig,
   footer,
 }: {
   images: Array<HistoryImage>
   selectedImageId: number | null
   onSelect: (id: number) => void
+  postprocessConfig?: AssetPostprocessConfig
   footer?: ReactNode
 }) {
   const { t } = useTranslation()
+  const effectiveConfig = useScopedPostprocessConfig(postprocessConfig)
+  const [showOriginal] = useShowOriginal()
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const [containerWidth, setContainerWidth] = useState(0)
@@ -105,39 +120,63 @@ export function HistoryStrip({
                   }}
                 >
                   <div style={{ display: 'flex', gap: `${GAP}px` }}>
-                    {rowImages.map((img) => (
-                      <button
-                        key={img.id}
-                        onClick={() => onSelect(img.id)}
-                        className={`relative rounded-md overflow-hidden bg-secondary group block shrink-0 ${
-                          img.id === selectedImageId
-                            ? 'outline-2 -outline-offset-2 outline-primary'
-                            : ''
-                        }`}
-                        style={{
-                          width: `${cellSize}px`,
-                          height: `${cellSize}px`,
-                        }}
-                      >
-                        {img.thumbnailPath ? (
-                          <img
-                            src={`/api/thumbnails/${img.thumbnailPath.replace('data/thumbnails/', '')}`}
-                            alt=""
-                            className="w-full h-full object-cover"
-                            loading="lazy"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-muted-foreground text-xs">
-                            ...
-                          </div>
-                        )}
-                        {img.isFavorite ? (
-                          <div className="absolute top-0.5 right-0.5 text-xs text-destructive">
-                            {'❤'}
-                          </div>
-                        ) : null}
-                      </button>
-                    ))}
+                    {rowImages.map((img) => {
+                      const display = img.filePath
+                        ? resolveDisplayImage(
+                            {
+                              id: img.id,
+                              filePath: img.filePath,
+                              thumbnailPath: img.thumbnailPath,
+                              hasAlpha: img.hasAlpha,
+                              cutoutPath: img.cutoutPath,
+                              cutoutThumbnailPath: img.cutoutThumbnailPath,
+                            },
+                            effectiveConfig,
+                            { size: 'thumb', showOriginal },
+                          )
+                        : null
+                      const thumbSrc =
+                        display?.src ??
+                        (img.thumbnailPath
+                          ? `/api/thumbnails/${img.thumbnailPath.replace('data/thumbnails/', '')}`
+                          : null)
+                      return (
+                        <button
+                          key={img.id}
+                          onClick={() => onSelect(img.id)}
+                          className={cn(
+                            'relative rounded-md overflow-hidden group block shrink-0',
+                            display?.isTransparent
+                              ? 'bg-checkerboard'
+                              : 'bg-secondary',
+                            img.id === selectedImageId &&
+                              'outline-2 -outline-offset-2 outline-primary',
+                          )}
+                          style={{
+                            width: `${cellSize}px`,
+                            height: `${cellSize}px`,
+                          }}
+                        >
+                          {thumbSrc ? (
+                            <img
+                              src={thumbSrc}
+                              alt=""
+                              className="w-full h-full object-cover"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-muted-foreground text-xs">
+                              ...
+                            </div>
+                          )}
+                          {img.isFavorite ? (
+                            <div className="absolute top-0.5 right-0.5 text-xs text-destructive">
+                              {'❤'}
+                            </div>
+                          ) : null}
+                        </button>
+                      )
+                    })}
                   </div>
                 </div>
               )

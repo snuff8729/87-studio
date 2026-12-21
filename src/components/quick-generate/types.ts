@@ -25,6 +25,9 @@ export interface QuickImage {
   id: number
   thumbnailPath: string | null
   filePath: string
+  hasAlpha?: number | null
+  cutoutPath?: string | null
+  cutoutThumbnailPath?: string | null
   seed: number | null
   isFavorite: number | null
   rating: number | null

@@ -19,8 +19,17 @@ import {
   resolveFilenameTemplate,
 } from '../services/download'
 import { axisConditions } from '../services/image-query'
+import {
+  getAllPostprocessConfigs,
+  renderOutlineToPng,
+} from '../services/postprocess'
 import type { FilenameVars } from '../services/download'
 import type { ImageFilters } from '../services/image-query'
+import type { OutlineConfig } from '@/lib/postprocess'
+import {
+  configForProject,
+  sanitizeOutlineConfig,
+} from '@/lib/postprocess'
 
 const log = createLogger('fn.download')
 
@@ -44,6 +53,10 @@ export const prepareDownload = createServerFn({ method: 'POST' })
       outfitPresetId?: number
       loraName?: string
       styleId?: number
+      /** Postprocess options for export: use cutout when available, and apply outline */
+      useCutout?: boolean
+      applyOutline?: boolean
+      outlineOverride?: OutlineConfig
     }) => data,
   )
   .handler(async ({ data }) => {
@@ -161,11 +174,24 @@ export const prepareDownload = createServerFn({ method: 'POST' })
     // Build ZIP
     const files: Record<string, Uint8Array> = {}
     const usedNames = new Map<string, number>()
+    const useCutout = data.useCutout !== false
+    const configMap = getAllPostprocessConfigs()
+    const explicitOutline = data.outlineOverride
+      ? sanitizeOutlineConfig(data.outlineOverride)
+      : null
 
     for (let i = 0; i < images.length; i++) {
       const img = images[i]
-      const filePath = resolve(dataPath(img.filePath))
-      if (!existsSync(filePath)) {
+      const chosenPath =
+        useCutout && img.cutoutPath ? img.cutoutPath : img.filePath
+      const filePath = resolve(dataPath(chosenPath))
+      const fallbackPath = resolve(dataPath(img.filePath))
+      const effectivePath = existsSync(filePath)
+        ? filePath
+        : existsSync(fallbackPath)
+          ? fallbackPath
+          : null
+      if (!effectivePath) {
         log.warn('prepareDownload', 'File not found, skipping', { filePath })
         continue
       }
@@ -205,8 +231,30 @@ export const prepareDownload = createServerFn({ method: 'POST' })
       }
       usedNames.set(baseName, count + 1)
 
-      const fileData = readFileSync(filePath)
-      files[`${baseName}.png`] = new Uint8Array(fileData)
+      const imgConfig = configForProject(configMap, img.projectId)
+      const outline =
+        data.applyOutline === false
+          ? null
+          : explicitOutline
+            ? { ...explicitOutline, enabled: true }
+            : data.applyOutline === true
+              ? { ...imgConfig.outline, enabled: true }
+              : imgConfig.outline.enabled
+                ? imgConfig.outline
+                : null
+
+      const hasTransparentSource =
+        (useCutout && Boolean(img.cutoutPath)) || img.hasAlpha === 1
+
+      if (outline && outline.enabled && hasTransparentSource) {
+        const rendered = await renderOutlineToPng(effectivePath, outline, {
+          size: 'full',
+        })
+        files[`${baseName}.png`] = rendered.buffer
+      } else {
+        const fileData = readFileSync(effectivePath)
+        files[`${baseName}.png`] = new Uint8Array(fileData)
+      }
     }
 
     if (Object.keys(files).length === 0) {

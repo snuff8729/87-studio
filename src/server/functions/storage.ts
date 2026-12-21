@@ -12,11 +12,18 @@ const log = createLogger('fn.storage')
 function collectReferencedPaths(): Set<string> {
   const paths = new Set<string>()
   const add = (
-    rows: Array<{ filePath: string; thumbnailPath: string | null }>,
+    rows: Array<{
+      filePath: string
+      thumbnailPath: string | null
+      cutoutPath?: string | null
+      cutoutThumbnailPath?: string | null
+    }>,
   ) => {
     for (const r of rows) {
       paths.add(r.filePath)
       if (r.thumbnailPath) paths.add(r.thumbnailPath)
+      if (r.cutoutPath) paths.add(r.cutoutPath)
+      if (r.cutoutThumbnailPath) paths.add(r.cutoutThumbnailPath)
     }
   }
   add(
@@ -24,6 +31,8 @@ function collectReferencedPaths(): Set<string> {
       .select({
         filePath: generatedImages.filePath,
         thumbnailPath: generatedImages.thumbnailPath,
+        cutoutPath: generatedImages.cutoutPath,
+        cutoutThumbnailPath: generatedImages.cutoutThumbnailPath,
       })
       .from(generatedImages)
       .all(),
@@ -47,7 +56,12 @@ export const getStorageStats = createServerFn({ method: 'GET' }).handler(
 
     // Get all files from filesystem
     const stored = getAllStoredFiles()
-    const allFiles = [...stored.images, ...stored.thumbnails]
+    const allFiles = [
+      ...stored.images,
+      ...stored.thumbnails,
+      ...stored.cutouts,
+      ...stored.cutoutThumbnails,
+    ]
 
     // Find orphans (files on disk but not in DB)
     const orphanFiles: Array<string> = []
@@ -80,7 +94,12 @@ export const cleanupOrphanFiles = createServerFn({ method: 'POST' }).handler(
     const dbFilePaths = collectReferencedPaths()
 
     const stored = getAllStoredFiles()
-    const allFiles = [...stored.images, ...stored.thumbnails]
+    const allFiles = [
+      ...stored.images,
+      ...stored.thumbnails,
+      ...stored.cutouts,
+      ...stored.cutoutThumbnails,
+    ]
 
     let deleted = 0
     let failed = 0

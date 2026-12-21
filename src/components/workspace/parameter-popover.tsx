@@ -50,6 +50,8 @@ import { sanitizeLoras } from '@/lib/loras'
 import { paramsEngine, sanitizeStyleChoice } from '@/lib/styles'
 import { StyleChoicePicker } from '@/components/styles/style-choice-picker'
 import { useStyleMap } from '@/components/styles/use-styles'
+import { PostprocessSummary } from '@/components/postprocess/postprocess-controls'
+import type { AssetPostprocessConfig } from '@/lib/postprocess'
 
 // --- Resolution presets ---
 export const RESOLUTION_PRESETS = [
@@ -213,6 +215,9 @@ export interface ParameterFormProps {
   loraScope?: 'project' | 'quick'
   /** Characters / scenes / scene styles carry LoRAs (no-87-LoRA-node warning; the chosen style is counted here) */
   hasOtherLoras?: boolean
+  /** Current asset postprocess config (optional summary section) */
+  postprocessConfig?: AssetPostprocessConfig
+  onOpenPostprocess?: () => void
 }
 
 export function ParameterForm({
@@ -220,6 +225,8 @@ export function ParameterForm({
   set,
   loraScope = 'project',
   hasOtherLoras = false,
+  postprocessConfig,
+  onOpenPostprocess,
 }: ParameterFormProps) {
   const { t } = useTranslation()
   const w = Number(localParams.width ?? 832)
@@ -983,6 +990,16 @@ export function ParameterForm({
           )}
         </section>
       </UnusedInWorkflow>
+
+      {postprocessConfig && onOpenPostprocess && (
+        <>
+          <hr className="border-border" />
+          <PostprocessSummary
+            config={postprocessConfig}
+            onOpen={onOpenPostprocess}
+          />
+        </>
+      )}
 
       <hr className="border-border" />
 

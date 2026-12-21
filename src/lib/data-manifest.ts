@@ -9,11 +9,12 @@ export const DATA_BASE_URL =
   'https://huggingface.co/datasets/snuff8729/87-studio/resolve/main/'
 export const DATA_MANIFEST_FILE = 'data-manifest.json'
 
-export type DatasetKey = 'danbooru' | 'ko' | 'semantic'
+export type DatasetKey = 'danbooru' | 'ko' | 'semantic' | 'bgRemove'
 export const DATASET_KEYS: ReadonlyArray<DatasetKey> = [
   'danbooru',
   'ko',
   'semantic',
+  'bgRemove',
 ]
 
 export interface ManifestFile {
@@ -75,6 +76,17 @@ export const BUILTIN_MANIFEST: DataManifest = {
           size: 938875,
           sha256:
             'e88d9405b55e0fe2fe9f744b36d6468673866c53a14bde38b16ca71c0641dd51',
+        },
+      ],
+    },
+    bgRemove: {
+      version: '1',
+      files: [
+        {
+          name: 'isnetis.onnx',
+          size: 176069933,
+          sha256:
+            'f15622d853e8260172812b657053460e20806f04b9e05147d49af7bed31a6e99',
         },
       ],
     },

@@ -32,3 +32,14 @@ The data was **converted and modified** for 87 Studio:
 
 87 Studio itself is licensed under GPL-3.0-only (see `LICENSE`), the same license
 as NAIA2.0.
+
+## Anime Segmentation (`skytnt/anime-seg`) — Background removal model
+
+- Project: Anime Segmentation — https://github.com/SkyTNT/anime-segmentation
+- Model: https://huggingface.co/skytnt/anime-seg (`isnetis.onnx`)
+- Author: SkyTNT
+- License: Apache License 2.0
+
+The unmodified `isnetis.onnx` weights are mirrored in the project's HuggingFace
+dataset (`snuff8729/87-studio`) and downloaded by the app on demand for optional
+character background removal.

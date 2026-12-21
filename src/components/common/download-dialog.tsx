@@ -16,11 +16,18 @@ import {
 } from '@/components/ui/dialog'
 import { useTranslation } from '@/lib/i18n'
 import { prepareDownload } from '@/server/functions/download'
+import { getProjectPostprocess } from '@/server/functions/postprocess'
 import { getSetting, setSetting } from '@/server/functions/settings'
 import {
   DEFAULT_FILENAME_TEMPLATE,
   resolveFilenameTemplate,
 } from '@/server/services/download'
+import type { OutlineConfig } from '@/lib/postprocess'
+import {
+  DEFAULT_OUTLINE_CONFIG,
+  OUTLINE_LIMITS,
+  sanitizeHexColor,
+} from '@/lib/postprocess'
 
 interface SceneItem {
   id: number
@@ -77,6 +84,13 @@ export function DownloadDialog({
   const [template, setTemplate] = useState(
     initialTemplate || DEFAULT_FILENAME_TEMPLATE,
   )
+  // Asset postprocess export options
+  const [useCutout, setUseCutout] = useState(true)
+  const [applyOutline, setApplyOutline] = useState(false)
+  const [overrideOutline, setOverrideOutline] = useState(false)
+  const [outlineDraft, setOutlineDraft] = useState<OutlineConfig>({
+    ...DEFAULT_OUTLINE_CONFIG,
+  })
 
   const allSceneIds = useMemo(
     () => new Set(availableScenes?.map((s) => s.id) ?? []),
@@ -114,6 +128,18 @@ export function DownloadDialog({
       } else {
         const saved = await getSetting({ data: 'filename_template' })
         setTemplate(saved || DEFAULT_FILENAME_TEMPLATE)
+      }
+
+      // Load project (or quick-generate) postprocess defaults
+      setUseCutout(true)
+      setOverrideOutline(false)
+      try {
+        const pp = await getProjectPostprocess({ data: projectId ?? null })
+        setApplyOutline(pp.outline.enabled)
+        setOutlineDraft(pp.outline)
+      } catch {
+        setApplyOutline(false)
+        setOutlineDraft({ ...DEFAULT_OUTLINE_CONFIG })
       }
     }
     setOpen(isOpen)
@@ -176,6 +202,11 @@ export function DownloadDialog({
                   styleId,
                 }),
           filenameTemplate: template || undefined,
+          useCutout,
+          applyOutline,
+          ...(applyOutline && overrideOutline
+            ? { outlineOverride: { ...outlineDraft, enabled: true } }
+            : {}),
         },
       })
 
@@ -349,6 +380,138 @@ export function DownloadDialog({
                 {preview}
               </code>
             </div>
+          </section>
+
+          <hr className="border-border" />
+
+          {/* Asset Postprocess */}
+          <section className="space-y-2.5">
+            <Label className="text-sm font-medium">
+              {t('postprocess.exportSection')}
+            </Label>
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="dl-use-cutout"
+                checked={useCutout}
+                onCheckedChange={(v) => setUseCutout(v === true)}
+              />
+              <Label
+                htmlFor="dl-use-cutout"
+                className="text-sm cursor-pointer"
+              >
+                {t('postprocess.exportUseCutout')}
+              </Label>
+            </div>
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="dl-apply-outline"
+                checked={applyOutline}
+                onCheckedChange={(v) => setApplyOutline(v === true)}
+              />
+              <Label
+                htmlFor="dl-apply-outline"
+                className="text-sm cursor-pointer"
+              >
+                {t('postprocess.exportApplyOutline')}
+              </Label>
+            </div>
+            {applyOutline && (
+              <div className="space-y-2.5 pl-6">
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="dl-override-outline"
+                    checked={overrideOutline}
+                    onCheckedChange={(v) => setOverrideOutline(v === true)}
+                  />
+                  <Label
+                    htmlFor="dl-override-outline"
+                    className="text-xs text-muted-foreground cursor-pointer"
+                  >
+                    {t('postprocess.exportOverrideOutline')}
+                  </Label>
+                </div>
+                {overrideOutline && (
+                  <div className="space-y-2.5 rounded-md border border-border bg-secondary/30 p-3">
+                    <div className="flex items-center gap-2">
+                      <Label className="text-xs text-muted-foreground w-14">
+                        {t('postprocess.color')}
+                      </Label>
+                      <input
+                        type="color"
+                        value={outlineDraft.color}
+                        onChange={(e) =>
+                          setOutlineDraft((prev) => ({
+                            ...prev,
+                            color: sanitizeHexColor(e.target.value),
+                          }))
+                        }
+                        className="h-7 w-9 cursor-pointer rounded border border-input bg-transparent p-0.5"
+                      />
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {outlineDraft.color}
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-muted-foreground">
+                          {t('postprocess.width')}
+                        </span>
+                        <span className="tabular-nums">
+                          {outlineDraft.width} px
+                        </span>
+                      </div>
+                      <Slider
+                        min={OUTLINE_LIMITS.width.min}
+                        max={OUTLINE_LIMITS.width.max}
+                        step={1}
+                        value={[outlineDraft.width]}
+                        onValueChange={([v]) =>
+                          setOutlineDraft((prev) => ({ ...prev, width: v }))
+                        }
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-muted-foreground">
+                          {t('postprocess.feather')}
+                        </span>
+                        <span className="tabular-nums">
+                          {outlineDraft.feather.toFixed(1)} px
+                        </span>
+                      </div>
+                      <Slider
+                        min={OUTLINE_LIMITS.feather.min}
+                        max={OUTLINE_LIMITS.feather.max}
+                        step={0.5}
+                        value={[outlineDraft.feather]}
+                        onValueChange={([v]) =>
+                          setOutlineDraft((prev) => ({ ...prev, feather: v }))
+                        }
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-muted-foreground">
+                          {t('postprocess.opacity')}
+                        </span>
+                        <span className="tabular-nums">
+                          {outlineDraft.opacity}%
+                        </span>
+                      </div>
+                      <Slider
+                        min={OUTLINE_LIMITS.opacity.min}
+                        max={OUTLINE_LIMITS.opacity.max}
+                        step={1}
+                        value={[outlineDraft.opacity]}
+                        onValueChange={([v]) =>
+                          setOutlineDraft((prev) => ({ ...prev, opacity: v }))
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </section>
 
           {/* Download Button */}

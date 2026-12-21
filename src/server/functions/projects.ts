@@ -161,6 +161,8 @@ export const deleteProject = createServerFn({ method: 'POST' })
       .select({
         filePath: generatedImages.filePath,
         thumbnailPath: generatedImages.thumbnailPath,
+        cutoutPath: generatedImages.cutoutPath,
+        cutoutThumbnailPath: generatedImages.cutoutThumbnailPath,
       })
       .from(generatedImages)
       .where(eq(generatedImages.projectId, id))
