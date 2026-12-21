@@ -29,9 +29,11 @@ export function WelcomeDialog() {
         onInteractOutside={(e) => e.preventDefault()}
       >
         <DialogHeader className="items-center text-center">
-          <div className="mx-auto mb-2 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10">
-            <span className="text-2xl font-bold text-primary">87</span>
-          </div>
+          <img
+            src="/logo192.png"
+            alt="87 Studio"
+            className="mx-auto mb-2 size-14 rounded-2xl"
+          />
           <DialogTitle className="text-lg">
             {t('onboarding.welcome.title')}
           </DialogTitle>

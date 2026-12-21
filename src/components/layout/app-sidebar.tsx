@@ -119,9 +119,11 @@ export function AppSidebar() {
           <SidebarMenuItem>
             <SidebarMenuButton asChild size="lg" tooltip="87 Studio">
               <Link to="/" search={{ imageDetail: undefined }}>
-                <div className="bg-brand-gradient flex aspect-square size-8 shrink-0 items-center justify-center rounded-lg">
-                  <span className="text-xs font-bold text-white">87</span>
-                </div>
+                <img
+                  src="/logo-mark.png"
+                  alt=""
+                  className="aspect-square size-8 shrink-0 rounded-lg"
+                />
                 <span className="truncate font-semibold tracking-tight">
                   87 Studio
                 </span>
