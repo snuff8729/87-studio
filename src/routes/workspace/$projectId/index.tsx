@@ -958,9 +958,12 @@ function WorkspacePage() {
   // ── SD Studio import (imported pack is assigned to this project) ──
   const [importOpen, setImportOpen] = useState(false)
   const handleImported = useCallback(
-    async (packId: number) => {
+    async (packIds: Array<number>) => {
+      if (packIds.length === 0) return
       try {
-        await assignScenePack({ data: { projectId, scenePackId: packId } })
+        for (const packId of packIds) {
+          await assignScenePack({ data: { projectId, scenePackId: packId } })
+        }
         toast.success(t('templates.templateApplied'))
         router.invalidate()
       } catch {

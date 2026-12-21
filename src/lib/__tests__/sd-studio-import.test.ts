@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { parseSdStudioFile } from '../sd-studio-import'
+import { strToU8, zipSync } from 'fflate'
+import {
+  buildLibraryPieceOptions,
+  decodeZipEntryName,
+  inspectSdStudioJson,
+  isCharacterOrOutfitPiece,
+  parseSdStudioFile,
+  readSdStudioFiles,
+} from '../sd-studio-import'
 import type { SdStudioFile } from '../sd-studio-import'
 
 describe('parseSdStudioFile', () => {
@@ -85,6 +93,113 @@ describe('parseSdStudioFile', () => {
     expect(result.scenes[3].placeholders._template).toBe('B, 2')
   })
 
+  it('merges multi-slot alternatives with NAI wildcard mode', () => {
+    const input: SdStudioFile = {
+      name: 'Pack',
+      scenes: {
+        s1: {
+          name: 'Pose',
+          slots: [
+            [{ prompt: '<lib.clothed>' }],
+            [{ prompt: 'standing' }],
+            [
+              { prompt: 'smile' },
+              { prompt: 'grin' },
+              { prompt: 'off', enabled: false },
+            ],
+          ],
+        },
+      },
+      library: {
+        lib: { name: 'lib', pieces: [{ name: 'clothed', prompt: '' }] },
+      },
+    }
+    const result = parseSdStudioFile(input, { multiSlotMode: 'wildcard' })
+    expect(result.scenes).toHaveLength(1)
+    expect(result.scenes[0].name).toBe('Pose')
+    expect(result.scenes[0].placeholders._template).toBe(
+      'standing, ||smile|grin||',
+    )
+  })
+
+  it('deduplicates identical cleaned alternatives in wildcard mode', () => {
+    const input: SdStudioFile = {
+      name: 'Pack',
+      scenes: {
+        s1: {
+          name: 'Same',
+          slots: [[{ prompt: 'a, ' }, { prompt: ' a ' }]],
+        },
+      },
+    }
+    const result = parseSdStudioFile(input, { multiSlotMode: 'wildcard' })
+    expect(result.scenes[0].placeholders._template).toBe('a')
+  })
+
+  it('keeps only the first enabled alternative in first mode', () => {
+    const input: SdStudioFile = {
+      name: 'Pack',
+      scenes: {
+        s1: {
+          name: 'Pose',
+          slots: [
+            [
+              { prompt: 'disabled', enabled: false },
+              { prompt: 'first' },
+              { prompt: 'second' },
+            ],
+            [{ prompt: 'one' }, { prompt: 'two' }],
+          ],
+        },
+      },
+    }
+    const result = parseSdStudioFile(input, { multiSlotMode: 'first' })
+    expect(result.scenes).toHaveLength(1)
+    expect(result.scenes[0].name).toBe('Pose')
+    expect(result.scenes[0].placeholders._template).toBe('first, one')
+  })
+
+  it('parses sdstudio-scene-bundle format with array scenes and sourceProjectName', () => {
+    const input: SdStudioFile = {
+      kind: 'sdstudio-scene-bundle',
+      version: 1,
+      sourceProjectName: 'folder/My Bundle',
+      exportedAt: '2026-07-10T22:08:01.214Z',
+      scenes: [
+        { name: 'Scene A', slots: [[{ prompt: 'tag1, tag2' }]] },
+        { name: 'Scene B', slots: [[{ prompt: 'tag3' }]] },
+      ],
+    }
+    const result = parseSdStudioFile(input)
+    expect(result.name).toBe('My Bundle')
+    expect(result.scenes).toHaveLength(2)
+    expect(result.scenes[0].name).toBe('Scene A')
+    expect(result.scenes[0].placeholders._template).toBe('tag1, tag2')
+    expect(result.scenes[1].name).toBe('Scene B')
+  })
+
+  it('uses fallbackName for scene-bundle when sourceProjectName is absent', () => {
+    const input: SdStudioFile = {
+      kind: 'sdstudio-scene-bundle',
+      scenes: [{ name: 'Only', slots: [[{ prompt: 'x' }]] }],
+    }
+    const result = parseSdStudioFile(input, { fallbackName: 'Fallback Pack' })
+    expect(result.name).toBe('Fallback Pack')
+  })
+
+  it('trims leading and trailing whitespace from scene names', () => {
+    const input: SdStudioFile = {
+      name: 'Pack',
+      scenes: {
+        s1: { name: '  Missionary position ', slots: [[{ prompt: 'a' }]] },
+        s2: { name: 'Missionary position', slots: [[{ prompt: 'b' }]] },
+      },
+    }
+    const result = parseSdStudioFile(input)
+    expect(result.scenes[0].name).toBe('Missionary position')
+    expect(result.scenes[1].name).toBe('Missionary position (2)')
+  })
+
   it('filters out disabled alternatives', () => {
     const input: SdStudioFile = {
       name: 'Pack',
@@ -123,6 +238,49 @@ describe('parseSdStudioFile', () => {
     expect(result.libraryPieces).toContain('standing')
   })
 
+  it('merges extraLibraries and respects enabledLibraryPieces allow-list', () => {
+    const input: SdStudioFile = {
+      name: 'Pack',
+      scenes: {
+        s1: {
+          name: 'Combo',
+          slots: [[{ prompt: '<lib.clothed>, <lib.action>, smile' }]],
+        },
+      },
+      library: {
+        lib: {
+          name: 'lib',
+          pieces: [{ name: 'clothed', prompt: '' }],
+        },
+      },
+    }
+    const extraLibraries = {
+      lib: {
+        name: 'lib',
+        pieces: [
+          { name: 'clothed', prompt: 'school uniform' },
+          { name: 'action', prompt: 'headpat' },
+        ],
+      },
+    }
+
+    // Only allow lib.action (exclude lib.clothed)
+    const filtered = parseSdStudioFile(input, {
+      extraLibraries,
+      enabledLibraryPieces: new Set(['lib.action']),
+    })
+    expect(filtered.scenes[0].placeholders._template).toBe('headpat, smile')
+
+    // Allow both
+    const both = parseSdStudioFile(input, {
+      extraLibraries,
+      enabledLibraryPieces: new Set(['lib.action', 'lib.clothed']),
+    })
+    expect(both.scenes[0].placeholders._template).toBe(
+      'school uniform, headpat, smile',
+    )
+  })
+
   it('replaces unmatched library references with empty string', () => {
     const input: SdStudioFile = {
       name: 'Pack',
@@ -134,7 +292,6 @@ describe('parseSdStudioFile', () => {
       },
     }
     const result = parseSdStudioFile(input)
-    // After library replacement leaves empty, cleanPrompt should handle it
     expect(result.scenes[0].placeholders._template).toBe('text, more')
   })
 
@@ -174,7 +331,6 @@ describe('parseSdStudioFile', () => {
       },
     }
     const result = parseSdStudioFile(input)
-    // Empty name falls back to key
     expect(result.scenes[0].name).toBe('my_key')
   })
 
@@ -218,7 +374,114 @@ describe('parseSdStudioFile', () => {
     }
     const result = parseSdStudioFile(input)
     expect(result.scenes).toHaveLength(2)
-    // First combo has empty prompt → _template is empty string after clean
     expect(result.scenes[1].placeholders._template).toBe('valid')
+  })
+})
+
+describe('inspectSdStudioJson & readSdStudioFiles', () => {
+  it('classifies standalone library JSON without throwing', () => {
+    const inspected = inspectSdStudioJson(
+      {
+        name: '에셋봇 프롬프트조각',
+        version: 1,
+        pieces: [{ name: 'eyes', prompt: 'purple eyes', multi: false }],
+      },
+      'pieces.json',
+    )
+    expect(inspected.kind).toBe('library')
+    if (inspected.kind === 'library') {
+      expect(inspected.library.name).toBe('에셋봇 프롬프트조각')
+      expect(inspected.library.pieces).toHaveLength(1)
+    }
+  })
+
+  it('identifies character/outfit pieces and defaults them OFF', () => {
+    expect(isCharacterOrOutfitPiece('clothed')).toBe(true)
+    expect(isCharacterOrOutfitPiece('nsfw clothed')).toBe(true)
+    expect(isCharacterOrOutfitPiece('eyes')).toBe(true)
+    expect(isCharacterOrOutfitPiece('구도')).toBe(true)
+    expect(isCharacterOrOutfitPiece('received headpat')).toBe(false)
+
+    const pack = inspectSdStudioJson(
+      {
+        name: 'Pack',
+        scenes: {
+          s1: {
+            name: 'S1',
+            slots: [[{ prompt: '<lib.clothed>, <lib.headpat>' }]],
+          },
+        },
+        library: {
+          lib: { name: 'lib', pieces: [{ name: 'clothed', prompt: '' }] },
+        },
+      },
+      'pack.json',
+    )
+    const lib = inspectSdStudioJson(
+      {
+        name: 'lib',
+        version: 1,
+        pieces: [
+          { name: 'clothed', prompt: 'shirt, skirt' },
+          { name: 'headpat', prompt: 'pov hands, headpat' },
+        ],
+      },
+      'lib.json',
+    )
+
+    expect(pack.kind).toBe('project')
+    expect(lib.kind).toBe('library')
+    if (pack.kind !== 'library' && lib.kind === 'library') {
+      const { options, defaultEnabled } = buildLibraryPieceOptions(
+        [pack],
+        [lib],
+      )
+      expect(options).toHaveLength(2)
+      expect(defaultEnabled.has('lib.headpat')).toBe(true)
+      expect(defaultEnabled.has('lib.clothed')).toBe(false)
+    }
+  })
+
+  it('extracts mixed project, scene-bundle, and library JSONs from a ZIP archive', () => {
+    const projectJson = JSON.stringify({
+      name: 'Main Pack',
+      scenes: {
+        a: { name: 'A', slots: [[{ prompt: '<pieceLib.hug>, smile' }]] },
+      },
+    })
+    const bundleJson = JSON.stringify({
+      kind: 'sdstudio-scene-bundle',
+      sourceProjectName: 'sub/Bundle Pack',
+      scenes: [{ name: 'B', slots: [[{ prompt: 'wave' }]] }],
+    })
+    const libJson = JSON.stringify({
+      name: 'pieceLib',
+      version: 1,
+      pieces: [{ name: 'hug', prompt: 'hugging' }],
+    })
+
+    const zipped = zipSync({
+      'nested/main.json': strToU8(projectJson),
+      'bundle.json': strToU8(bundleJson),
+      'pieces.json': strToU8(libJson),
+      'readme.txt': strToU8('ignored'),
+    })
+
+    const result = readSdStudioFiles([{ name: 'archive.zip', bytes: zipped }])
+    expect(result.errors).toEqual([])
+    expect(result.packs).toHaveLength(2)
+    expect(result.libraries).toHaveLength(1)
+    expect(result.packs.map((p) => p.defaultName).sort()).toEqual([
+      'Bundle Pack',
+      'Main Pack',
+    ])
+  })
+
+  it('decodes CP949/EUC-KR Latin-1 mojibake ZIP entry names cleanly', () => {
+    // 'NSFW2차수정.json' encoded in EUC-KR bytes interpreted as Latin-1
+    const latin1Mojibake = 'NSFW2\xc2\xf7\xbc\xf6\xc1\xa4.json'
+    expect(decodeZipEntryName(latin1Mojibake)).toBe('NSFW2차수정.json')
+    // Already-decoded UTF-8 Hangul stays untouched
+    expect(decodeZipEntryName('천박순애 씬.json')).toBe('천박순애 씬.json')
   })
 })

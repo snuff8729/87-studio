@@ -214,9 +214,11 @@ export function ScenePackDialog({
   )
 
   // ── Pack actions ──
-  async function handleImported(packId: number) {
+  async function handleImported(packIds: Array<number>) {
     await loadPacks()
-    await openPack(packId, true)
+    if (packIds.length > 0) {
+      await openPack(packIds[0], true)
+    }
   }
 
   async function handleCreatePack(name: string, description: string) {
